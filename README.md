@@ -35,6 +35,17 @@ nothing of it ships.
 - [`ipc/shim`](ipc/shim): the Vite plugin that installs
   `window.__TAURI_INTERNALS__` in the browser (`@7otion-tauri/ipc`)
 
+## localization
+
+Translation in TOML language files, with keys typed from the English file,
+plurals, selections by any value, and layers from other sources. Every text follows the
+chosen language through one signal, so large lists stay cheap.
+
+- [`localization/api`](localization/api): the TypeScript package
+  (`@7otion-tauri/localization`), its store and its Vite plugin
+- [`localization/backend`](localization/backend): the Rust Tauri plugin that
+  reads and installs the user's language files
+
 ## Status
 
 Early and not yet published to npm or crates.io. Use it from source; APIs may

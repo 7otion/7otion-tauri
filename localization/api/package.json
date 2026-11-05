@@ -1,0 +1,68 @@
+{
+	"name": "@7otion-tauri/localization",
+	"version": "0.0.1",
+	"author": "Burak Kartal",
+	"description": "Translation for a Tauri app in Svelte: TOML language files, typed keys, plurals and selections, layers for mods, and a store whose texts follow the chosen language.",
+	"type": "module",
+	"files": [
+		"src",
+		"docs",
+		"README.md",
+		"LICENSE"
+	],
+	"keywords": [
+		"localization",
+		"i18n",
+		"translation",
+		"tauri",
+		"svelte",
+		"toml"
+	],
+	"license": "MIT",
+	"svelte": "./src/index.ts",
+	"exports": {
+		".": {
+			"types": "./src/index.ts",
+			"svelte": "./src/index.ts",
+			"default": "./src/index.ts"
+		},
+		"./vite": {
+			"types": "./src/vite.ts",
+			"default": "./src/vite.ts"
+		},
+		"./keys": {
+			"types": "./src/keys.ts",
+			"default": "./src/keys.ts"
+		}
+	},
+	"scripts": {
+		"check": "rm -rf .svelte-check && tsgo && svelte-check --tsconfig ./tsconfig.json --tsgo && bun run test",
+		"typecheck": "tsgo",
+		"test": "bun test --conditions browser",
+		"format": "prettier --write ."
+	},
+	"dependencies": {
+		"smol-toml": "1.9.1"
+	},
+	"devDependencies": {
+		"@tauri-apps/api": "^2",
+		"@types/bun": "^1.3.14",
+		"@typescript/native-preview": "^7.0.0-dev.20260707.2",
+		"prettier": "^3",
+		"svelte": "^5.57",
+		"svelte-check": "^4",
+		"typescript": "^6.0.3",
+		"vite": "^8"
+	},
+	"peerDependencies": {
+		"@7otion-tauri/orm": "0.0.1",
+		"@tauri-apps/api": "^2",
+		"svelte": "^5.57",
+		"vite": "^8"
+	},
+	"peerDependenciesMeta": {
+		"@7otion-tauri/orm": {
+			"optional": true
+		}
+	}
+}

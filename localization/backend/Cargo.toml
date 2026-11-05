@@ -1,0 +1,21 @@
+[package]
+name = "tauri-plugin-7otion-localization"
+version = "0.1.0"
+description = "The Rust side of @7otion-tauri/localization: the app's installed language files, read from TOML."
+authors = ["Burak Kartal"]
+license = "MIT"
+repository = "https://github.com/7otion/tauri-orm"
+edition = "2024"
+links = "tauri-plugin-7otion-localization"
+
+[dependencies]
+tauri = { version = "2.11", default-features = false }
+serde = "1"
+serde_json = "1"
+toml = "1"
+trash = "5"
+thiserror = "2"
+tracing = "0.1"
+
+[build-dependencies]
+tauri-plugin = { version = "2.6", features = ["build"] }
