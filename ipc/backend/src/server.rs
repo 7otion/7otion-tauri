@@ -59,8 +59,9 @@ pub fn serve<R: Runtime>(app: AppHandle<R>, config: Config) {
                 return;
             }
         };
+        let bound = listener.local_addr().unwrap_or(address);
         println!(
-            "[7otion-ipc] ws://{address}/ipc answers pages from {}",
+            "[7otion-ipc] ws://{bound}/ipc answers pages from {}",
             shared.origin
         );
         if let Err(error) = axum::serve(listener, router).await {

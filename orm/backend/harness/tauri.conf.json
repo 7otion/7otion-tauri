@@ -3,7 +3,8 @@
 	"version": "0.0.0",
 	"identifier": "com.7otion.tauri-orm.harness",
 	"build": {
-		"frontendDist": "assets"
+		"frontendDist": "assets",
+		"devUrl": "http://localhost:1420"
 	},
 	"app": {
 		"windows": [],

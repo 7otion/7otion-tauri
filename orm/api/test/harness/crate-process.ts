@@ -6,6 +6,13 @@ import { join, resolve } from 'node:path';
 import type { Call, CrateFailure } from './crate';
 
 const PREFIX = 'plugin:7otion-sqlite|';
+const ORIGIN = 'http://localhost:1420';
+const BunWebSocket = WebSocket as unknown as new (
+	url: string,
+	options: Bun.WebSocketOptions,
+) => WebSocket;
+const LISTENING = /ws:\/\/[^\s/]+\/ipc/;
+const READY = '[harness] ready';
 
 /** Built by `bun run harness`, from `backend/harness`. */
 const BINARY = (() => {
@@ -23,12 +30,13 @@ const BINARY = (() => {
 })();
 
 interface Answer {
-	id: number | null;
+	id?: number | null;
 	ok?: unknown;
-	err?: CrateFailure;
+	err?: CrateFailure | string;
+	hello?: unknown;
 }
 
-/** The Rust crate itself, one process per test, answering the protocol over stdin and stdout. */
+/** The Rust crate itself, one process per test, reached over the socket `tauri-plugin-7otion-ipc` opens. */
 export class CrateProcess {
 	readonly calls: Call[] = [];
 
@@ -36,7 +44,7 @@ export class CrateProcess {
 	/** A directory of this test's own, so two tests never name the same file. */
 	private directory = this.root;
 	private tests = 0;
-	private readonly process = Bun.spawn([BINARY, this.root], {
+	private readonly process = Bun.spawn([BINARY], {
 		stdin: 'pipe',
 		stdout: 'pipe',
 		stderr: 'inherit',
@@ -52,7 +60,8 @@ export class CrateProcess {
 	private readonly transactions = new Map<number, number>();
 	private readonly connections = new Map<string, Sqlite>();
 	private next = 1;
-	private readonly reading = this.read();
+	private reading!: Promise<void>;
+	private readonly socket = this.connect();
 
 	/** Every statement received, control included, in order. */
 	get sql(): string[] {
@@ -159,6 +168,10 @@ export class CrateProcess {
 	kill(): void {
 		for (const connection of this.connections.values()) connection.close();
 		this.connections.clear();
+		void this.socket.then(
+			socket => socket.close(),
+			() => {},
+		);
 		this.process.stdin.end();
 		this.process.kill();
 	}
@@ -180,14 +193,14 @@ export class CrateProcess {
 		}
 	}
 
-	private send(command: string, args: object): Promise<unknown> {
+	private async send(command: string, args: object): Promise<unknown> {
+		const socket = await this.socket;
 		const id = this.next++;
 		const settled = new Promise((resolve, reject) => {
 			this.waiting.set(id, { resolve, reject });
 		});
 
-		this.process.stdin.write(`${JSON.stringify({ id, command, args })}\n`);
-		this.process.stdin.flush();
+		socket.send(JSON.stringify({ id, cmd: `${PREFIX}${command}`, args }));
 		return settled;
 	}
 
@@ -209,7 +222,41 @@ export class CrateProcess {
 		}
 	}
 
-	private async read(): Promise<void> {
+	private connect(): Promise<WebSocket> {
+		return new Promise((resolve, reject) => {
+			let url: string | null = null;
+			let isReady = false;
+			let socket: WebSocket | null = null;
+
+			const open = () => {
+				if (socket || !url || !isReady) return;
+				socket = new BunWebSocket(url, { headers: { Origin: ORIGIN } });
+				socket.onopen = () => resolve(socket!);
+				socket.onerror = () =>
+					reject(new Error('[test] The harness refused the socket.'));
+				socket.onmessage = event =>
+					this.settle(JSON.parse(String(event.data)) as Answer);
+				socket.onclose = () => {
+					for (const { reject } of this.waiting.values()) {
+						reject(new Error('[test] The harness process ended.'));
+					}
+					this.waiting.clear();
+				};
+			};
+
+			this.reading = this.read(line => {
+				url ??= LISTENING.exec(line)?.[0] ?? null;
+				if (line.includes(READY)) isReady = true;
+				open();
+			}).then(() =>
+				reject(
+					new Error('[test] The harness ended before it listened.'),
+				),
+			);
+		});
+	}
+
+	private async read(onLine: (line: string) => void): Promise<void> {
 		const decoder = new TextDecoder();
 		let buffer = '';
 
@@ -220,18 +267,19 @@ export class CrateProcess {
 			while ((end = buffer.indexOf('\n')) !== -1) {
 				const line = buffer.slice(0, end).trim();
 				buffer = buffer.slice(end + 1);
-				if (line !== '') this.settle(JSON.parse(line) as Answer);
+				if (line !== '') onLine(line);
 			}
 		}
-
-		for (const { reject } of this.waiting.values()) {
-			reject(new Error('[test] The harness process ended.'));
-		}
-		this.waiting.clear();
 	}
 
-	private settle({ id, ok, err }: Answer): void {
-		if (id === null) throw new Error(`[test] ${err?.message}`);
+	private settle(answer: Answer): void {
+		if ('hello' in answer) return;
+		const { id, ok, err } = answer;
+		if (id === null || id === undefined) {
+			throw new Error(
+				`[test] ${typeof err === 'string' ? err : err?.message}`,
+			);
+		}
 
 		const waiting = this.waiting.get(id);
 		this.waiting.delete(id);

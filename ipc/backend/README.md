@@ -33,7 +33,9 @@ on it work unchanged.
 
 ## What it does
 
-- Listens on `127.0.0.1`, port `devUrl` + 2 by default (`Builder::port`).
+- Listens on `127.0.0.1`, port `devUrl` + 2 by default (`Builder::port`; `0`
+  takes any free port). It prints the bound address on stdout, which is how
+  the ORM's test harness learns where its mock app listens.
 - `GET /ipc` upgrades to a WebSocket. Each message is one invoke: it becomes
   an `InvokeRequest` and goes through `Webview::on_message` of the app's
   `main` window (`Builder::window`), so capabilities, plugins and commands
