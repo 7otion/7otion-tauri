@@ -1,6 +1,9 @@
 mod invoke;
 mod server;
 
+pub const CLIENT_HEADER: &str = "x-7otion-client";
+pub const CLIENT_CLOSED: &str = "7otion-ipc://client-closed";
+
 use tauri::Runtime;
 use tauri::plugin::TauriPlugin;
 

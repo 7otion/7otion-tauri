@@ -31,7 +31,10 @@ connections, in WAL mode.
 
 Relative paths resolve against the app data directory. Loading the same file
 twice shares its connections. Handles left open by a reloaded page are closed
-and their transactions rolled back.
+and their transactions rolled back. A handle belongs to the webview that
+loaded it, or to the client named in an `x-7otion-client` header, which the
+IPC plugin sets for each browser connection; a client's handles are released
+when the event `7otion-ipc://client-closed` names it.
 
 Default pragmas: `journal_mode = WAL`, `foreign_keys = ON`,
 `synchronous = NORMAL`, `temp_store = MEMORY`, `busy_timeout = 5000`.

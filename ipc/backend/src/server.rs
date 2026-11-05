@@ -1,5 +1,6 @@
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use axum::Router;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
@@ -8,14 +9,17 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use serde::Deserialize;
-use tauri::{AppHandle, Runtime};
+use tauri::{AppHandle, Emitter, Runtime};
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 use tower::ServiceExt;
 use tower_http::cors::CorsLayer;
 use tower_http::services::ServeFile;
 
+use crate::CLIENT_CLOSED;
 use crate::invoke::{Answer, Call, dispatch};
+
+static CLIENTS: AtomicU64 = AtomicU64::new(1);
 
 pub struct Config {
     pub port: u16,
@@ -119,7 +123,13 @@ async fn asset<R: Runtime>(
     }
 }
 
-async fn session<R: Runtime>(mut socket: WebSocket, shared: Shared<R>) {
+async fn session<R: Runtime>(socket: WebSocket, shared: Shared<R>) {
+    let client = format!("ipc-{}", CLIENTS.fetch_add(1, Ordering::Relaxed));
+    converse(socket, &shared, &client).await;
+    let _ = shared.app.emit(CLIENT_CLOSED, &client);
+}
+
+async fn converse<R: Runtime>(mut socket: WebSocket, shared: &Shared<R>, client: &str) {
     let (tx, mut rx) = mpsc::unbounded_channel::<Answer>();
     if socket
         .send(Message::Text(
@@ -135,7 +145,7 @@ async fn session<R: Runtime>(mut socket: WebSocket, shared: Shared<R>) {
         tokio::select! {
             incoming = socket.recv() => match incoming {
                 Some(Ok(Message::Text(text))) => match serde_json::from_str::<Call>(text.as_str()) {
-                    Ok(call) => dispatch(&shared.app, &shared.window, &shared.origin, call, tx.clone()),
+                    Ok(call) => dispatch(&shared.app, &shared.window, &shared.origin, client, call, tx.clone()),
                     Err(error) => {
                         let _ = tx.send(Answer::protocol(error.to_string()));
                     }

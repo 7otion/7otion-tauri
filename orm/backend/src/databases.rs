@@ -36,7 +36,7 @@ struct Entry {
 
 struct Handle {
     database_id: String,
-    webview: String,
+    owner: String,
 }
 
 impl Databases {
@@ -108,7 +108,7 @@ impl Databases {
         path: &str,
         migrations: Option<&str>,
         config: Option<DatabaseConfig>,
-        webview: &str,
+        owner: &str,
     ) -> Result<(HandleId, Arc<Database>)> {
         let mut registry = self.registry.lock().await;
         let handle = registry.next_handle;
@@ -125,7 +125,7 @@ impl Databases {
             handle,
             Handle {
                 database_id: database.id().to_owned(),
-                webview: webview.to_owned(),
+                owner: owner.to_owned(),
             },
         );
 
@@ -159,14 +159,15 @@ impl Databases {
         }
     }
 
-    /// For a page that is being replaced, whose handles will never be released.
-    pub(crate) async fn release_webview(&self, webview: &str) -> Result<()> {
+    /// For a page that is being replaced, or a client that has gone, whose handles will never be
+    /// released.
+    pub(crate) async fn release_owner(&self, owner: &str) -> Result<()> {
         let mut registry = self.registry.lock().await;
 
         let owned: Vec<(HandleId, String)> = registry
             .handles
             .iter()
-            .filter(|(_, held)| held.webview == webview)
+            .filter(|(_, held)| held.owner == owner)
             .map(|(handle, held)| (*handle, held.database_id.clone()))
             .collect();
 

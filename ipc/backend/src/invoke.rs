@@ -8,6 +8,8 @@ use tauri::http::{HeaderMap, HeaderName, HeaderValue};
 use tauri::ipc::{CallbackFn, InvokeBody, InvokeResponse, InvokeResponseBody};
 use tauri::webview::InvokeRequest;
 use tauri::{AppHandle, Manager, Runtime, Url};
+
+use crate::CLIENT_HEADER;
 use tokio::sync::mpsc::UnboundedSender;
 
 #[derive(Deserialize)]
@@ -45,6 +47,7 @@ pub fn dispatch<R: Runtime>(
     app: &AppHandle<R>,
     window: &str,
     origin: &str,
+    client: &str,
     call: Call,
     tx: UnboundedSender<Answer>,
 ) {
@@ -67,6 +70,10 @@ pub fn dispatch<R: Runtime>(
             headers.insert(name, value);
         }
     }
+    headers.insert(
+        CLIENT_HEADER,
+        HeaderValue::from_str(client).expect("a client name is a valid header value"),
+    );
 
     webview.as_ref().clone().on_message(
         InvokeRequest {

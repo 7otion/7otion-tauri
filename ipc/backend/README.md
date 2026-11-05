@@ -44,6 +44,13 @@ on it work unchanged.
   the shim's `convertFileSrc` points at.
 - Only requests whose `Origin` or `Referer` is the Tauri `devUrl` are
   answered. Any other page gets 403.
+- Each connection is a client of its own, named `ipc-1`, `ipc-2` and so on.
+  Every call carries the name in the `x-7otion-client` header
+  (`CLIENT_HEADER`), and when the socket closes the app receives the event
+  `7otion-ipc://client-closed` (`CLIENT_CLOSED`) with the name. A plugin that
+  keeps state per page can key it by the header and drop it on the event;
+  the SQLite plugin does, so reloading the browser never releases the app
+  window's databases, and the window reloading never releases the browser's.
 
 ## Not covered
 

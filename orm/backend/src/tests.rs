@@ -603,7 +603,7 @@ fn a_replaced_page_has_its_handles_released() {
         let tx = database.begin(main).await.unwrap();
         exec(&database, main, "INSERT INTO t VALUES (1)", Some(tx)).await;
 
-        databases.release_webview("main").await.unwrap();
+        databases.release_owner("main").await.unwrap();
 
         assert!(matches!(
             databases.handle(main).await,
@@ -613,6 +613,36 @@ fn a_replaced_page_has_its_handles_released() {
             scalar(&database, other, "SELECT count(*) FROM t", None).await,
             json!(0)
         );
+    });
+}
+
+#[test]
+fn a_browser_client_and_the_window_release_only_their_own_handles() {
+    let directory = TempDirectory::new("clients");
+    run(async {
+        let databases = directory.databases();
+        let (window, database) = databases
+            .load_handle("a.sqlite", None, None, "main")
+            .await
+            .unwrap();
+        let (browser, _) = databases
+            .load_handle("a.sqlite", None, None, "ipc-1")
+            .await
+            .unwrap();
+
+        databases.release_owner("main").await.unwrap();
+        assert!(databases.handle(browser).await.is_ok());
+        assert!(matches!(
+            databases.handle(window).await,
+            Err(Error::UnknownHandle(_))
+        ));
+
+        databases.release_owner("ipc-1").await.unwrap();
+        assert!(matches!(
+            databases.handle(browser).await,
+            Err(Error::UnknownHandle(_))
+        ));
+        drop(database);
     });
 }
 

@@ -19,11 +19,14 @@ pub use error::{Code, Error, Failure, Result};
 
 use tauri::plugin::TauriPlugin;
 use tauri::webview::PageLoadEvent;
-use tauri::{Manager, Runtime};
+use tauri::{Listener, Manager, Runtime};
 
 use std::collections::HashMap;
 
 use migrate::Migrations;
+
+pub(crate) const CLIENT_HEADER: &str = "x-7otion-client";
+const CLIENT_CLOSED: &str = "7otion-ipc://client-closed";
 
 pub fn init<R: Runtime>() -> TauriPlugin<R> {
     Builder::new().build()
@@ -65,6 +68,18 @@ impl Builder {
             ])
             .setup(move |app, _api| {
                 app.manage(Databases::new(app.path().app_data_dir().ok(), migrations));
+                let handle = app.clone();
+                app.listen(CLIENT_CLOSED, move |event| {
+                    let Ok(client) = serde_json::from_str::<String>(event.payload()) else {
+                        return;
+                    };
+                    let app = handle.clone();
+                    tauri::async_runtime::spawn(async move {
+                        if let Err(error) = app.sqlite().release_owner(&client).await {
+                            tracing::error!(%error, client, "releasing a closed client's database handles failed");
+                        }
+                    });
+                });
                 Ok(())
             })
             .on_page_load(|webview, payload| {
@@ -75,7 +90,7 @@ impl Builder {
                 let app = webview.app_handle().clone();
                 let webview = webview.label().to_owned();
                 tauri::async_runtime::spawn(async move {
-                    if let Err(error) = app.sqlite().release_webview(&webview).await {
+                    if let Err(error) = app.sqlite().release_owner(&webview).await {
                         tracing::error!(%error, webview, "releasing a replaced page's database handles failed");
                     }
                 });
