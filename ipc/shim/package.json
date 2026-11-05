@@ -1,0 +1,32 @@
+{
+	"name": "@7otion-tauri/ipc",
+	"version": "0.0.1",
+	"author": "Burak Kartal",
+	"description": "The browser side of tauri-plugin-7otion-ipc: a Vite plugin that installs window.__TAURI_INTERNALS__ in dev, over a WebSocket to the running app.",
+	"type": "module",
+	"files": [
+		"src",
+		"README.md",
+		"LICENSE"
+	],
+	"license": "MIT",
+	"exports": {
+		"./vite": {
+			"types": "./src/vite.ts",
+			"default": "./src/vite.ts"
+		}
+	},
+	"scripts": {
+		"typecheck": "tsc",
+		"format": "prettier --write ."
+	},
+	"devDependencies": {
+		"@types/bun": "^1.4.4",
+		"prettier": "^3",
+		"typescript": "^7",
+		"vite": "^8"
+	},
+	"peerDependencies": {
+		"vite": "^8"
+	}
+}

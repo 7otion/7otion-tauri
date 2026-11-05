@@ -24,6 +24,17 @@ It comes in two parts that are used together:
 
 See [Starting an app](orm/api/docs/new-app.md) to set it up.
 
+## ipc
+
+Tauri's IPC over a localhost WebSocket while developing, so the app's frontend
+runs in an ordinary browser at the Vite URL against the real backend. Dev only;
+nothing of it ships.
+
+- [`ipc/backend`](ipc/backend): the Rust Tauri plugin that listens and feeds
+  each message to the app's invoke handler
+- [`ipc/shim`](ipc/shim): the Vite plugin that installs
+  `window.__TAURI_INTERNALS__` in the browser (`@7otion-tauri/ipc`)
+
 ## Status
 
 Early and not yet published to npm or crates.io. Use it from source; APIs may

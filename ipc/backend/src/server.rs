@@ -1,0 +1,153 @@
+use std::net::{Ipv4Addr, SocketAddr};
+use std::path::PathBuf;
+
+use axum::Router;
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::{Query, Request, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use serde::Deserialize;
+use tauri::{AppHandle, Runtime};
+use tokio::net::TcpListener;
+use tokio::sync::mpsc;
+use tower::ServiceExt;
+use tower_http::cors::CorsLayer;
+use tower_http::services::ServeFile;
+
+use crate::invoke::{Answer, Call, dispatch};
+
+pub struct Config {
+    pub port: u16,
+    pub origin: String,
+    pub window: String,
+}
+
+struct Shared<R: Runtime> {
+    app: AppHandle<R>,
+    origin: String,
+    window: String,
+}
+
+#[derive(Deserialize)]
+struct Asset {
+    path: PathBuf,
+}
+
+pub fn serve<R: Runtime>(app: AppHandle<R>, config: Config) {
+    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, config.port));
+    let allowed: HeaderValue = config
+        .origin
+        .parse()
+        .expect("the dev URL's origin is a valid header value");
+    let shared = Shared {
+        app,
+        origin: config.origin,
+        window: config.window,
+    };
+    let router = Router::new()
+        .route("/ipc", get(upgrade::<R>))
+        .route("/asset", get(asset::<R>))
+        .layer(CorsLayer::new().allow_origin(allowed))
+        .with_state(shared.clone());
+
+    tauri::async_runtime::spawn(async move {
+        let listener = match TcpListener::bind(address).await {
+            Ok(listener) => listener,
+            Err(error) => {
+                eprintln!("[7otion-ipc] cannot listen on {address}: {error}");
+                return;
+            }
+        };
+        println!(
+            "[7otion-ipc] ws://{address}/ipc answers pages from {}",
+            shared.origin
+        );
+        if let Err(error) = axum::serve(listener, router).await {
+            eprintln!("[7otion-ipc] the server stopped: {error}");
+        }
+    });
+}
+
+impl<R: Runtime> Clone for Shared<R> {
+    fn clone(&self) -> Self {
+        Self {
+            app: self.app.clone(),
+            origin: self.origin.clone(),
+            window: self.window.clone(),
+        }
+    }
+}
+
+impl<R: Runtime> Shared<R> {
+    fn allows(&self, headers: &HeaderMap) -> bool {
+        let from = |name: header::HeaderName| {
+            headers
+                .get(name)
+                .and_then(|value| value.to_str().ok())
+                .is_some_and(|value| {
+                    value == self.origin || value.starts_with(&format!("{}/", self.origin))
+                })
+        };
+        from(header::ORIGIN) || from(header::REFERER)
+    }
+}
+
+async fn upgrade<R: Runtime>(
+    State(shared): State<Shared<R>>,
+    headers: HeaderMap,
+    ws: WebSocketUpgrade,
+) -> Response {
+    if !shared.allows(&headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    ws.on_upgrade(move |socket| session(socket, shared))
+}
+
+async fn asset<R: Runtime>(
+    State(shared): State<Shared<R>>,
+    Query(asset): Query<Asset>,
+    request: Request,
+) -> Response {
+    if !shared.allows(request.headers()) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    match ServeFile::new(asset.path).oneshot(request).await {
+        Ok(response) => response.into_response(),
+        Err(never) => match never {},
+    }
+}
+
+async fn session<R: Runtime>(mut socket: WebSocket, shared: Shared<R>) {
+    let (tx, mut rx) = mpsc::unbounded_channel::<Answer>();
+    if socket
+        .send(Message::Text(
+            Answer::hello(&shared.window).to_json().into(),
+        ))
+        .await
+        .is_err()
+    {
+        return;
+    }
+
+    loop {
+        tokio::select! {
+            incoming = socket.recv() => match incoming {
+                Some(Ok(Message::Text(text))) => match serde_json::from_str::<Call>(text.as_str()) {
+                    Ok(call) => dispatch(&shared.app, &shared.window, &shared.origin, call, tx.clone()),
+                    Err(error) => {
+                        let _ = tx.send(Answer::protocol(error.to_string()));
+                    }
+                },
+                Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
+                Some(Ok(_)) => {}
+            },
+            outgoing = rx.recv() => {
+                let Some(answer) = outgoing else { break };
+                if socket.send(Message::Text(answer.to_json().into())).await.is_err() {
+                    break;
+                }
+            }
+        }
+    }
+}
