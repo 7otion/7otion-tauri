@@ -7,7 +7,13 @@ mod database;
 mod databases;
 mod error;
 pub mod migrate;
+pub mod model;
 mod value;
+
+#[doc(hidden)]
+pub mod __private {
+    pub use serde;
+}
 
 #[cfg(test)]
 mod tests;

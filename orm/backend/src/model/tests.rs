@@ -1,0 +1,278 @@
+use std::collections::HashMap;
+use std::future::Future;
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+use super::{Json, UnixMs};
+use crate::{Databases, Error};
+
+struct TempDirectory(PathBuf);
+
+impl TempDirectory {
+    fn new(name: &str) -> Self {
+        let path = std::env::temp_dir().join(format!(
+            "tauri-plugin-7otion-sqlite-model-{}-{name}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+
+    fn databases(&self) -> Databases {
+        Databases::new(Some(self.0.clone()), HashMap::new())
+    }
+}
+
+impl Drop for TempDirectory {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn run<F: Future>(future: F) -> F::Output {
+    tauri::async_runtime::block_on(future)
+}
+
+crate::text_enum! {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum SaveKind {
+        Manual = "manual",
+        Quick = "quick",
+        Auto = "auto",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Snapshot {
+    variables: Vec<String>,
+}
+
+crate::model! {
+    #[derive(Clone, Debug)]
+    Save in "saves" {
+        id: i64 = primary,
+        slot: Option<i64>,
+        kind: SaveKind,
+        tick: i64,
+        snapshot: Json<Snapshot>,
+        created_at: UnixMs,
+        updated_at: UnixMs,
+    }
+}
+
+crate::model! {
+    Variable in "variables" {
+        r#ref: String = primary,
+        value: Option<Json<serde_json::Value>>,
+    }
+}
+
+const SCHEMA: &str = "CREATE TABLE saves (id INTEGER PRIMARY KEY, slot INTEGER, kind TEXT NOT NULL, \
+    tick INTEGER NOT NULL, snapshot TEXT NOT NULL, created_at INTEGER NOT NULL, \
+    updated_at INTEGER NOT NULL); CREATE TABLE variables (ref TEXT PRIMARY KEY, value TEXT)";
+
+async fn database(directory: &TempDirectory) -> std::sync::Arc<crate::Database> {
+    let database = directory
+        .databases()
+        .load("game.sqlite", None, None)
+        .await
+        .unwrap();
+    let mut writer = database.lock().await.unwrap();
+    sqlx::raw_sql(SCHEMA).execute(&mut *writer).await.unwrap();
+    drop(writer);
+    database
+}
+
+fn snapshot(name: &str) -> Json<Snapshot> {
+    Json(Snapshot {
+        variables: vec![name.to_owned()],
+    })
+}
+
+#[test]
+fn creates_reads_and_stamps_a_model() {
+    let directory = TempDirectory::new("create");
+    run(async {
+        let db = database(&directory).await;
+        let save = Save::create(
+            &*db,
+            crate::values! { slot: Some(1_i64), kind: SaveKind::Manual, tick: 48_i64, snapshot: snapshot("a") },
+        )
+        .await
+        .unwrap();
+        assert_eq!(save.slot, Some(1));
+        assert_eq!(save.kind, SaveKind::Manual);
+        assert_eq!(*save.snapshot, *snapshot("a"));
+        assert!(save.created_at.0 > 0);
+        assert_eq!(save.created_at, save.updated_at);
+
+        let found = Save::find(&*db, save.id).await.unwrap().unwrap();
+        assert_eq!(found.tick, 48);
+    });
+}
+
+#[test]
+fn queries_keep_the_newest_autosaves_and_delete_the_rest() {
+    let directory = TempDirectory::new("query");
+    run(async {
+        let db = database(&directory).await;
+        for minute in 0..13_i64 {
+            Save::create(
+                &*db,
+                crate::values! {
+                    slot: None::<i64>,
+                    kind: SaveKind::Auto,
+                    tick: minute,
+                    snapshot: snapshot("auto"),
+                    updated_at: UnixMs(minute),
+                },
+            )
+            .await
+            .unwrap();
+        }
+        Save::create(
+            &*db,
+            crate::values! { slot: Some(1_i64), kind: SaveKind::Manual, tick: 0_i64, snapshot: snapshot("manual") },
+        )
+        .await
+        .unwrap();
+
+        let expired = Save::query()
+            .where_eq("kind", "auto")
+            .order_by_desc("updated_at")
+            .offset(10)
+            .all(&*db)
+            .await
+            .unwrap();
+        assert_eq!(
+            expired.iter().map(|save| save.tick).collect::<Vec<_>>(),
+            [2, 1, 0]
+        );
+        assert_eq!(Save::delete_many(&*db, &expired).await.unwrap(), 3);
+
+        assert_eq!(
+            Save::query()
+                .where_eq("kind", "auto")
+                .count(&*db)
+                .await
+                .unwrap(),
+            10
+        );
+        assert_eq!(Save::query().count(&*db).await.unwrap(), 11);
+        assert_eq!(
+            Save::query()
+                .where_in("kind", ["manual", "quick"])
+                .count(&*db)
+                .await
+                .unwrap(),
+            1
+        );
+    });
+}
+
+#[test]
+fn updates_and_deletes_a_model() {
+    let directory = TempDirectory::new("update");
+    run(async {
+        let db = database(&directory).await;
+        let save = Save::create(
+            &*db,
+            crate::values! {
+                slot: None::<i64>,
+                kind: SaveKind::Quick,
+                tick: 1_i64,
+                snapshot: snapshot("a"),
+                updated_at: UnixMs(5),
+            },
+        )
+        .await
+        .unwrap();
+        let updated = save
+            .update(
+                &*db,
+                crate::values! { tick: 9_i64, snapshot: snapshot("b") },
+            )
+            .await
+            .unwrap();
+        assert_eq!(updated.tick, 9);
+        assert_eq!(*updated.snapshot, *snapshot("b"));
+        assert!(updated.updated_at > UnixMs(5));
+
+        updated.delete(&*db).await.unwrap();
+        assert!(Save::find(&*db, save.id).await.unwrap().is_none());
+        assert!(matches!(
+            save.update(&*db, crate::values! { tick: 2_i64 }).await,
+            Err(Error::RowGone { table: "saves" })
+        ));
+    });
+}
+
+#[test]
+fn a_raw_identifier_names_its_column() {
+    let directory = TempDirectory::new("raw");
+    run(async {
+        let db = database(&directory).await;
+        Variable::update_or_create(
+            &*db,
+            crate::values! { r#ref: "clock.tick" },
+            crate::values! { value: Some(Json(serde_json::json!(48))) },
+        )
+        .await
+        .unwrap();
+        let variable = Variable::update_or_create(
+            &*db,
+            crate::values! { r#ref: "clock.tick" },
+            crate::values! { value: Some(Json(serde_json::json!(49))) },
+        )
+        .await
+        .unwrap();
+        assert_eq!(variable.r#ref, "clock.tick");
+        assert_eq!(
+            variable.value.map(|value| value.0),
+            Some(serde_json::json!(49))
+        );
+        assert_eq!(Variable::query().count(&*db).await.unwrap(), 1);
+    });
+}
+
+#[test]
+fn a_transaction_commits_or_rolls_back() {
+    let directory = TempDirectory::new("transaction");
+    run(async {
+        let db = database(&directory).await;
+        let tx = db.transaction().await.unwrap();
+        Variable::create(&tx, crate::values! { r#ref: "a", value: None::<Json<i64>> })
+            .await
+            .unwrap();
+        tx.rollback().await.unwrap();
+        assert_eq!(Variable::query().count(&*db).await.unwrap(), 0);
+
+        let tx = db.transaction().await.unwrap();
+        Variable::query().delete(&tx).await.unwrap();
+        Variable::create_many(
+            &tx,
+            vec![
+                crate::values! { r#ref: "a", value: None::<Json<i64>> },
+                crate::values! { r#ref: "b", value: Some(Json(2_i64)) },
+            ],
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(Variable::query().count(&*db).await.unwrap(), 2);
+    });
+}
+
+#[test]
+fn an_unknown_column_is_refused() {
+    let directory = TempDirectory::new("unknown");
+    run(async {
+        let db = database(&directory).await;
+        assert!(matches!(
+            Save::query().where_eq("nope", 1_i64).all(&*db).await,
+            Err(Error::UnknownColumn { table: "saves", .. })
+        ));
+    });
+}

@@ -73,6 +73,19 @@ pub enum Error {
     #[error("the value {0} is not finite and cannot cross as a number")]
     NotFinite(f64),
 
+    #[error("{table}.{column} holds a value that is not {expected}")]
+    FieldType {
+        table: &'static str,
+        column: String,
+        expected: &'static str,
+    },
+
+    #[error("{table} has no column {column}")]
+    UnknownColumn { table: &'static str, column: String },
+
+    #[error("{table} no longer has the row this model was read from")]
+    RowGone { table: &'static str },
+
     #[error(
         "a script of several statements takes no params, and this one holds a placeholder: \
          send the statement that needs params on its own"
@@ -145,7 +158,9 @@ impl Error {
             | Self::IntegerRange(_)
             | Self::WholeNumberRange(_)
             | Self::NotFinite(_)
+            | Self::FieldType { .. }
             | Self::ScriptPlaceholder => Code::Value,
+            Self::UnknownColumn { .. } => Code::Misuse,
             Self::UnknownHandle(_)
             | Self::UnknownTransaction(_)
             | Self::Closed(_)

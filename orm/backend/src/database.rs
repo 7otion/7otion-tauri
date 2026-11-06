@@ -37,7 +37,7 @@ pub struct Database {
 }
 
 /// None once the database is closed.
-struct Writer {
+pub(crate) struct Writer {
     connection: Option<SqliteConnection>,
 }
 
@@ -316,7 +316,15 @@ impl Database {
         Ok(())
     }
 
-    async fn acquire_writer(&self) -> Result<OwnedMutexGuard<Writer>> {
+    pub(crate) async fn reader(&self) -> Result<Reader<'_>> {
+        let mut reader = self.readers.acquire(&self.id).await?;
+        let _ = sqlx::query("SELECT 1 FROM sqlite_master LIMIT 1")
+            .fetch_optional(&mut *reader)
+            .await;
+        Ok(reader)
+    }
+
+    pub(crate) async fn acquire_writer(&self) -> Result<OwnedMutexGuard<Writer>> {
         let wait = self.config.writer_wait_duration();
         let writer = timeout(wait, self.writer.clone().lock_owned())
             .await
@@ -548,7 +556,7 @@ impl Database {
     /// The first group of keywords the flag answers wrongly: they change connection or
     /// transaction state without writing pages. The second plainly writes and is taken at its
     /// word, so an ordinary write never waits for a reader before waiting for the writer.
-    fn needs_writer(sql: &str) -> bool {
+    pub(crate) fn needs_writer(sql: &str) -> bool {
         const WRITER_FIRST_WORDS: &[&str] = &[
             "PRAGMA",
             "ATTACH",
@@ -668,7 +676,7 @@ struct Inspected {
 }
 
 impl Writer {
-    fn open(&mut self, id: &str) -> Result<&mut SqliteConnection> {
+    pub(crate) fn open(&mut self, id: &str) -> Result<&mut SqliteConnection> {
         self.connection
             .as_mut()
             .ok_or_else(|| Error::Closed(id.to_owned()))
@@ -725,7 +733,7 @@ impl Readers {
     }
 }
 
-struct Reader<'a> {
+pub(crate) struct Reader<'a> {
     readers: &'a Readers,
     connection: Option<SqliteConnection>,
     _permit: SemaphorePermit<'a>,
