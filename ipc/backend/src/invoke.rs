@@ -22,6 +22,21 @@ pub struct Call {
     pub headers: HashMap<String, String>,
 }
 
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub enum Incoming {
+    Subscribe { subscribe: String },
+    Unsubscribe { unsubscribe: String },
+    Call(Call),
+}
+
+#[derive(Serialize)]
+pub struct Event {
+    pub event: String,
+    pub id: u32,
+    pub payload: Value,
+}
+
 #[derive(Serialize)]
 #[serde(untagged)]
 pub enum Answer {
@@ -29,6 +44,7 @@ pub enum Answer {
     Ok { id: u64, ok: Value },
     Raw { id: u64, raw: String },
     Err { id: Option<u64>, err: Value },
+    Event { event: Event },
 }
 
 #[derive(Serialize)]

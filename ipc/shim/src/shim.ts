@@ -9,11 +9,18 @@ type Answer = {
 	raw?: string;
 	err?: unknown;
 	hello?: Hello;
+	event?: EmittedEvent;
 };
 
 type Hello = {
 	label: string;
 	path: { sep: string; delimiter: string };
+};
+
+type EmittedEvent = {
+	event: string;
+	id: number;
+	payload: unknown;
 };
 
 type InvokeOptions = {
@@ -30,6 +37,10 @@ export function install(url: string): void {
 		value: bridge.internals(),
 		configurable: true,
 	});
+	Object.defineProperty(window, '__TAURI_EVENT_PLUGIN_INTERNALS__', {
+		value: bridge.eventInternals(),
+		configurable: true,
+	});
 }
 
 class Bridge {
@@ -37,11 +48,12 @@ class Bridge {
 	private socket!: WebSocket;
 	private readonly pending = new Map<number, Pending>();
 	private readonly callbacks = new Map<number, (payload: unknown) => void>();
+	private readonly listeners = new Map<string, Map<number, number>>();
 	private readonly queued: string[] = [];
 	private isOpen = false;
-	private hasWarnedAboutEvents = false;
 	private nextId = 1;
 	private nextCallbackId = 1;
+	private nextListenerId = 1;
 
 	readonly metadata = {
 		currentWindow: { label: 'main' },
@@ -76,27 +88,35 @@ class Bridge {
 		};
 	}
 
+	eventInternals() {
+		return {
+			unregisterListener: (event: string, listenerId: number) =>
+				this.listeners.get(event)?.delete(listenerId),
+		};
+	}
+
 	invoke(
 		cmd: string,
 		args: Record<string, unknown> = {},
 		options?: InvokeOptions,
 	): Promise<unknown> {
-		if (cmd === EVENT_LISTEN) {
-			this.warnAboutEvents();
-			return Promise.resolve(0);
+		if (cmd === EVENT_LISTEN)
+			return Promise.resolve(
+				this.listen(args.event as string, args.handler as number),
+			);
+		if (cmd === EVENT_UNLISTEN) {
+			this.unlisten(args.event as string, args.eventId as number);
+			return Promise.resolve(null);
 		}
-		if (cmd === EVENT_UNLISTEN) return Promise.resolve(null);
 
 		const id = this.nextId++;
 		const headers =
 			options?.headers instanceof Headers
 				? Object.fromEntries(options.headers)
 				: (options?.headers ?? {});
-		const message = JSON.stringify({ id, cmd, args, headers });
 		return new Promise((resolve, reject) => {
 			this.pending.set(id, { resolve, reject });
-			if (this.isOpen) this.socket.send(message);
-			else this.queued.push(message);
+			this.send({ id, cmd, args, headers });
 		});
 	}
 
@@ -117,10 +137,38 @@ class Bridge {
 		return `${http}/asset?path=${encodeURIComponent(path)}`;
 	}
 
+	private listen(event: string, handler: number): number {
+		const listenerId = this.nextListenerId++;
+		let handlers = this.listeners.get(event);
+		if (!handlers) {
+			handlers = new Map();
+			this.listeners.set(event, handlers);
+		}
+		if (!handlers.size) this.send({ subscribe: event });
+		handlers.set(listenerId, handler);
+		return listenerId;
+	}
+
+	private unlisten(event: string, listenerId: number): void {
+		const handlers = this.listeners.get(event);
+		handlers?.delete(listenerId);
+		if (handlers?.size) return;
+		this.listeners.delete(event);
+		this.send({ unsubscribe: event });
+	}
+
+	private send(message: unknown): void {
+		const text = JSON.stringify(message);
+		if (this.isOpen) this.socket.send(text);
+		else this.queued.push(text);
+	}
+
 	private connect(): void {
 		this.socket = new WebSocket(`${this.url}/ipc`);
 		this.socket.onopen = () => {
 			this.isOpen = true;
+			for (const [event, handlers] of this.listeners)
+				if (handlers.size) this.send({ subscribe: event });
 			for (const message of this.queued.splice(0))
 				this.socket.send(message);
 		};
@@ -133,6 +181,7 @@ class Bridge {
 			);
 			for (const call of this.pending.values()) call.reject(closed);
 			this.pending.clear();
+			this.queued.length = 0;
 			setTimeout(() => this.connect(), 1000);
 		};
 	}
@@ -142,6 +191,13 @@ class Bridge {
 			this.metadata.currentWindow.label = answer.hello.label;
 			this.metadata.currentWebview.label = answer.hello.label;
 			this.plugins.path = answer.hello.path;
+			return;
+		}
+		if (answer.event) {
+			const emitted = answer.event;
+			for (const handler of this.listeners.get(emitted.event)?.values() ??
+				[])
+				this.callbacks.get(handler)?.(emitted);
 			return;
 		}
 		if (answer.id === null || answer.id === undefined) {
@@ -157,13 +213,5 @@ class Bridge {
 				Uint8Array.from(atob(answer.raw!), c => c.charCodeAt(0)),
 			);
 		else call.resolve(answer.ok);
-	}
-
-	private warnAboutEvents(): void {
-		if (this.hasWarnedAboutEvents) return;
-		this.hasWarnedAboutEvents = true;
-		console.warn(
-			'[7otion-ipc] events are not carried to the browser; listen() does nothing here.',
-		);
 	}
 }

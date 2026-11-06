@@ -52,11 +52,15 @@ on it work unchanged.
   the SQLite plugin does, so reloading the browser never releases the app
   window's databases, and the window reloading never releases the browser's.
 
+- Events: a client sends `{ "subscribe": name }` and the plugin listens to
+  that event on any target, forwarding each emission as `{ "event": { event,
+  id, payload } }`; `{ "unsubscribe": name }` stops it, and closing the
+  socket drops all of the client's subscriptions. Emitting from the browser
+  works as an ordinary command.
+
 ## Not covered
 
-- Events and channels. A listener registered through the socket would be
-  called back in the app's own window, not in the browser. The shim answers
-  `listen` with a no-op and says so once. Emitting from the browser works.
+- Channels.
 - Binary request bodies. Arguments travel as JSON.
 
 ## License

@@ -31,8 +31,11 @@ browser.
 `convertFileSrc` (served by the plugin's `/asset` route), `metadata` (the
 window label) and `plugins.path` (the platform's separators).
 
-`listen` resolves to a no-op and warns once: events are not carried to the
-browser.
+`listen` and `unlisten` (and `__TAURI_EVENT_PLUGIN_INTERNALS__`, which
+`unlisten` calls) work: the first listener for an event subscribes to it
+over the socket, the last one to leave unsubscribes, and every event the app
+emits under that name reaches the handlers as `{ event, id, payload }`, as in
+the app's own window. Subscriptions are renewed after a reconnect.
 
 ## License
 

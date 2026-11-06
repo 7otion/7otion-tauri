@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -9,15 +10,16 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use serde::Deserialize;
-use tauri::{AppHandle, Emitter, Runtime};
+use serde_json::Value;
+use tauri::{AppHandle, Emitter, EventId, Listener, Runtime};
 use tokio::net::TcpListener;
-use tokio::sync::mpsc;
+use tokio::sync::mpsc::{self, UnboundedSender};
 use tower::ServiceExt;
 use tower_http::cors::CorsLayer;
 use tower_http::services::ServeFile;
 
 use crate::CLIENT_CLOSED;
-use crate::invoke::{Answer, Call, dispatch};
+use crate::invoke::{Answer, Event, Incoming, dispatch};
 
 static CLIENTS: AtomicU64 = AtomicU64::new(1);
 
@@ -141,11 +143,22 @@ async fn converse<R: Runtime>(mut socket: WebSocket, shared: &Shared<R>, client:
         return;
     }
 
+    let mut subscriptions: HashMap<String, EventId> = HashMap::new();
     loop {
         tokio::select! {
             incoming = socket.recv() => match incoming {
-                Some(Ok(Message::Text(text))) => match serde_json::from_str::<Call>(text.as_str()) {
-                    Ok(call) => dispatch(&shared.app, &shared.window, &shared.origin, client, call, tx.clone()),
+                Some(Ok(Message::Text(text))) => match serde_json::from_str::<Incoming>(text.as_str()) {
+                    Ok(Incoming::Call(call)) => dispatch(&shared.app, &shared.window, &shared.origin, client, call, tx.clone()),
+                    Ok(Incoming::Subscribe { subscribe }) => {
+                        subscriptions
+                            .entry(subscribe)
+                            .or_insert_with_key(|name| forward(&shared.app, name, tx.clone()));
+                    }
+                    Ok(Incoming::Unsubscribe { unsubscribe }) => {
+                        if let Some(id) = subscriptions.remove(&unsubscribe) {
+                            shared.app.unlisten(id);
+                        }
+                    }
                     Err(error) => {
                         let _ = tx.send(Answer::protocol(error.to_string()));
                     }
@@ -161,4 +174,20 @@ async fn converse<R: Runtime>(mut socket: WebSocket, shared: &Shared<R>, client:
             }
         }
     }
+    for id in subscriptions.into_values() {
+        shared.app.unlisten(id);
+    }
+}
+
+fn forward<R: Runtime>(app: &AppHandle<R>, name: &str, tx: UnboundedSender<Answer>) -> EventId {
+    let event = name.to_owned();
+    app.listen_any(name, move |emitted| {
+        let _ = tx.send(Answer::Event {
+            event: Event {
+                event: event.clone(),
+                id: emitted.id(),
+                payload: serde_json::from_str(emitted.payload()).unwrap_or(Value::Null),
+            },
+        });
+    })
 }
