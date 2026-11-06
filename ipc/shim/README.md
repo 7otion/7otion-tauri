@@ -32,10 +32,12 @@ browser.
 window label) and `plugins.path` (the platform's separators).
 
 `listen` and `unlisten` (and `__TAURI_EVENT_PLUGIN_INTERNALS__`, which
-`unlisten` calls) work: the first listener for an event subscribes to it
-over the socket, the last one to leave unsubscribes, and every event the app
-emits under that name reaches the handlers as `{ event, id, payload }`, as in
-the app's own window. Subscriptions are renewed after a reconnect.
+`unlisten` calls) work: the first listener for an event and target
+subscribes to it over the socket, the last one to leave unsubscribes, and
+every event the app emits to that target reaches the handlers as
+`{ event, id, payload }`, as in the app's own window. Subscriptions are
+renewed after a reconnect. The plugin's README says which targets match
+exactly.
 
 ## License
 

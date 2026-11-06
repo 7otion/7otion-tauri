@@ -17,11 +17,29 @@ type Hello = {
 	path: { sep: string; delimiter: string };
 };
 
+type EventTarget = {
+	kind: string;
+	label?: string;
+};
+
 type EmittedEvent = {
 	event: string;
+	target: EventTarget;
 	id: number;
 	payload: unknown;
 };
+
+type Listener = {
+	event: string;
+	target: EventTarget;
+	handler: number;
+};
+
+const ANY_TARGET: EventTarget = { kind: 'Any' };
+
+function subscriptionKey(event: string, target: EventTarget): string {
+	return JSON.stringify([event, target.kind, target.label ?? null]);
+}
 
 type InvokeOptions = {
 	headers?: Headers | Record<string, string>;
@@ -48,7 +66,7 @@ class Bridge {
 	private socket!: WebSocket;
 	private readonly pending = new Map<number, Pending>();
 	private readonly callbacks = new Map<number, (payload: unknown) => void>();
-	private readonly listeners = new Map<string, Map<number, number>>();
+	private readonly listeners = new Map<number, Listener>();
 	private readonly queued: string[] = [];
 	private isOpen = false;
 	private nextId = 1;
@@ -90,8 +108,8 @@ class Bridge {
 
 	eventInternals() {
 		return {
-			unregisterListener: (event: string, listenerId: number) =>
-				this.listeners.get(event)?.delete(listenerId),
+			unregisterListener: (_event: string, listenerId: number) =>
+				this.unlisten(listenerId),
 		};
 	}
 
@@ -102,10 +120,15 @@ class Bridge {
 	): Promise<unknown> {
 		if (cmd === EVENT_LISTEN)
 			return Promise.resolve(
-				this.listen(args.event as string, args.handler as number),
+				this.listen({
+					event: args.event as string,
+					target:
+						(args.target as EventTarget | undefined) ?? ANY_TARGET,
+					handler: args.handler as number,
+				}),
 			);
 		if (cmd === EVENT_UNLISTEN) {
-			this.unlisten(args.event as string, args.eventId as number);
+			this.unlisten(args.eventId as number);
 			return Promise.resolve(null);
 		}
 
@@ -137,24 +160,38 @@ class Bridge {
 		return `${http}/asset?path=${encodeURIComponent(path)}`;
 	}
 
-	private listen(event: string, handler: number): number {
+	private listen(listener: Listener): number {
 		const listenerId = this.nextListenerId++;
-		let handlers = this.listeners.get(event);
-		if (!handlers) {
-			handlers = new Map();
-			this.listeners.set(event, handlers);
-		}
-		if (!handlers.size) this.send({ subscribe: event });
-		handlers.set(listenerId, handler);
+		if (!this.isSubscribed(listener.event, listener.target))
+			this.send({ subscribe: listener.event, target: listener.target });
+		this.listeners.set(listenerId, listener);
 		return listenerId;
 	}
 
-	private unlisten(event: string, listenerId: number): void {
-		const handlers = this.listeners.get(event);
-		handlers?.delete(listenerId);
-		if (handlers?.size) return;
-		this.listeners.delete(event);
-		this.send({ unsubscribe: event });
+	private unlisten(listenerId: number): void {
+		const listener = this.listeners.get(listenerId);
+		if (!listener) return;
+		this.listeners.delete(listenerId);
+		if (!this.isSubscribed(listener.event, listener.target))
+			this.send({ unsubscribe: listener.event, target: listener.target });
+	}
+
+	private isSubscribed(event: string, target: EventTarget): boolean {
+		const key = subscriptionKey(event, target);
+		for (const listener of this.listeners.values())
+			if (subscriptionKey(listener.event, listener.target) === key)
+				return true;
+		return false;
+	}
+
+	private subscriptions(): Listener[] {
+		const unique = new Map<string, Listener>();
+		for (const listener of this.listeners.values())
+			unique.set(
+				subscriptionKey(listener.event, listener.target),
+				listener,
+			);
+		return [...unique.values()];
 	}
 
 	private send(message: unknown): void {
@@ -167,8 +204,8 @@ class Bridge {
 		this.socket = new WebSocket(`${this.url}/ipc`);
 		this.socket.onopen = () => {
 			this.isOpen = true;
-			for (const [event, handlers] of this.listeners)
-				if (handlers.size) this.send({ subscribe: event });
+			for (const { event, target } of this.subscriptions())
+				this.send({ subscribe: event, target });
 			for (const message of this.queued.splice(0))
 				this.socket.send(message);
 		};
@@ -194,10 +231,15 @@ class Bridge {
 			return;
 		}
 		if (answer.event) {
-			const emitted = answer.event;
-			for (const handler of this.listeners.get(emitted.event)?.values() ??
-				[])
-				this.callbacks.get(handler)?.(emitted);
+			const { event, target, id, payload } = answer.event;
+			const key = subscriptionKey(event, target);
+			for (const listener of [...this.listeners.values()])
+				if (subscriptionKey(listener.event, listener.target) === key)
+					this.callbacks.get(listener.handler)?.({
+						event,
+						id,
+						payload,
+					});
 			return;
 		}
 		if (answer.id === null || answer.id === undefined) {

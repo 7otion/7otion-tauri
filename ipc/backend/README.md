@@ -52,10 +52,15 @@ on it work unchanged.
   the SQLite plugin does, so reloading the browser never releases the app
   window's databases, and the window reloading never releases the browser's.
 
-- Events: a client sends `{ "subscribe": name }` and the plugin listens to
-  that event on any target, forwarding each emission as `{ "event": { event,
-  id, payload } }`; `{ "unsubscribe": name }` stops it, and closing the
-  socket drops all of the client's subscriptions. Emitting from the browser
+- Events: a client sends `{ "subscribe": name, "target": target }` and the
+  plugin listens to that event for that target, forwarding each emission as
+  `{ "event": { event, target, id, payload } }`; `{ "unsubscribe": name,
+  "target": target }` stops it, and closing the socket drops all of the
+  client's subscriptions. A missing target means `{ "kind": "Any" }`. The
+  targets `Any`, `App` and `WebviewWindow` are matched exactly as in the
+  app's own window, except that a `WebviewWindow` the app does not have
+  receives nothing; `Window`, `Webview` and `AnyLabel` have no stable Tauri
+  listener and receive the event on any target. Emitting from the browser
   works as an ordinary command.
 
 ## Not covered

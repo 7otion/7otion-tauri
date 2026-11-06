@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -11,7 +12,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use serde::Deserialize;
 use serde_json::Value;
-use tauri::{AppHandle, Emitter, EventId, Listener, Runtime};
+use tauri::{AppHandle, Emitter, EventId, EventTarget, Listener, Manager, Runtime};
 use tokio::net::TcpListener;
 use tokio::sync::mpsc::{self, UnboundedSender};
 use tower::ServiceExt;
@@ -143,19 +144,22 @@ async fn converse<R: Runtime>(mut socket: WebSocket, shared: &Shared<R>, client:
         return;
     }
 
-    let mut subscriptions: HashMap<String, EventId> = HashMap::new();
+    let mut subscriptions: HashMap<(String, EventTarget), EventId> = HashMap::new();
     loop {
         tokio::select! {
             incoming = socket.recv() => match incoming {
                 Some(Ok(Message::Text(text))) => match serde_json::from_str::<Incoming>(text.as_str()) {
                     Ok(Incoming::Call(call)) => dispatch(&shared.app, &shared.window, &shared.origin, client, call, tx.clone()),
-                    Ok(Incoming::Subscribe { subscribe }) => {
-                        subscriptions
-                            .entry(subscribe)
-                            .or_insert_with_key(|name| forward(&shared.app, name, tx.clone()));
+                    Ok(Incoming::Subscribe { subscribe, target }) => {
+                        if let Entry::Vacant(entry) = subscriptions.entry((subscribe, target)) {
+                            let (name, target) = entry.key();
+                            if let Some(id) = forward(&shared.app, name, target, tx.clone()) {
+                                entry.insert(id);
+                            }
+                        }
                     }
-                    Ok(Incoming::Unsubscribe { unsubscribe }) => {
-                        if let Some(id) = subscriptions.remove(&unsubscribe) {
+                    Ok(Incoming::Unsubscribe { unsubscribe, target }) => {
+                        if let Some(id) = subscriptions.remove(&(unsubscribe, target)) {
                             shared.app.unlisten(id);
                         }
                     }
@@ -179,15 +183,29 @@ async fn converse<R: Runtime>(mut socket: WebSocket, shared: &Shared<R>, client:
     }
 }
 
-fn forward<R: Runtime>(app: &AppHandle<R>, name: &str, tx: UnboundedSender<Answer>) -> EventId {
+fn forward<R: Runtime>(
+    app: &AppHandle<R>,
+    name: &str,
+    target: &EventTarget,
+    tx: UnboundedSender<Answer>,
+) -> Option<EventId> {
     let event = name.to_owned();
-    app.listen_any(name, move |emitted| {
+    let subscribed = target.clone();
+    let handler = move |emitted: tauri::Event| {
         let _ = tx.send(Answer::Event {
             event: Event {
                 event: event.clone(),
+                target: subscribed.clone(),
                 id: emitted.id(),
                 payload: serde_json::from_str(emitted.payload()).unwrap_or(Value::Null),
             },
         });
-    })
+    };
+    match target {
+        EventTarget::App => Some(app.listen(name, handler)),
+        EventTarget::WebviewWindow { label } => app
+            .get_webview_window(label)
+            .map(|webview| webview.listen(name, handler)),
+        _ => Some(app.listen_any(name, handler)),
+    }
 }

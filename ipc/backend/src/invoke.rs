@@ -7,7 +7,7 @@ use serde_json::{Map, Value};
 use tauri::http::{HeaderMap, HeaderName, HeaderValue};
 use tauri::ipc::{CallbackFn, InvokeBody, InvokeResponse, InvokeResponseBody};
 use tauri::webview::InvokeRequest;
-use tauri::{AppHandle, Manager, Runtime, Url};
+use tauri::{AppHandle, EventTarget, Manager, Runtime, Url};
 
 use crate::CLIENT_HEADER;
 use tokio::sync::mpsc::UnboundedSender;
@@ -25,14 +25,27 @@ pub struct Call {
 #[derive(Deserialize)]
 #[serde(untagged)]
 pub enum Incoming {
-    Subscribe { subscribe: String },
-    Unsubscribe { unsubscribe: String },
+    Subscribe {
+        subscribe: String,
+        #[serde(default = "any_target")]
+        target: EventTarget,
+    },
+    Unsubscribe {
+        unsubscribe: String,
+        #[serde(default = "any_target")]
+        target: EventTarget,
+    },
     Call(Call),
+}
+
+fn any_target() -> EventTarget {
+    EventTarget::Any
 }
 
 #[derive(Serialize)]
 pub struct Event {
     pub event: String,
+    pub target: EventTarget,
     pub id: u32,
     pub payload: Value,
 }
