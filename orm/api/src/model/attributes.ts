@@ -54,6 +54,12 @@ export class Attributes {
 					`Read what is being set through its draft: model.draft().${column}.`,
 			);
 		}
+		if (!(column in this.committed)) {
+			throw new OrmError(
+				`[orm] This ${this.modelName} was read without ${column}, so it has no ${column} to ` +
+					`show. Select ${column} in the query that reads it, or read the row whole.`,
+			);
+		}
 		return Attributes.handedOut(this.committed[column]);
 	}
 

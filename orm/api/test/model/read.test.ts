@@ -304,6 +304,23 @@ describe('reading', () => {
 		expect(user!.$attributes.persistedKeySignature()).toBeNull();
 	});
 
+	test('a column the row was read without refuses to be read, until a read brings it', async () => {
+		await open();
+
+		const [user] = await User.query()
+			.select('id', 'name')
+			.orderBy('id')
+			.get();
+
+		expect(user!.name).toBe('Ann');
+		expect(() => user!.age).toThrow(
+			'was read without age, so it has no age to show',
+		);
+
+		expect(await User.find(user!.id)).toBe(user!);
+		expect(user!.age).toBe(30);
+	});
+
 	test('a computed column is not a property, but is in toObject()', async () => {
 		await open();
 

@@ -127,6 +127,11 @@ query.rightJoin('teams', 'teams.id', '=', 'users.team_id');
 
 With a join, qualify column names both tables share (`'posts.id'`).
 
+A row read with `select()` holds only those columns, and reading another one
+throws. A later read of the row with more columns fills them in on the same
+instance, so a list can leave a wide column out and a detail view can read the
+row whole.
+
 ## Aggregates
 
 ```ts
