@@ -1,24 +1,36 @@
 import type { ModelQuery } from '../query/model-query';
 import { Followed, type Releasable } from './followed.svelte';
 
-interface Counted extends Releasable {
-	readonly current: number;
+interface Held<T> extends Releasable {
+	readonly current: T;
 }
 
-export class Count extends Followed<Counted> {
-	constructor(build: () => ModelQuery<any, any>) {
-		super(build, { current: 0, release() {} });
+export class Aggregate<T> extends Followed<Held<T>> {
+	constructor(
+		build: () => ModelQuery<any, any>,
+		private readonly read: (
+			query: ModelQuery<any, any>,
+		) => Promise<Held<T>>,
+		initial: T,
+	) {
+		super(build, { current: initial, release() {} });
 	}
 
-	protected fetch(query: ModelQuery<any, any>): Promise<Counted> {
-		return query.liveCount();
+	protected fetch(query: ModelQuery<any, any>): Promise<Held<T>> {
+		return this.read(query);
 	}
 
-	get current(): number {
+	get current(): T {
 		return this.held.current;
 	}
 
-	async settled(): Promise<number> {
+	async settled(): Promise<T> {
 		return (await this.whenSettled()).current;
+	}
+}
+
+export class Count extends Aggregate<number> {
+	constructor(build: () => ModelQuery<any, any>) {
+		super(build, query => query.liveCount(), 0);
 	}
 }

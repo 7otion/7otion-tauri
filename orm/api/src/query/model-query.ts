@@ -45,7 +45,7 @@ import {
 import { EagerLoader, type EagerPaths } from './eager-loader';
 import { Hydrator } from './hydrator';
 import { LiveRegistry } from './live';
-import { LiveValue } from './live-value';
+import { LiveValue, type ValueSource } from './live-value';
 import { ModelConditions, ModelFilter, type ModelGroup } from './model-filter';
 
 export type EagerConstraints<R> = {
@@ -319,17 +319,64 @@ export class ModelQuery<M extends Model, R = any>
 		);
 	}
 
-	async liveCount(): Promise<LiveValue<number>> {
+	liveCount(): Promise<LiveValue<number>> {
+		return this.live(() => this.count(), null, {
+			moved: (count, kind) =>
+				kind === 'created' ? count + 1 : count - 1,
+		});
+	}
+
+	liveSum(column: NumericKey<M>): Promise<LiveValue<number>> {
+		return this.live(() => this.sum(column), column);
+	}
+
+	liveAvg(column: NumericKey<M>): Promise<LiveValue<number | null>> {
+		return this.live(() => this.avg(column), column);
+	}
+
+	liveMin<K extends ColumnKey<M>>(
+		column: K,
+	): Promise<LiveValue<ColumnsOf<M>[K] | null>> {
+		return this.live(() => this.min(column), column, {
+			same: (a, b) => this.table.column(column).same(a, b),
+		});
+	}
+
+	liveMax<K extends ColumnKey<M>>(
+		column: K,
+	): Promise<LiveValue<ColumnsOf<M>[K] | null>> {
+		return this.live(() => this.max(column), column, {
+			same: (a, b) => this.table.column(column).same(a, b),
+		});
+	}
+
+	private live<T>(
+		read: () => Promise<T>,
+		column: string | null,
+		options: Pick<ValueSource<T>, 'moved' | 'same'> = {},
+	): Promise<LiveValue<T>> {
+		const filter = this.builder.filterColumns();
+		const { builder } = this;
 		return LiveRegistry.of(this.modelClass.database).turn(
 			async () =>
-				new LiveValue<number>(
+				new LiveValue<T>(
 					{
+						...options,
 						modelClass: this.modelClass,
-						fetch: () => this.count(),
-						decidingColumns: this.builder.filterColumns(),
+						fetch: read,
+						decidingColumns:
+							filter === null || column === null
+								? filter
+								: [...filter, column],
 						also: this.also(),
+						matches: row => {
+							const truth = builder.judge(this.cells(row as M));
+							return truth === undefined
+								? undefined
+								: truth === true;
+						},
 					},
-					await this.count(),
+					await read(),
 				),
 		);
 	}

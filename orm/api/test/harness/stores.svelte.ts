@@ -81,6 +81,17 @@ export class Users extends ConnectionStore {
 	);
 }
 
+export class Ages extends ConnectionStore {
+	onlyActive = $state(false);
+	readonly #users = () =>
+		this.onlyActive ? User.query().where('active', true) : User.query();
+	readonly total = this.summed(this.#users, 'age');
+	readonly mean = this.averaged(this.#users, 'age');
+	readonly youngest = this.minimum(this.#users, 'age');
+	readonly firstJoined = this.minimum(this.#users, 'created_at');
+	readonly oldest = this.maximum(this.#users, 'age');
+}
+
 export class Search extends TabStore {
 	term = $state('');
 	readonly view = this.stored('view', 'grid');

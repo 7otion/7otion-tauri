@@ -140,13 +140,21 @@ await query.value('email');
 await query.paginate(2, 20); // { data, total }, pages start at 1
 ```
 
-`liveCount()` returns a count that stays up to date:
+Each has a live form that stays up to date:
 
 ```ts
 const open = await Task.query().where('done', false).liveCount();
 open.current;
 open.release();
+
+await query.liveSum('age');
+await query.liveAvg('age');
+await query.liveMin('created_at');
+await query.liveMax('created_at');
 ```
+
+A created or deleted row the query does not match asks for nothing, and a count
+takes a matching one without asking.
 
 ## Grouped queries
 

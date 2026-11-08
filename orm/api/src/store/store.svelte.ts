@@ -1,7 +1,8 @@
 import type { Model } from '../model/model';
+import type { ColumnKey, ColumnsOf, NumericKey } from '../model/types';
 import type { ModelQuery } from '../query/model-query';
 import { StoreError } from '../errors';
-import { Count } from './count.svelte';
+import { Aggregate, Count } from './count.svelte';
 import { Query } from './query.svelte';
 import { Stored, type StoredOptions } from './stored.svelte';
 
@@ -115,6 +116,50 @@ export abstract class Store {
 	protected counted(build: () => ModelQuery<any, any>): Count {
 		this.assertLives();
 		return new Count(build);
+	}
+
+	protected summed<M extends Model>(
+		build: () => ModelQuery<M, any>,
+		column: NumericKey<M>,
+	): Aggregate<number> {
+		this.assertLives();
+		return new Aggregate(build, query => query.liveSum(column), 0);
+	}
+
+	protected averaged<M extends Model>(
+		build: () => ModelQuery<M, any>,
+		column: NumericKey<M>,
+	): Aggregate<number | null> {
+		this.assertLives();
+		return new Aggregate<number | null>(
+			build,
+			query => query.liveAvg(column),
+			null,
+		);
+	}
+
+	protected minimum<M extends Model, K extends ColumnKey<M>>(
+		build: () => ModelQuery<M, any>,
+		column: K,
+	): Aggregate<ColumnsOf<M>[K] | null> {
+		this.assertLives();
+		return new Aggregate<ColumnsOf<M>[K] | null>(
+			build,
+			query => query.liveMin(column),
+			null,
+		);
+	}
+
+	protected maximum<M extends Model, K extends ColumnKey<M>>(
+		build: () => ModelQuery<M, any>,
+		column: K,
+	): Aggregate<ColumnsOf<M>[K] | null> {
+		this.assertLives();
+		return new Aggregate<ColumnsOf<M>[K] | null>(
+			build,
+			query => query.liveMax(column),
+			null,
+		);
 	}
 
 	/** A value kept in `localStorage`. */

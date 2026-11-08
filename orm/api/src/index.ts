@@ -55,7 +55,7 @@ export type { EventHandler, ModelEvent, ModelEvents } from './events/events';
 export type { RelationMember } from './write/relation-writer';
 export { StoreError } from './errors';
 export { Query } from './store/query.svelte';
-export { Count } from './store/count.svelte';
+export { Aggregate, Count } from './store/count.svelte';
 export { ConnectionStore } from './store/connection-store';
 export { TabScope } from './store/tab-scope';
 export { TabStore } from './store/tab-store';

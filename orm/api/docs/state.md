@@ -47,6 +47,10 @@ another one with `Other.get()`.
 | `this.stored(key, initial)`          | a value kept in `localStorage` |
 | `this.query(() => Model.query()…)`   | a live query                   |
 | `this.counted(() => Model.query()…)` | a live row count               |
+| `this.summed(() => …, 'column')`     | a live sum                     |
+| `this.averaged(() => …, 'column')`   | a live average, null when none |
+| `this.minimum(() => …, 'column')`    | a live smallest value or null  |
+| `this.maximum(() => …, 'column')`    | a live largest value or null   |
 
 ### Two stores that use each other
 
@@ -94,10 +98,12 @@ A query is iterable, so `{#each library.files as file}` works directly.
 A component can also own a query with `new Query(() => …)`; it ends with the
 component.
 
-### Counts
+### Counts and other aggregates
 
-`this.counted()` ignores limit and offset, so a page and its total can share a
-query:
+`this.counted()`, `this.summed()`, `this.averaged()`, `this.minimum()` and
+`this.maximum()` ignore limit and offset, so a page and its totals can share a
+query. Each is read again when state its query reads changes, and `current`,
+`loaded`, `error` and `settled()` work as on a query:
 
 ```ts
 class Library extends ConnectionStore {
@@ -114,6 +120,7 @@ class Library extends ConnectionStore {
 			.offset((this.page - 1) * this.#perPage),
 	);
 	readonly total = this.counted(() => this.matching());
+	readonly words = this.summed(() => this.matching(), 'word_count');
 	readonly pages = $derived(Math.ceil(this.total.current / this.#perPage));
 }
 ```
