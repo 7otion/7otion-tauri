@@ -1,33 +1,79 @@
 use super::blueprint::{Blueprint, Step};
 use super::column::{Column, DefaultValue};
 use super::quote;
-use super::table::{Declared, Index, Table, Tables};
+use super::table::{Declared, Index, Table, Tables, View, Views};
 
 /// What a migration's `up` is given: the schema as the migrations before it left it.
 /// A declaration that cannot hold panics, naming the migration, when the set is built.
 pub struct Schema {
     migration: &'static str,
     tables: Tables,
+    views: Views,
+    views_before: Views,
+    reshaped: bool,
     statements: Vec<String>,
 }
 
 impl Schema {
-    pub(crate) fn new(migration: &'static str, tables: Tables) -> Self {
+    pub(crate) fn new(migration: &'static str, tables: Tables, views: Views) -> Self {
         Self {
             migration,
             tables,
+            views_before: views.clone(),
+            views,
+            reshaped: false,
             statements: Vec::new(),
         }
     }
 
-    pub(crate) fn finish(self) -> (Tables, Vec<String>) {
-        (self.tables, self.statements)
+    pub(crate) fn finish(self) -> (Tables, Views, Vec<String>) {
+        let wrapped = self.reshaped || self.views != self.views_before;
+        if !wrapped {
+            return (self.tables, self.views, self.statements);
+        }
+        let statements = self
+            .views_before
+            .iter()
+            .map(View::drop_sql)
+            .chain(self.statements)
+            .chain(self.views.iter().map(View::create_sql))
+            .collect();
+        (self.tables, self.views, statements)
+    }
+
+    pub fn view(&mut self, name: &str, select: &str) {
+        self.assert_name(name);
+        if self.tables.contains_key(name) {
+            self.fail(format!("{name} names a table, so it cannot name a view"));
+        }
+        if select.trim().is_empty() {
+            self.fail(format!("view {name} was given no SELECT"));
+        }
+        let view = View {
+            name: name.to_owned(),
+            select: select.to_owned(),
+        };
+        match self.views.iter_mut().find(|held| held.name == name) {
+            Some(held) => *held = view,
+            None => self.views.push(view),
+        }
+    }
+
+    pub fn drop_view(&mut self, name: &str) {
+        let before = self.views.len();
+        self.views.retain(|view| view.name != name);
+        if self.views.len() == before {
+            self.fail(format!("view {name} does not exist"));
+        }
     }
 
     pub fn create(&mut self, table: &str, define: impl FnOnce(&mut Blueprint)) {
         self.assert_name(table);
         if self.tables.contains_key(table) {
             self.fail(format!("table {table} already exists"));
+        }
+        if self.views.iter().any(|view| view.name == table) {
+            self.fail(format!("{table} names a view, so it cannot name a table"));
         }
 
         let mut blueprint = Blueprint::new();
@@ -66,6 +112,9 @@ impl Schema {
                 Some(column) if column.nullable => self.fail(format!(
                     "column {key} is in the primary key of {table} and nullable"
                 )),
+                Some(column) if column.generated.is_some() => self.fail(format!(
+                    "column {key} is in the primary key of {table} and generated"
+                )),
                 Some(_) => {}
             }
         }
@@ -86,6 +135,7 @@ impl Schema {
         let Some(before) = self.tables.get(table).cloned() else {
             self.fail(format!("table {table} does not exist"));
         };
+        self.reshaped = true;
 
         let mut blueprint = Blueprint::new();
         change(&mut blueprint);
@@ -107,7 +157,7 @@ impl Schema {
                     if target.column(&column.name).is_some() {
                         self.fail(format!("table {table} already has column {}", column.name));
                     }
-                    if !column.nullable && column.default.is_none() {
+                    if !column.nullable && column.default.is_none() && column.generated.is_none() {
                         self.fail(format!(
                             "column {} is required and has no default, so rows already in {table} \
                              would have no value: add it nullable, fill it with execute, then \
@@ -120,7 +170,11 @@ impl Schema {
                     // SQLite adds a column in place unless its default is an expression, or it
                     // is a foreign key whose default is not null.
                     let in_place = column.default != Some(DefaultValue::Now)
-                        && !(column.references.is_some() && column.default.is_some());
+                        && !(column.references.is_some() && column.default.is_some())
+                        && !column
+                            .generated
+                            .as_ref()
+                            .is_some_and(|generated| generated.stored);
                     if in_place {
                         let sql = column.sql(target.referenced_key(&column, &self.tables));
                         self.push(format!("ALTER TABLE {} ADD COLUMN {sql}", quote(table)));
@@ -196,7 +250,9 @@ impl Schema {
                     };
                     blueprint.changes[*at].apply(column);
                     let column = column.clone();
-                    if target.primary.contains(name) && column.nullable {
+                    if target.primary.contains(name)
+                        && (column.nullable || column.generated.is_some())
+                    {
                         self.fail(format!("column {name} is in the primary key of {table}"));
                     }
                     self.check_column(&target, &column);
@@ -250,6 +306,10 @@ impl Schema {
         if self.tables.contains_key(to) {
             self.fail(format!("table {to} already exists"));
         }
+        if self.views.iter().any(|view| view.name == to) {
+            self.fail(format!("{to} names a view, so it cannot name a table"));
+        }
+        self.reshaped = true;
 
         self.push(format!(
             "ALTER TABLE {} RENAME TO {}",
@@ -294,6 +354,7 @@ impl Schema {
         {
             self.fail(format!("table {table} is referenced by {other}.{column}"));
         }
+        self.reshaped = true;
         self.push(format!("DROP TABLE {}", quote(table)));
         self.tables.remove(table);
     }
@@ -313,7 +374,7 @@ impl Schema {
         let kept: Vec<String> = target
             .columns
             .iter()
-            .filter(|column| physical.column(&column.name).is_some())
+            .filter(|column| column.generated.is_none() && physical.column(&column.name).is_some())
             .map(|column| quote(&column.name))
             .collect();
         let kept = kept.join(", ");

@@ -15,7 +15,7 @@ pub use blueprint::Blueprint;
 pub use column::{Change, Column, DateStorage, DefaultValue, Type};
 pub use schema::Schema;
 
-use table::Tables;
+use table::{Tables, Views};
 
 /// One change to a schema, run once per file.
 pub trait Migration {
@@ -31,6 +31,7 @@ pub struct Migrations {
     planned: Vec<Planned>,
     /// The schema the migrations leave, which every file they run on must match.
     tables: Tables,
+    views: Views,
 }
 
 struct Planned {
@@ -53,10 +54,15 @@ impl Migrations {
             M::NAME
         );
 
-        let mut schema = Schema::new(M::NAME, std::mem::take(&mut self.tables));
+        let mut schema = Schema::new(
+            M::NAME,
+            std::mem::take(&mut self.tables),
+            std::mem::take(&mut self.views),
+        );
         M::up(&mut schema);
-        let (tables, statements) = schema.finish();
+        let (tables, views, statements) = schema.finish();
         self.tables = tables;
+        self.views = views;
         self.planned.push(Planned {
             name: M::NAME,
             statements,

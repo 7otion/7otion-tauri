@@ -718,3 +718,264 @@ impl Migration for DropActive {
 fn dropping_a_column_a_declared_index_holds_is_refused_until_the_index_is_dropped() {
     let _ = crate::migrations![CreateUsers, IndexNames, DropActive];
 }
+
+struct NamedUsers;
+
+impl Migration for NamedUsers {
+    const NAME: &'static str = "named_users";
+
+    fn up(schema: &mut Schema) {
+        schema.view("named_users", "SELECT id, name, email FROM users");
+    }
+}
+
+struct DropEmailUnderView;
+
+impl Migration for DropEmailUnderView {
+    const NAME: &'static str = "drop_email_under_view";
+
+    fn up(schema: &mut Schema) {
+        schema.alter("users", |table| {
+            table.drop("email");
+        });
+        schema.view("named_users", "SELECT id, name FROM users");
+    }
+}
+
+#[test]
+fn a_view_survives_a_rebuild_of_the_table_it_reads() {
+    let directory = TempDirectory::new("view-rebuild");
+    run(async {
+        let (databases, database) =
+            open(&directory, crate::migrations![CreateUsers, NamedUsers]).await;
+        exec(&database, "INSERT INTO users (name) VALUES ('Ann')")
+            .await
+            .unwrap();
+        databases.close(database.id()).await.unwrap();
+
+        let migrations = crate::migrations![CreateUsers, NamedUsers, NameOptional];
+        assert!(migrations.sql().contains("_rebuild_users"));
+        let (_databases, database) = open(&directory, migrations).await;
+
+        assert_eq!(
+            strings(&database, "SELECT name FROM named_users").await,
+            ["Ann"]
+        );
+    });
+}
+
+#[test]
+fn a_column_a_view_reads_is_dropped_once_the_view_is_declared_again() {
+    let directory = TempDirectory::new("view-drop-column");
+    run(async {
+        session(&directory, crate::migrations![CreateUsers, NamedUsers])
+            .await
+            .unwrap();
+
+        let (_databases, database) = open(
+            &directory,
+            crate::migrations![CreateUsers, NamedUsers, DropEmailUnderView],
+        )
+        .await;
+
+        assert_eq!(
+            strings(
+                &database,
+                "SELECT name FROM pragma_table_info('named_users')"
+            )
+            .await,
+            ["id", "name"]
+        );
+    });
+}
+
+#[test]
+fn a_view_the_tables_no_longer_fit_rolls_the_migration_back() {
+    let directory = TempDirectory::new("view-broken");
+    run(async {
+        session(&directory, crate::migrations![CreateUsers, NamedUsers])
+            .await
+            .unwrap();
+
+        let refused = session(
+            &directory,
+            crate::migrations![CreateUsers, NamedUsers, DropEmail],
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            matches!(&refused, Error::BrokenView { view, .. } if view == "named_users"),
+            "{refused}"
+        );
+
+        let (_databases, database) =
+            open(&directory, crate::migrations![CreateUsers, NamedUsers]).await;
+        assert_eq!(applied(&database).await, ["create_users", "named_users"]);
+    });
+}
+
+#[test]
+fn a_view_changed_by_hand_is_refused() {
+    let directory = TempDirectory::new("view-drift");
+    run(async {
+        let (databases, database) =
+            open(&directory, crate::migrations![CreateUsers, NamedUsers]).await;
+        exec(
+            &database,
+            "DROP VIEW named_users; CREATE VIEW named_users AS SELECT id FROM users",
+        )
+        .await
+        .unwrap();
+        databases.close(database.id()).await.unwrap();
+
+        let refused = session(&directory, crate::migrations![CreateUsers, NamedUsers])
+            .await
+            .unwrap_err();
+
+        assert!(
+            matches!(&refused, Error::SchemaDrift { difference, .. } if difference.contains("named_users")),
+            "{refused}"
+        );
+    });
+}
+
+struct CreateEntries;
+
+impl Migration for CreateEntries {
+    const NAME: &'static str = "create_entries";
+
+    fn up(schema: &mut Schema) {
+        schema.create("entries", |table| {
+            table.id();
+            table.integer("size");
+            table.integer("used").nullable();
+            table.text("item_key").generated("'e' || id");
+            table.index(&["item_key"]);
+        });
+    }
+}
+
+struct AddFreed;
+
+impl Migration for AddFreed {
+    const NAME: &'static str = "add_freed";
+
+    fn up(schema: &mut Schema) {
+        schema.alter("entries", |table| {
+            table
+                .integer("freed")
+                .generated("MAX(0, size - COALESCE(used, 0))");
+        });
+    }
+}
+
+struct StoreFreed;
+
+impl Migration for StoreFreed {
+    const NAME: &'static str = "store_freed";
+
+    fn up(schema: &mut Schema) {
+        schema.alter("entries", |table| {
+            table
+                .change("freed")
+                .generated_stored("MAX(0, size - COALESCE(used, 0))");
+        });
+    }
+}
+
+#[test]
+fn a_generated_column_is_computed_indexed_and_checked() {
+    let directory = TempDirectory::new("generated");
+    run(async {
+        let migrations = crate::migrations![CreateEntries, AddFreed];
+        let sql = migrations.sql();
+        assert!(sql.contains("GENERATED ALWAYS AS ('e' || id) VIRTUAL"));
+        assert!(sql.contains("ALTER TABLE \"entries\" ADD COLUMN \"freed\""));
+        let (databases, database) = open(&directory, migrations).await;
+        exec(
+            &database,
+            "INSERT INTO entries (id, size, used) VALUES (5, 10, 4)",
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            strings(
+                &database,
+                "SELECT item_key || ':' || freed FROM entries WHERE item_key = 'e5'"
+            )
+            .await,
+            ["e5:6"]
+        );
+        assert!(
+            exec(
+                &database,
+                "INSERT INTO entries (id, size, item_key) VALUES (6, 1, 'x')"
+            )
+            .await
+            .is_err()
+        );
+        databases.close(database.id()).await.unwrap();
+
+        let migrations = crate::migrations![CreateEntries, AddFreed, StoreFreed];
+        assert!(migrations.sql().contains("_rebuild_entries"));
+        let (_databases, database) = open(&directory, migrations).await;
+        assert_eq!(
+            strings(&database, "SELECT CAST(freed AS TEXT) FROM entries").await,
+            ["6"]
+        );
+    });
+}
+
+struct GeneratedKey;
+
+impl Migration for GeneratedKey {
+    const NAME: &'static str = "generated_key";
+
+    fn up(schema: &mut Schema) {
+        schema.create("keys", |table| {
+            table.text("key").generated("'k'");
+            table.primary(&["key"]);
+        });
+    }
+}
+
+#[test]
+#[should_panic(expected = "column key is in the primary key of keys and generated")]
+fn a_generated_primary_key_is_refused_when_the_set_is_built() {
+    let _ = crate::migrations![GeneratedKey];
+}
+
+struct GeneratedDefault;
+
+impl Migration for GeneratedDefault {
+    const NAME: &'static str = "generated_default";
+
+    fn up(schema: &mut Schema) {
+        schema.create("things", |table| {
+            table.id();
+            table.integer("twice").generated("id * 2").default(0);
+        });
+    }
+}
+
+#[test]
+#[should_panic(expected = "column twice is generated, so it takes no default")]
+fn a_generated_column_with_a_default_is_refused_when_the_set_is_built() {
+    let _ = crate::migrations![GeneratedDefault];
+}
+
+struct ViewOverTable;
+
+impl Migration for ViewOverTable {
+    const NAME: &'static str = "view_over_table";
+
+    fn up(schema: &mut Schema) {
+        schema.view("users", "SELECT 1");
+    }
+}
+
+#[test]
+#[should_panic(expected = "users names a table, so it cannot name a view")]
+fn a_view_named_as_a_table_is_refused_when_the_set_is_built() {
+    let _ = crate::migrations![CreateUsers, ViewOverTable];
+}

@@ -127,6 +127,13 @@ pub enum Error {
         parent: String,
     },
 
+    #[error("after migrating {database}, view {view} cannot be read: {source}")]
+    BrokenView {
+        database: String,
+        view: String,
+        source: sqlx::Error,
+    },
+
     #[error("{database} does not match its migrations: {difference}")]
     SchemaDrift {
         database: String,
@@ -170,6 +177,7 @@ impl Error {
             | Self::UnknownMigration { .. }
             | Self::MigrationOrder { .. }
             | Self::SchemaDrift { .. }
+            | Self::BrokenView { .. }
             | Self::UnknownMigrations(_)
             | Self::MigrationsMismatch { .. } => Code::Misuse,
             _ => Code::Unknown,

@@ -106,6 +106,25 @@ impl From<String> for DefaultValue {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Generated {
+    pub(crate) expression: String,
+    pub(crate) stored: bool,
+}
+
+impl Generated {
+    fn new(expression: &str, stored: bool) -> Self {
+        Self {
+            expression: expression.to_owned(),
+            stored,
+        }
+    }
+
+    pub(crate) fn hidden(&self) -> i64 {
+        if self.stored { 3 } else { 2 }
+    }
+}
+
 /// A column of a table being created or altered. Required unless made nullable.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Column {
@@ -115,6 +134,7 @@ pub struct Column {
     pub(crate) default: Option<DefaultValue>,
     pub(crate) unique: bool,
     pub(crate) references: Option<String>,
+    pub(crate) generated: Option<Generated>,
 }
 
 impl Column {
@@ -126,7 +146,18 @@ impl Column {
             default: None,
             unique: false,
             references: None,
+            generated: None,
         }
+    }
+
+    pub fn generated(&mut self, expression: &str) -> &mut Self {
+        self.generated = Some(Generated::new(expression, false));
+        self
+    }
+
+    pub fn generated_stored(&mut self, expression: &str) -> &mut Self {
+        self.generated = Some(Generated::new(expression, true));
+        self
     }
 
     pub fn nullable(&mut self) -> &mut Self {
@@ -164,6 +195,7 @@ impl Column {
             && self.nullable == other.nullable
             && self.default == other.default
             && self.references == other.references
+            && self.generated == other.generated
     }
 
     /// `referenced_key` is the key column of the table `references` names.
@@ -175,6 +207,17 @@ impl Column {
         if let Some(default) = &self.default {
             sql.push_str(" DEFAULT ");
             sql.push_str(&self.default_sql(default));
+        }
+        if let Some(generated) = &self.generated {
+            sql.push_str(&format!(
+                " GENERATED ALWAYS AS ({}) {}",
+                generated.expression,
+                if generated.stored {
+                    "STORED"
+                } else {
+                    "VIRTUAL"
+                }
+            ));
         }
         if let Some(check) = self.kind.check(&self.name) {
             sql.push_str(&format!(" CHECK ({check})"));
@@ -206,6 +249,21 @@ impl Column {
     /// Why this column cannot be declared as it is, if it cannot.
     pub(crate) fn fault(&self) -> Option<String> {
         let name = &self.name;
+        if let Some(generated) = &self.generated {
+            if generated.expression.trim().is_empty() {
+                return Some(format!("column {name} is generated from no expression"));
+            }
+            if self.default.is_some() {
+                return Some(format!(
+                    "column {name} is generated, so it takes no default"
+                ));
+            }
+            if self.references.is_some() {
+                return Some(format!(
+                    "column {name} is generated, so it cannot reference a table"
+                ));
+            }
+        }
         let Some(default) = &self.default else {
             return None;
         };
@@ -241,9 +299,25 @@ pub struct Change {
     pub(crate) default: Option<Option<DefaultValue>>,
     pub(crate) unique: Option<bool>,
     pub(crate) references: Option<Option<String>>,
+    pub(crate) generated: Option<Option<Generated>>,
 }
 
 impl Change {
+    pub fn generated(&mut self, expression: &str) -> &mut Self {
+        self.generated = Some(Some(Generated::new(expression, false)));
+        self
+    }
+
+    pub fn generated_stored(&mut self, expression: &str) -> &mut Self {
+        self.generated = Some(Some(Generated::new(expression, true)));
+        self
+    }
+
+    pub fn not_generated(&mut self) -> &mut Self {
+        self.generated = Some(None);
+        self
+    }
+
     pub fn retype(&mut self, kind: Type) -> &mut Self {
         self.kind = Some(kind);
         self
@@ -309,6 +383,9 @@ impl Change {
         }
         if let Some(references) = &self.references {
             column.references = references.clone();
+        }
+        if let Some(generated) = &self.generated {
+            column.generated = generated.clone();
         }
     }
 }

@@ -6,6 +6,24 @@ use super::quote;
 /// Every table the migrations so far have made, by name.
 pub(crate) type Tables = BTreeMap<String, Table>;
 
+pub(crate) type Views = Vec<View>;
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct View {
+    pub(crate) name: String,
+    pub(crate) select: String,
+}
+
+impl View {
+    pub(crate) fn create_sql(&self) -> String {
+        format!("CREATE VIEW {} AS {}", quote(&self.name), self.select)
+    }
+
+    pub(crate) fn drop_sql(&self) -> String {
+        format!("DROP VIEW {}", quote(&self.name))
+    }
+}
+
 /// A table as the migrations so far have shaped it.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Table {

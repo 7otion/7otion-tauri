@@ -13,7 +13,7 @@ const LEDGER: &str = "CREATE TABLE \"migrations\" (
 ) STRICT";
 
 /// A column as `PRAGMA table_xinfo` reports it: name, type, not null, default, key position.
-type Reported = (String, String, bool, Option<String>, i64);
+type Reported = (String, String, bool, Option<String>, i64, i64);
 
 impl Migrations {
     /// Runs what the file has not run, then checks the file holds the schema they make.
@@ -48,7 +48,7 @@ impl Migrations {
                     .execute(sqlx::raw_sql("PRAGMA foreign_keys = OFF"))
                     .await?;
             }
-            let ran = Self::run(connection, database, pending, recorded).await;
+            let ran = self.run(connection, database, pending, recorded).await;
             if ran.is_err() {
                 let _ = (&mut *connection).execute(sqlx::raw_sql("ROLLBACK")).await;
             }
@@ -60,7 +60,8 @@ impl Migrations {
             ran?;
         }
 
-        self.verify(connection, database).await
+        self.verify(connection, database).await?;
+        self.verify_views(connection, database).await
     }
 
     fn check_applied(&self, applied: &[String], database: &str) -> Result<()> {
@@ -86,6 +87,7 @@ impl Migrations {
     }
 
     async fn run(
+        &self,
         connection: &mut SqliteConnection,
         database: &str,
         pending: &[Planned],
@@ -116,6 +118,8 @@ impl Migrations {
             tracing::info!(database, migration = migration.name, "migrated");
         }
 
+        self.read_views(connection, database).await?;
+
         let broken: Option<(String, String)> =
             sqlx::query_as("SELECT \"table\", parent FROM pragma_foreign_key_check LIMIT 1")
                 .fetch_optional(&mut *connection)
@@ -130,6 +134,64 @@ impl Migrations {
 
         (&mut *connection).execute(sqlx::raw_sql("COMMIT")).await?;
         Ok(())
+    }
+
+    async fn read_views(&self, connection: &mut SqliteConnection, database: &str) -> Result<()> {
+        for view in &self.views {
+            let sql = format!("SELECT * FROM {} LIMIT 0", super::quote(&view.name));
+            (&mut *connection)
+                .execute(sqlx::raw_sql(&sql))
+                .await
+                .map_err(|source| Error::BrokenView {
+                    database: database.to_owned(),
+                    view: view.name.clone(),
+                    source,
+                })?;
+        }
+        Ok(())
+    }
+
+    async fn verify_views(&self, connection: &mut SqliteConnection, database: &str) -> Result<()> {
+        let mut held: Vec<(String, String)> =
+            sqlx::query_as("SELECT name, sql FROM sqlite_schema WHERE type = 'view'")
+                .fetch_all(&mut *connection)
+                .await?;
+        let mut wanted: Vec<(String, String)> = self
+            .views
+            .iter()
+            .map(|view| (view.name.clone(), view.create_sql()))
+            .collect();
+        held.sort();
+        wanted.sort();
+        if held != wanted {
+            let names = |views: &[(String, String)]| {
+                views
+                    .iter()
+                    .map(|(name, _)| name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            let difference = if names(&held) == names(&wanted) {
+                let (name, _) = held
+                    .iter()
+                    .zip(&wanted)
+                    .find(|(held, wanted)| held != wanted)
+                    .map(|(held, _)| held)
+                    .expect("two lists that differ differ somewhere");
+                format!("view {name} was changed by hand")
+            } else {
+                format!(
+                    "the file has views [{}], the migrations [{}]",
+                    names(&held),
+                    names(&wanted)
+                )
+            };
+            return Err(Error::SchemaDrift {
+                database: database.to_owned(),
+                difference,
+            });
+        }
+        self.read_views(connection, database).await
     }
 
     /// The file's tables, columns, indexes and foreign keys, against what the migrations made.
@@ -166,8 +228,8 @@ impl Migrations {
 
         for table in self.tables.values() {
             let columns: Vec<Reported> = sqlx::query_as(
-                "SELECT name, type, \"notnull\", dflt_value, pk FROM pragma_table_xinfo(?)
-                 WHERE hidden = 0 ORDER BY cid",
+                "SELECT name, type, \"notnull\", dflt_value, pk, hidden FROM pragma_table_xinfo(?)
+                 WHERE hidden IN (0, 2, 3) ORDER BY cid",
             )
             .bind(&table.name)
             .fetch_all(&mut *connection)
@@ -254,6 +316,10 @@ impl Migrations {
                     !column.nullable,
                     column.reported_default(),
                     key,
+                    column
+                        .generated
+                        .as_ref()
+                        .map_or(0, |generated| generated.hidden()),
                 )
             })
             .collect()
@@ -262,7 +328,7 @@ impl Migrations {
     fn column_difference(table: &Table, held: &[Reported], wanted: &[Reported]) -> String {
         let describe = |column: Option<&Reported>| match column {
             None => "nothing".to_owned(),
-            Some((name, kind, required, default, key)) => {
+            Some((name, kind, required, default, key, hidden)) => {
                 let mut text = format!("{name} {kind}");
                 if *required {
                     text.push_str(" NOT NULL");
@@ -272,6 +338,11 @@ impl Migrations {
                 }
                 if *key > 0 {
                     text.push_str(" PRIMARY KEY");
+                }
+                match hidden {
+                    2 => text.push_str(" GENERATED VIRTUAL"),
+                    3 => text.push_str(" GENERATED STORED"),
+                    _ => {}
                 }
                 text
             }

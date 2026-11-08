@@ -126,6 +126,41 @@ Changes SQLite can't do in place are done by rebuilding the table.
 To add a required column to a table that already has rows, add it as nullable,
 fill it with `execute`, then `change` it to `required()`.
 
+### Generated columns
+
+```rust
+schema.create("entries", |table| {
+    table.id();
+    table.integer("size");
+    table.text("item_key").generated("'e' || id");
+    table.integer("doubled").generated_stored("size * 2");
+    table.index(&["item_key"]);
+});
+```
+
+SQLite computes the value; a write cannot set it. A generated column is indexed
+like any other, so an index on an expression is an index on a generated column.
+`generated` is computed when read and can be added to a table in place;
+`generated_stored` is computed when written, and adding one rebuilds the table.
+`table.change("doubled").generated("size * 3")` changes the expression and
+`not_generated()` makes it an ordinary column. A generated column has no
+default, references nothing and is not part of the primary key. After renaming
+a column an expression names, declare the expression again with `change`.
+
+### Views
+
+```rust
+schema.view("library_items", "SELECT id, title FROM entries");
+schema.drop_view("library_items");
+```
+
+`view` makes the view, or replaces the one of that name. A migration that
+alters, renames or drops a table drops every view first and makes them again
+after, so a rebuild never meets a view. A view whose `SELECT` names something
+the migration removed must be declared again in that migration: the views are
+read before the migration commits, and one that cannot be read rolls it back.
+`execute` in such a migration runs while the views are dropped.
+
 ### On open
 
 - Pending migrations run in a single transaction; if one fails, nothing is
