@@ -1,6 +1,7 @@
 import type { Transaction } from '../database/transaction';
 import { OrmError } from '../errors';
 import type { Table } from '../schema/table';
+import type { Cell } from '../sql/conditions';
 
 /**
  * A row's values as the database holds them (`committed`), and the edits made on its draft
@@ -34,6 +35,15 @@ export class Attributes {
 	/** @internal The committed value, for the ORM's own reads; the model's getter goes through `committedValue`. */
 	get(column: string): unknown {
 		return this.committed[column];
+	}
+
+	cell(column: string): Cell | undefined {
+		if (!this.loaded || !(column in this.committed)) return undefined;
+		const declared = this.table.column(column);
+		const value = declared.storedForm(this.committed[column]);
+		return value === undefined
+			? undefined
+			: { value, nocase: declared.isNocase };
 	}
 
 	/** What the model shows. A never-saved row has nothing to show yet; its draft has. */

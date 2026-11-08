@@ -44,6 +44,14 @@ await Task.create({ title: 'Call Ann', done: false }); // now in `open`
 await open.first!.update({ done: true }); // gone from `open`
 ```
 
+A written row is judged against the query in memory and put in its place, with
+the relations the query loads, without reading the list again. The query is
+read again when the row's fate depends on something the judge does not decide:
+`LIKE`, raw SQL, `whereHas`, a join, `distinct`, a group, raw ordering, a JSON
+or custom column, or values of different types. A query with a limit or offset
+is read again when a written row matches it. Declare `nocase()` on every
+`COLLATE NOCASE` column, since the judge compares as the declaration says.
+
 ```ts
 open.length;
 open.first; open.last; open.at(0);

@@ -1,6 +1,18 @@
-import type { Value } from '../database/statement';
+import type { StoredValue, Value } from '../database/statement';
 import { QueryError } from '../errors';
 import type { SqlWriter } from './sql-writer';
+import { SqliteValues } from './sqlite-values';
+
+export type Truth = boolean | null | undefined;
+
+export interface Cell {
+	value: StoredValue;
+	nocase: boolean;
+}
+
+export type CellReader = (column: string) => Cell | undefined;
+
+const EMPTY = Symbol('empty');
 
 export type CompareOperator =
 	'=' | '!=' | '<>' | '>' | '>=' | '<' | '<=' | 'LIKE' | 'NOT LIKE';
@@ -230,6 +242,174 @@ export class Conditions {
 		}
 
 		return sql;
+	}
+
+	judge(read: CellReader): Truth {
+		const judged = this.judgeClauses(read);
+		return judged === EMPTY ? true : judged;
+	}
+
+	private judgeClauses(read: CellReader): Truth | typeof EMPTY {
+		const alternatives = this.clauses.some(
+			(clause, index) => index > 0 && clause.connector === 'or',
+		);
+
+		let any: Truth = false;
+		let all: Truth | typeof EMPTY = EMPTY;
+		for (const clause of this.clauses) {
+			const judged = Conditions.judgeCondition(clause.condition, read);
+
+			let truth: Truth;
+			if (judged === EMPTY) {
+				if (!clause.negated && !alternatives) continue;
+				truth = !clause.negated;
+			} else {
+				truth = clause.negated ? Conditions.not(judged) : judged;
+			}
+
+			if (all === EMPTY) all = truth;
+			else if (clause.connector === 'or') {
+				any = Conditions.or(any, all);
+				all = truth;
+			} else all = Conditions.and(all, truth);
+		}
+
+		return all === EMPTY ? EMPTY : Conditions.or(any, all);
+	}
+
+	private static judgeCondition(
+		condition: Condition,
+		read: CellReader,
+	): Truth | typeof EMPTY {
+		switch (condition.kind) {
+			case 'compare': {
+				const cell = read(condition.column);
+				if (!cell) return undefined;
+				if (cell.value === null || condition.value === null)
+					return null;
+				if (
+					condition.operator === 'LIKE' ||
+					condition.operator === 'NOT LIKE'
+				) {
+					return undefined;
+				}
+				const order = SqliteValues.compare(
+					cell.value,
+					Conditions.stored(condition.value),
+					cell.nocase,
+				);
+				if (order === undefined) return undefined;
+				switch (condition.operator) {
+					case '=':
+						return order === 0;
+					case '!=':
+					case '<>':
+						return order !== 0;
+					case '<':
+						return order < 0;
+					case '<=':
+						return order <= 0;
+					case '>':
+						return order > 0;
+					case '>=':
+						return order >= 0;
+				}
+			}
+
+			case 'in': {
+				const cell = read(condition.column);
+				if (!cell) return undefined;
+				const values = condition.values.filter(value => value !== null);
+				const nulls = values.length !== condition.values.length;
+				const isNull = (cell.value === null) !== condition.negated;
+
+				if (values.length === 0) {
+					return nulls ? isNull : condition.negated;
+				}
+
+				const found = Conditions.anyEqual(
+					[cell],
+					values.map(value => [value]),
+				);
+				const test = condition.negated ? Conditions.not(found) : found;
+				if (!nulls) return test;
+				return condition.negated
+					? Conditions.and(test, isNull)
+					: Conditions.or(test, isNull);
+			}
+
+			case 'tuples': {
+				if (condition.tuples.length === 0) return false;
+				const cells = condition.columns.map(column => read(column));
+				if (cells.some(cell => cell === undefined)) return undefined;
+				return Conditions.anyEqual(cells as Cell[], condition.tuples);
+			}
+
+			case 'null': {
+				const cell = read(condition.column);
+				if (!cell) return undefined;
+				return (cell.value === null) !== condition.negated;
+			}
+
+			case 'raw':
+			case 'exists':
+				return undefined;
+
+			case 'group':
+				return condition.conditions.judgeClauses(read);
+		}
+	}
+
+	private static anyEqual(
+		cells: readonly Cell[],
+		tuples: readonly (readonly Value[])[],
+	): Truth {
+		let found: Truth = false;
+		for (const tuple of tuples) {
+			const all = tuple.reduce<Truth>(
+				(truth, value, index) =>
+					Conditions.and(
+						truth,
+						Conditions.equal(cells[index]!, value),
+					),
+				true,
+			);
+			found = Conditions.or(found, all);
+			if (found === true) return true;
+		}
+		return found;
+	}
+
+	private static equal(cell: Cell, value: Value): Truth {
+		if (cell.value === null || value === null) return null;
+		const order = SqliteValues.compare(
+			cell.value,
+			Conditions.stored(value),
+			cell.nocase,
+		);
+		return order === undefined ? undefined : order === 0;
+	}
+
+	private static stored(value: Value): StoredValue {
+		return typeof value === 'boolean' ? Number(value) : value;
+	}
+
+	private static not(truth: Truth): Truth {
+		return truth === null || truth === undefined ? truth : !truth;
+	}
+
+	private static and(a: Truth, b: Truth): Truth {
+		if (a === false || b === false) return false;
+		if (a === undefined || b === undefined) return undefined;
+		if (a === null || b === null) return null;
+		return true;
+	}
+
+	private static or(a: Truth, b: Truth): Truth {
+		if (a === true || b === true) return true;
+		if (a === undefined || b === undefined) return undefined;
+		if (a === null || b === null) return null;
+		return false;
 	}
 
 	private in(

@@ -2,11 +2,14 @@ import type { Statement, StatementSource, Value } from '../database/statement';
 import { QueryError } from '../errors';
 import {
 	Conditions,
+	type CellReader,
 	type CompareOperator,
 	type ConditionGroup,
+	type Truth,
 } from './conditions';
 import { Filtered } from './filtered';
 import { SqlWriter } from './sql-writer';
+import { SqliteValues } from './sqlite-values';
 
 export type AggregateFunction = 'count' | 'sum' | 'avg' | 'min' | 'max';
 
@@ -245,6 +248,39 @@ export class SelectBuilder extends Filtered implements StatementSource {
 			return null;
 		}
 		return parts.where.columns();
+	}
+
+	judge(read: CellReader): Truth {
+		const { parts } = this;
+		if (
+			parts.distinct ||
+			parts.joins.length > 0 ||
+			parts.groupBy.length > 0 ||
+			!parts.having.isEmpty
+		) {
+			return undefined;
+		}
+		return parts.where.judge(read);
+	}
+
+	get isOrdered(): boolean {
+		return this.parts.orderBy.length > 0;
+	}
+
+	order(a: CellReader, b: CellReader): number | undefined {
+		for (const entry of this.parts.orderBy) {
+			if (entry.kind === 'raw') return undefined;
+			const x = a(entry.column);
+			const y = b(entry.column);
+			if (!x || !y) return undefined;
+			const order = SqliteValues.order(x.value, y.value, x.nocase);
+			if (order !== 0) {
+				return entry.direction.toLowerCase() === 'desc'
+					? -order
+					: order;
+			}
+		}
+		return 0;
 	}
 
 	toStatement(): Statement {

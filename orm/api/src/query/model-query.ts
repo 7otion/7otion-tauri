@@ -25,14 +25,23 @@ import type {
 import type { EagerConstraint } from '../relations/relation';
 import type { Table } from '../schema/table';
 import { Chunks } from '../sql/chunks';
-import { Conditions, type CompareOperator } from '../sql/conditions';
+import {
+	Conditions,
+	type CellReader,
+	type CompareOperator,
+} from '../sql/conditions';
 import {
 	SelectBuilder,
 	type AggregateFunction,
 	type Direction,
 } from '../sql/select';
 import { QueryWriter } from '../write/query-writer';
-import { Collection, LiveCollection, type Decider } from './collection.svelte';
+import {
+	Collection,
+	LiveCollection,
+	type Decider,
+	type Judge,
+} from './collection.svelte';
 import { EagerLoader, type EagerPaths } from './eager-loader';
 import { Hydrator } from './hydrator';
 import { LiveRegistry } from './live';
@@ -303,6 +312,7 @@ export class ModelQuery<M extends Model, R = any>
 						decidingColumns: this.builder.decidingColumns(),
 						also: this.also(),
 						bounded: this.builder.hasLimitOrOffset,
+						judge: this.judge(),
 					},
 					await this.getArray(),
 				),
@@ -326,6 +336,32 @@ export class ModelQuery<M extends Model, R = any>
 
 	private also(): Decider[] {
 		return this.builder.conditions.others() as Decider[];
+	}
+
+	private judge(): Judge<M> {
+		const { builder, eager, modelClass } = this;
+		return {
+			matches: row => {
+				const truth = builder.judge(this.cells(row));
+				return truth === undefined ? undefined : truth === true;
+			},
+			ordered: builder.isOrdered,
+			order: (a, b) => builder.order(this.cells(a), this.cells(b)),
+			load: rows =>
+				new EagerLoader(eager, undefined, true).load(rows, modelClass),
+		};
+	}
+
+	private cells(model: M): CellReader {
+		const prefix = `${this.table.name}.`;
+		return column => {
+			const name = column.startsWith(prefix)
+				? column.slice(prefix.length)
+				: column;
+			return this.table.has(name)
+				? model.$attributes.cell(name)
+				: undefined;
+		};
 	}
 
 	/** @internal The matching rows as a plain array that does not follow the database, for the ORM's own reads. */

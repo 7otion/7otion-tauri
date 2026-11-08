@@ -140,6 +140,7 @@ describe('collections at their edges', () => {
 		const published = await Post.query()
 			.with('comments')
 			.where('published', true)
+			.whereRaw('1 = 1')
 			.orderBy('id')
 			.get();
 		const doomed = published.at(0)!;
@@ -206,6 +207,7 @@ describe('collections at their edges', () => {
 		await open();
 		const published = await Post.query()
 			.where('published', true)
+			.whereRaw('1 = 1')
 			.orderBy('id')
 			.get();
 		const rows = published.rows;

@@ -130,6 +130,26 @@ export class Column<T = unknown, P extends boolean = boolean, W = T> {
 		return this.flags.generated;
 	}
 
+	get isNocase(): boolean {
+		return this.flags.nocase;
+	}
+
+	storedForm(value: unknown): StoredValue | undefined {
+		if (value === undefined) return undefined;
+		if (value === null || !this.codec) return value as StoredValue;
+		if (
+			!(this.codec instanceof BooleanCodec) &&
+			!(this.codec instanceof DateCodec)
+		) {
+			return undefined;
+		}
+		try {
+			return Column.asStored(this.encode(value));
+		} catch {
+			return undefined;
+		}
+	}
+
 	/** @internal */
 	named(name: string): Column<T, P, W> {
 		return new Column(this.codec, this.flags, name);

@@ -167,9 +167,17 @@ export interface Source<M extends Model> extends Decided {
 	matches?(row: M): boolean;
 	/** Loads beneath rows that joined what the value was loaded with beneath it. */
 	complete?(rows: readonly M[]): Promise<void>;
+	judge?: Judge<M>;
 	/** `LiveRegistry.version` of the model when the rows were read; left out when read in a turn. */
 	seen?: number;
 	follow?(live: Live, seen: number | undefined): () => void;
+}
+
+export interface Judge<M extends Model> {
+	matches(row: M): boolean | undefined;
+	readonly ordered: boolean;
+	order(a: M, b: M): number | undefined;
+	load(rows: readonly M[]): Promise<void>;
 }
 
 /** Whether a change to `column` may change what `source` fetches. */
@@ -251,15 +259,25 @@ export class LiveCollection<M extends Model>
 	async reconcile(entries: readonly Entry[]): Promise<void> {
 		if (this.released) return;
 
+		const { judge, bounded } = this.source;
 		let ask = false;
 		let rows = this.rows;
 		const deleted = new Set<Model>();
+		const touched = new Set<M>();
 		for (const entry of entries) {
 			if (decidedElsewhere(this.source, entry)) ask = true;
 			if (entry.model.constructor !== this.source.modelClass) continue;
+			const row = entry.model as M;
 			if (entry.kind === 'deleted') {
-				deleted.add(entry.model);
-				if (this.source.bounded) ask = true;
+				deleted.add(row);
+				if (
+					bounded &&
+					(!judge ||
+						rows.includes(row) ||
+						judge.matches(row) !== false)
+				) {
+					ask = true;
+				}
 				continue;
 			}
 			if (
@@ -268,12 +286,28 @@ export class LiveCollection<M extends Model>
 					decidedBy(this.source, column),
 				)
 			) {
-				ask = true;
+				if (judge) touched.add(row);
+				else ask = true;
 			}
 		}
 		if (deleted.size) {
 			const kept = rows.filter(row => !deleted.has(row));
 			if (kept.length !== rows.length) rows = kept;
+		}
+
+		const joined: M[] = [];
+		if (!ask && judge && touched.size > 0) {
+			const judged = LiveCollection.judged(judge, rows, touched, bounded);
+			if (judged === undefined) ask = true;
+			else {
+				rows = judged.rows;
+				joined.push(...judged.joined);
+			}
+		}
+
+		if (!ask && joined.length > 0) {
+			await judge!.load(joined);
+			if (this.released) return;
 		}
 
 		if (ask) {
@@ -283,6 +317,91 @@ export class LiveCollection<M extends Model>
 			rows = Collection.same(fetched, this.rows) ? this.rows : fetched;
 		}
 		if (rows !== this.rows) this.replace(rows);
+	}
+
+	private static judged<M extends Model>(
+		judge: Judge<M>,
+		held: readonly M[],
+		touched: ReadonlySet<M>,
+		bounded: boolean,
+	): { rows: readonly M[]; joined: readonly M[] } | undefined {
+		let rows = held;
+		const placing: M[] = [];
+		const joined: M[] = [];
+		for (const row of touched) {
+			if (!row.$exists) continue;
+			const matches = judge.matches(row);
+			if (matches === undefined) return undefined;
+			const at = rows.indexOf(row);
+			if (bounded) {
+				if (matches || at !== -1) return undefined;
+				continue;
+			}
+			if (!matches) {
+				if (at !== -1) rows = rows.filter(other => other !== row);
+				continue;
+			}
+			if (at === -1) {
+				placing.push(row);
+				joined.push(row);
+				continue;
+			}
+			const inPlace = LiveCollection.inPlace(judge, rows, at, touched);
+			if (inPlace === undefined) return undefined;
+			if (!inPlace) {
+				rows = rows.filter(other => other !== row);
+				placing.push(row);
+			}
+		}
+
+		for (const row of placing) {
+			const placed = LiveCollection.place(judge, rows, row);
+			if (placed === undefined) return undefined;
+			rows = placed;
+		}
+		if (judge.ordered) {
+			for (let at = 1; at < rows.length; at++) {
+				const order = judge.order(rows[at - 1]!, rows[at]!);
+				if (order === undefined || order > 0) return undefined;
+			}
+		}
+		return { rows, joined };
+	}
+
+	private static inPlace<M extends Model>(
+		judge: Judge<M>,
+		rows: readonly M[],
+		at: number,
+		touched: ReadonlySet<M>,
+	): boolean | undefined {
+		if (!judge.ordered) return true;
+		const row = rows[at]!;
+		let before = at - 1;
+		while (before >= 0 && touched.has(rows[before]!)) before--;
+		let after = at + 1;
+		while (after < rows.length && touched.has(rows[after]!)) after++;
+		const above = before >= 0 ? judge.order(rows[before]!, row) : -1;
+		const below = after < rows.length ? judge.order(row, rows[after]!) : -1;
+		if (above === undefined || below === undefined) return undefined;
+		return above <= 0 && below <= 0;
+	}
+
+	private static place<M extends Model>(
+		judge: Judge<M>,
+		rows: readonly M[],
+		row: M,
+	): readonly M[] | undefined {
+		if (!judge.ordered) return [...rows, row];
+		let at = rows.length;
+		for (let index = 0; index < rows.length; index++) {
+			const order = judge.order(row, rows[index]!);
+			if (order === undefined) return undefined;
+			if (order < 0) {
+				at = index;
+				break;
+			}
+		}
+		return [...rows.slice(0, at), row, ...rows.slice(at)];
 	}
 
 	/** @internal */
