@@ -236,7 +236,7 @@ describe('Table', () => {
 		).toThrow('declares no primary key');
 	});
 
-	test('generated() is for a single-column primary key', () => {
+	test('a generated key is a single-column primary key; a generated column beside the key is computed', () => {
 		expect(
 			() =>
 				new Table({
@@ -247,16 +247,16 @@ describe('Table', () => {
 					},
 				}),
 		).toThrow('single-column');
-		expect(
-			() =>
-				new Table({
-					table: 't',
-					columns: {
-						a: Column.integer().primary(),
-						b: Column.integer().generated(),
-					},
-				}),
-		).toThrow('single-column');
+		const table = new Table({
+			table: 't',
+			columns: {
+				a: Column.integer().primary(),
+				b: Column.integer().generated(),
+			},
+		});
+		expect(table.primaryKey.generated).toBeNull();
+		expect(table.computed).toEqual(['b']);
+		expect(table.fillable('b')).toBe(false);
 	});
 
 	test('timestamps must be declared, as date columns', () => {

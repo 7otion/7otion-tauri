@@ -130,6 +130,10 @@ export class Column<T = unknown, P extends boolean = boolean, W = T> {
 		return this.flags.generated;
 	}
 
+	get isComputed(): boolean {
+		return this.flags.generated && !this.flags.primary;
+	}
+
 	get isNocase(): boolean {
 		return this.flags.nocase;
 	}

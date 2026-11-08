@@ -17,6 +17,7 @@ export class UpdateManyBuilder implements StatementSource {
 		private readonly keyColumns: readonly string[],
 		private readonly keyed: readonly KeyedValues[],
 		private readonly everyRow: Values,
+		private readonly returned: readonly string[] = [],
 	) {}
 
 	static table(
@@ -24,6 +25,16 @@ export class UpdateManyBuilder implements StatementSource {
 		keyColumns: readonly string[],
 	): UpdateManyBuilder {
 		return new UpdateManyBuilder(table, keyColumns, [], {});
+	}
+
+	returning(...columns: string[]): this {
+		return new UpdateManyBuilder(
+			this.table,
+			this.keyColumns,
+			this.keyed,
+			this.everyRow,
+			[...this.returned, ...columns],
+		) as this;
 	}
 
 	rows(rows: readonly KeyedValues[]): this {
@@ -38,15 +49,19 @@ export class UpdateManyBuilder implements StatementSource {
 				})),
 			],
 			this.everyRow,
+			this.returned,
 		) as this;
 	}
 
 	/** Assignments every row receives. */
 	shared(values: Values): this {
-		return new UpdateManyBuilder(this.table, this.keyColumns, this.keyed, {
-			...this.everyRow,
-			...values,
-		}) as this;
+		return new UpdateManyBuilder(
+			this.table,
+			this.keyColumns,
+			this.keyed,
+			{ ...this.everyRow, ...values },
+			this.returned,
+		) as this;
 	}
 
 	/** Each column takes its row's value through a CASE on the key; rows not setting it keep theirs. */
@@ -114,6 +129,9 @@ export class UpdateManyBuilder implements StatementSource {
 			`UPDATE ${writer.identifier(this.table)}`,
 			`SET ${assignments.join(', ')}`,
 			`WHERE ${where.write(writer)}`,
+			this.returned.length === 0
+				? ''
+				: `RETURNING ${writer.identifiers(this.returned)}`,
 		]);
 	}
 

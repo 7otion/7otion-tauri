@@ -100,6 +100,12 @@ export class Attributes {
 				`[orm] ${this.modelName} declares no column named '${column}'.`,
 			);
 		}
+		if (this.table.computed.includes(column)) {
+			throw new OrmError(
+				`[orm] ${this.modelName}.${column} is generated, so the database computes it ` +
+					'from the row. It cannot be assigned.',
+			);
+		}
 		if (this.table.timestamps.owns(column)) {
 			throw new OrmError(
 				`[orm] ${this.modelName}.${column} is a timestamp, which the ORM maintains: ` +

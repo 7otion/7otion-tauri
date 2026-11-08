@@ -1,6 +1,6 @@
 import type { Database } from '../database/database';
 import type { Transaction } from '../database/transaction';
-import { AfterCommitError } from '../errors';
+import { AfterCommitError, OrmError } from '../errors';
 import {
 	DELETE_VERBS,
 	IN_WRITE,
@@ -67,6 +67,12 @@ export class WriteLifecycle<M extends Model> {
 		work: (lifecycle: WriteLifecycle<M>) => Promise<T>,
 	): Promise<T> {
 		const { tx, oneStatement } = options;
+		if (modelClass.table.isView) {
+			throw new OrmError(
+				`[orm] ${modelClass.name} is read from a view, which SQLite computes from other ` +
+					'tables, so its rows cannot be written. Write the tables it reads.',
+			);
+		}
 		const { database } = modelClass;
 
 		if (

@@ -18,6 +18,7 @@ export interface TableDefinition<
 	fillable?: readonly (keyof C & string)[];
 	/** Columns `fill()` may never set. Ignored when `fillable` is present. */
 	guarded?: readonly (keyof C & string)[];
+	reads?: () => readonly (abstract new () => object)[];
 }
 
 export class Table {
@@ -25,9 +26,12 @@ export class Table {
 	readonly columns: ReadonlyMap<string, Column>;
 	readonly primaryKey: PrimaryKey;
 	readonly timestamps: Timestamps;
+	readonly computed: readonly string[];
 
 	private readonly fillableColumns: ReadonlySet<string> | null;
 	private readonly guardedColumns: ReadonlySet<string>;
+	private readonly declaredReads: (() => readonly object[]) | null;
+	private resolvedReads: readonly object[] | null = null;
 
 	constructor(definition: TableDefinition<any>) {
 		this.name = definition.table;
@@ -38,10 +42,23 @@ export class Table {
 		);
 		this.primaryKey = this.resolvePrimaryKey();
 		this.timestamps = this.resolveTimestamps(definition.timestamps);
+		this.computed = [...this.columns]
+			.filter(([, column]) => column.isComputed)
+			.map(([name]) => name);
 		this.fillableColumns = definition.fillable
 			? new Set(definition.fillable)
 			: null;
 		this.guardedColumns = new Set(definition.guarded ?? []);
+		this.declaredReads = definition.reads ?? null;
+	}
+
+	get isView(): boolean {
+		return this.declaredReads !== null;
+	}
+
+	get reads(): readonly object[] {
+		if (!this.declaredReads) return [];
+		return (this.resolvedReads ??= this.declaredReads());
 	}
 
 	has(column: string): boolean {
@@ -60,6 +77,7 @@ export class Table {
 	fillable(column: string): boolean {
 		if (!this.columns.has(column)) return false;
 		if (this.timestamps.owns(column)) return false;
+		if (this.computed.includes(column)) return false;
 		return this.fillableColumns
 			? this.fillableColumns.has(column)
 			: !this.guardedColumns.has(column);
@@ -139,7 +157,7 @@ export class Table {
 		}
 
 		const generated = [...this.columns]
-			.filter(([, column]) => column.isGenerated)
+			.filter(([, column]) => column.isGenerated && column.isPrimary)
 			.map(([name]) => name);
 
 		if (generated.length === 0) return new PrimaryKey(columns, null);

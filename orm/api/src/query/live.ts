@@ -1,6 +1,7 @@
 import type { Database } from '../database/database';
 import type { Changes } from '../model/types';
 import type { Model } from '../model/model';
+import type { Table } from '../schema/table';
 
 export type WriteKind = 'created' | 'updated' | 'deleted';
 
@@ -101,6 +102,28 @@ export class LiveRegistry {
 				}
 				try {
 					await live.reconcile(mine);
+				} catch (error) {
+					failures.push(error);
+				}
+			}
+		}
+
+		const asked = new Set<Live>();
+		for (const [viewClass, refs] of this.held) {
+			const { table } = viewClass as { table?: Table };
+			if (!table?.isView) continue;
+			if (!table.reads.some(read => byClass.has(read))) continue;
+			this.commits.set(viewClass, this.version(viewClass) + 1);
+			for (const ref of refs) {
+				const live = ref.deref();
+				if (!live) {
+					refs.delete(ref);
+					continue;
+				}
+				if (asked.has(live)) continue;
+				asked.add(live);
+				try {
+					await live.refetch();
 				} catch (error) {
 					failures.push(error);
 				}

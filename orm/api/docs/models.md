@@ -81,16 +81,38 @@ static readonly mutators = this.mutate({
 
 ## define() options
 
-| option       | meaning                                                                |
-| ------------ | ---------------------------------------------------------------------- |
-| `table`      | Required.                                                              |
-| `columns`    | Required. At least one `primary()`.                                    |
-| `timestamps` | `true` for `created_at` / `updated_at`, or `{ createdAt, updatedAt }`. |
-| `fillable`   | The only columns `fill()` and `create()` may set.                      |
-| `guarded`    | Columns `fill()` and `create()` may never set.                         |
+| option       | meaning                                                                                        |
+| ------------ | ---------------------------------------------------------------------------------------------- |
+| `table`      | Required.                                                                                      |
+| `columns`    | Required. At least one `primary()`.                                                            |
+| `timestamps` | `true` for `created_at` / `updated_at`, or `{ createdAt, updatedAt }`.                         |
+| `fillable`   | The only columns `fill()` and `create()` may set.                                              |
+| `guarded`    | Columns `fill()` and `create()` may never set.                                                 |
+| `reads`      | For a model over a view: `() => [Entry, Collection]`, the models of the tables the view reads. |
 
 The ORM creates no tables; use the crate's
 [migrations](../../backend/README.md#migrations), or `db.run` in tests.
+
+### Models over views
+
+```ts
+class LibraryItem extends Model<typeof LibraryItem.schema> {
+	static readonly schema = this.define({
+		table: 'library_items',
+		columns: {
+			key: Column.text().primary(),
+			title: Column.text(),
+			favorite: Column.boolean(),
+		},
+		reads: () => [Entry, Collection],
+	});
+}
+```
+
+A view's rows are written through the tables it reads, so a commit to any model
+`reads` names reads every live query, collection and relation of `LibraryItem`
+again, and writing a `LibraryItem` throws. A table the view reads that `reads`
+leaves out is not followed.
 
 ## Columns
 
@@ -106,13 +128,13 @@ The ORM creates no tables; use the crate's
 | `Column.date(storage?)`     | `Date`       | see below   |
 | `Column.custom(codec)`      | your type    | your choice |
 
-| modifier        | effect                                                 |
-| --------------- | ------------------------------------------------------ |
-| `nullable()`    | Allows `null`.                                         |
-| `primary()`     | Part of the primary key; several make a composite key. |
-| `generated()`   | The database fills the key on insert.                  |
-| `emptyToNull()` | Stores `''` as `NULL`.                                 |
-| `nocase()`      | The column is `COLLATE NOCASE`.                        |
+| modifier        | effect                                                                                                                                                    |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `nullable()`    | Allows `null`.                                                                                                                                            |
+| `primary()`     | Part of the primary key; several make a composite key.                                                                                                    |
+| `generated()`   | On the key, the database fills it on insert; on any other column, the database computes it, it is read back after every write, and it cannot be assigned. |
+| `emptyToNull()` | Stores `''` as `NULL`.                                                                                                                                    |
+| `nocase()`      | The column is `COLLATE NOCASE`.                                                                                                                           |
 
 Conversions apply everywhere, including values passed to `where()`.
 

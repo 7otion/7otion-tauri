@@ -1,4 +1,4 @@
-import type { Value } from '../database/statement';
+import type { Row, Value } from '../database/statement';
 import type { Transaction } from '../database/transaction';
 import { OrmError } from '../errors';
 import { Drafts } from '../model/draft';
@@ -115,19 +115,27 @@ export class ModelUpdate<M extends Model> {
 		);
 		lifecycle.sending(rows.map(({ model }) => model));
 
-		const missing = await this.send(rows, stamp, lifecycle.tx);
+		const { missing, computed } = await this.send(
+			rows,
+			stamp,
+			lifecycle.tx,
+		);
 		if (missing.length > 0) throw this.missingError(missing, rows.length);
 
 		const landed: Landed<M>[] = rows.map(({ model, sent, rekeyed }) => {
 			const before = model.$attributes.persistedKeySignature();
+			const supplied = {
+				...stamp,
+				...this.recomputed(model, computed.get(model)),
+			};
 			const changes = ModelUpdate.changesBetween(model, {
 				...sent,
-				...stamp,
+				...supplied,
 			});
 			const shown = model.$attributes.shownSnapshot();
 			// Marks as saved what the statement carried. A column the app assigned while it
 			// was running was not carried, so it stays unsaved.
-			model.$attributes.written(sent, stamp, lifecycle.tx);
+			model.$attributes.written(sent, supplied, lifecycle.tx);
 			if (rekeyed) IdentityMap.holding(model).moved(model, before);
 			model.$edited(model.$attributes.shownChangedSince(shown));
 			return { model, changes };
@@ -281,55 +289,117 @@ export class ModelUpdate<M extends Model> {
 		rows: readonly PlannedRow<M>[],
 		stamp: Record<string, unknown>,
 		tx: Transaction | undefined,
-	): Promise<M[]> {
+	): Promise<{ missing: M[]; computed: Map<M, Record<string, unknown>> }> {
 		const { table, database } = this.modelClass;
 		const stamped = table.encode(stamp);
 		const missing: M[] = [];
+		const computed = new Map<M, Record<string, unknown>>();
+		const keyColumns = table.primaryKey.columns;
+		const returned =
+			table.computed.length === 0
+				? []
+				: [...keyColumns, ...table.computed];
+		const take = (
+			statement: readonly PlannedRow<M>[],
+			answered: readonly Row[],
+		): void => {
+			const byKey = new Map(
+				statement.map(row => [
+					table.storedSignature(keyColumns, row.key),
+					row.model,
+				]),
+			);
+			for (const row of answered) {
+				const model =
+					statement.length === 1
+						? statement[0]!.model
+						: byKey.get(
+								table.storedSignature(
+									keyColumns,
+									keyColumns.map(column => row[column]),
+								),
+							);
+				if (!model) continue;
+				const decoded = table.decode(row);
+				computed.set(
+					model,
+					Object.fromEntries(
+						table.computed.map(column => [column, decoded[column]]),
+					),
+				);
+			}
+		};
 
 		const { matching } = this.options;
 		if (
 			matching &&
 			rows.every(({ rekeyed, edited }) => !rekeyed && !edited)
 		) {
-			const { affected } = await database.run(
+			const answer = await database.run(
 				UpdateBuilder.table(table.name)
 					.set({ ...rows[0]!.set, ...stamped })
-					.matching(matching),
+					.matching(matching)
+					.returning(...returned),
 				tx,
 			);
-			return affected < rows.length ? this.findMissing(rows, tx) : [];
+			take(rows, answer.rows);
+			return {
+				missing:
+					answer.affected < rows.length
+						? await this.findMissing(rows, tx)
+						: [],
+				computed,
+			};
 		}
 
 		for (const statement of this.statements(rows)) {
 			if (statement.length === 1) {
 				const [row] = statement as [PlannedRow<M>];
-				const { affected } = await database.run(
+				const answer = await database.run(
 					this.whereKey(
 						UpdateBuilder.table(table.name).set({
 							...row.set,
 							...stamped,
 						}),
 						row.key,
-					),
+					).returning(...returned),
 					tx,
 				);
-				if (affected === 0) missing.push(row.model);
+				if (answer.affected === 0) missing.push(row.model);
+				take(statement, answer.rows);
 				continue;
 			}
 
-			const { affected } = await database.run(
-				UpdateManyBuilder.table(table.name, table.primaryKey.columns)
+			const answer = await database.run(
+				UpdateManyBuilder.table(table.name, keyColumns)
 					.rows(statement.map(({ key, set }) => ({ key, set })))
-					.shared(stamped),
+					.shared(stamped)
+					.returning(...returned),
 				tx,
 			);
+			take(statement, answer.rows);
 			// SQLite counts every row the WHERE found, even one whose values did not change,
 			// so fewer than sent means some rows are missing. A SELECT finds which.
-			if (affected < statement.length) {
+			if (answer.affected < statement.length) {
 				missing.push(...(await this.findMissing(statement, tx)));
 			}
 		}
-		return missing;
+		return { missing, computed };
+	}
+
+	private recomputed(
+		model: M,
+		values: Record<string, unknown> | undefined,
+	): Record<string, unknown> {
+		const { table } = this.modelClass;
+		return Object.fromEntries(
+			Object.entries(values ?? {}).filter(
+				([column, value]) =>
+					!table
+						.column(column)
+						.same(model.$attributes.get(column), value),
+			),
+		);
 	}
 
 	private whereKey(

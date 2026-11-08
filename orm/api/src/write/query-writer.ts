@@ -78,6 +78,12 @@ export class QueryWriter<M extends Model> {
 						'update cannot reassign. save() the model on its own.',
 				);
 			}
+			if (table.computed.includes(column)) {
+				throw new OrmError(
+					`[orm] ${this.modelClass.name}.${column} is generated, so the database ` +
+						'computes it from the row. It cannot be assigned.',
+				);
+			}
 			values[column] = table.column(column).accept(value);
 		}
 		return values;
