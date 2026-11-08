@@ -414,13 +414,7 @@ abstract class BaseModel {
 			$generation: { value: BaseModel.$generation, writable: true },
 			$scope: { value: null, writable: true },
 			$draft: { value: null, writable: true },
-			$signals: {
-				value: new ModelSignals(
-					modelClass,
-					modelClass.table.columns.keys(),
-					Object.keys(modelClass.relations),
-				),
-			},
+			$signals: { value: new ModelSignals() },
 		});
 
 		Accessors.prepare(modelClass, BaseModel.prototype);

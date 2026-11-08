@@ -12,6 +12,7 @@ describe('what a read follows', () => {
 		await orm.open();
 		const ann = await User.create({ name: 'Ann', age: 30 });
 		const bob = await User.create({ name: 'Bob', age: 40 });
+		await ann.update({ name: 'An' });
 		const name = new Watch(() => ann.name);
 		const age = new Watch(() => ann.age);
 		const other = new Watch(() => bob.name);
@@ -20,6 +21,26 @@ describe('what a read follows', () => {
 
 		expect([name.reruns, age.reruns, other.reruns]).toEqual([1, 0, 0]);
 		expect(name.last).toBe('Annie');
+	});
+
+	test('the first commit to a column also tells the row’s readers of columns never written, once', async () => {
+		await orm.open();
+		const ann = await User.create({ name: 'Ann', age: 30 });
+		const name = new Watch(() => ann.name);
+		const age = new Watch(() => ann.age);
+
+		await ann.update({ name: 'Annie' });
+		expect([name.reruns, age.reruns]).toEqual([1, 1]);
+
+		await ann.update({ name: 'Anne' });
+		expect([name.reruns, age.reruns]).toEqual([2, 1]);
+
+		await ann.update({ age: 31 });
+		expect([name.reruns, age.reruns]).toEqual([2, 2]);
+
+		await ann.update({ age: 32 });
+		expect([name.reruns, age.reruns]).toEqual([2, 3]);
+		expect([name.last, age.last]).toEqual(['Anne', 32]);
 	});
 
 	test('a commit that changes two columns is shown once to a reader of both', async () => {
@@ -185,6 +206,7 @@ describe('what a read follows', () => {
 	test('a read that finds a held row changed around the ORM tells what reads the row', async () => {
 		const database = await orm.open();
 		const ann = await User.create({ name: 'Ann', age: 30 });
+		await ann.update({ name: 'An' });
 		const name = new Watch(() => ann.name);
 		const age = new Watch(() => ann.age);
 		await database.run(

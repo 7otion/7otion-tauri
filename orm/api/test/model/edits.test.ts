@@ -141,6 +141,7 @@ describe('what a draft tells Svelte', () => {
 	test('a save takes an edit without changing what the draft shows', async () => {
 		await orm.open();
 		const user = await User.create({ name: 'Ann', age: 30 });
+		await user.update({ name: 'An' });
 		user.draft().name = 'Annie';
 		user.draft().age = 31;
 		const shown = new Watch(() => user.draft().name);

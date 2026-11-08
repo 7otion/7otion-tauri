@@ -14,7 +14,10 @@ Models, drafts and collections are reactive. Read them in markup, `$derived` or
 ```
 
 Updates are fine-grained: `{character.name}` re-renders only when that column of
-that row changes, and a list re-renders only when rows join, leave or move.
+that row changes, and a list re-renders only when rows join, leave or move. A
+row keeps no per-column state until a column of it is first written, so a large
+list costs little; that first write to a column also re-runs, once, the row's
+reads of columns never written, which show the same value.
 
 | read              | updates when                                 |
 | ----------------- | -------------------------------------------- |
