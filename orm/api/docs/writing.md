@@ -20,6 +20,8 @@ await user.delete(); // false if the row was already gone
 - After an insert, the generated key and column defaults are on the instance.
 - A model with no changes writes nothing.
 - Updating a row that no longer exists throws, and nothing is written.
+- A delete takes the rows pointing at it with it, as their `onDelete` says
+  ([Relationships](relationships.md)).
 
 ## Mass assignment
 

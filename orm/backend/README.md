@@ -106,6 +106,10 @@ JavaScript, or `app.sqlite().load(path, Some("project"), None)` from Rust.
 Tables are `STRICT`, every table needs a primary key, and columns are required
 unless `nullable()`.
 
+A reference says nothing about deletes. What happens to `characters.group_id`
+when its group is deleted is the model's call: `onDelete` on the `belongsTo`
+that follows it, which the JavaScript side checks every reference has.
+
 ### Altering tables
 
 ```rust

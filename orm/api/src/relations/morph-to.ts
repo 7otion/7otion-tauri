@@ -5,8 +5,10 @@ import type { Model } from '../model/model';
 import type { ModelClass, ModelRef } from '../model/types';
 import { ModelQuery } from '../query/model-query';
 import { Column } from '../schema/column';
+import type { Table } from '../schema/table';
 import { KeyIndex } from './key-index';
 import { KeyedRelation, type Related } from './keyed-relation';
+import { onDeleteOf, type OnDelete } from './on-delete';
 import type { AnyRelation, Deliver, EagerConstraint } from './relation';
 
 export interface MorphToKeys {
@@ -16,15 +18,33 @@ export interface MorphToKeys {
 	keyColumn: string;
 	/** Which model each type value names. */
 	types: Readonly<Record<string, Related<ModelRef<any>>>>;
+	onDelete?: OnDelete;
 }
 
 export class MorphTo<R extends Model = Model> implements AnyRelation {
+	readonly onDelete: OnDelete | null;
 	private readonly resolved = new Map<string, ModelClass<any>>();
 
 	constructor(
 		private readonly parentClass: ModelRef<any>,
 		private readonly keys: MorphToKeys,
-	) {}
+	) {
+		this.onDelete = onDeleteOf(keys.onDelete, parentClass.name);
+	}
+
+	get typeColumn(): string {
+		return this.keys.typeColumn;
+	}
+
+	get keyColumn(): string {
+		return this.keys.keyColumn;
+	}
+
+	typesOf(table: Table): string[] {
+		return Object.keys(this.keys.types).filter(
+			type => this.target(type)?.table === table,
+		);
+	}
 
 	ownerColumns(): readonly string[] {
 		return [this.keys.keyColumn, this.keys.typeColumn];
@@ -165,7 +185,7 @@ export class MorphTo<R extends Model = Model> implements AnyRelation {
 		);
 	}
 
-	private static keyColumnOf(target: ModelClass<any>): string {
+	static keyColumnOf(target: ModelClass<any>): string {
 		const { primaryKey } = target.table;
 		if (primaryKey.isComposite) {
 			throw new OrmError(

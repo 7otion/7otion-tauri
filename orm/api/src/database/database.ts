@@ -22,6 +22,10 @@ export interface DatabaseOptions extends BridgeOptions {
 	namespace?: string;
 }
 
+type CheckBeforeUse = (
+	send: (statement: Statement) => Promise<StatementResult>,
+) => Promise<void>;
+
 const FORGOTTEN_HANDLE =
 	'A transaction of this database was open meanwhile. If this statement was made inside its ' +
 	'callback, or inside a :before or :after event, it is missing the tx handle: it waited for the transaction, ' +
@@ -39,6 +43,8 @@ export class Database {
 	private connection: Promise<Bridge> | null = null;
 	private closed = false;
 	private openTransactions = 0;
+	private check: CheckBeforeUse | null = null;
+	private checking: Promise<void> | null = null;
 
 	constructor(options: DatabaseOptions) {
 		const { path, loggerEnabled, namespace, ...bridge } = options;
@@ -74,6 +80,15 @@ export class Database {
 			}
 		}
 		if (failed) throw first;
+	}
+
+	$checkBeforeUse(check: CheckBeforeUse): void {
+		this.check = check;
+		this.checking = null;
+	}
+
+	async $ready(): Promise<void> {
+		await this.bridge();
 	}
 
 	get loggerEnabled(): boolean {
@@ -271,6 +286,35 @@ export class Database {
 	}
 
 	private bridge(): Promise<Bridge> {
+		const loaded = this.loaded();
+		const { check } = this;
+		if (!check) return loaded;
+
+		if (!this.checking) {
+			const checking = loaded.then(bridge =>
+				check(statement =>
+					this.attempt(statement, null, () =>
+						bridge.send(statement, null),
+					),
+				),
+			);
+			this.checking = checking;
+			loaded.catch(() => {
+				if (this.checking === checking) this.checking = null;
+			});
+			checking.then(
+				() => {
+					if (this.check !== check) return;
+					this.check = null;
+					this.checking = null;
+				},
+				() => {},
+			);
+		}
+		return this.checking.then(() => loaded);
+	}
+
+	private loaded(): Promise<Bridge> {
 		if (this.closed) {
 			return Promise.reject(
 				new OrmError(

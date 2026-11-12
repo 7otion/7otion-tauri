@@ -1,13 +1,19 @@
 import type { Transaction } from '../database/transaction';
+import { OrmError } from '../errors';
 import { IdentityMap } from '../model/identity-map';
 import type { Model } from '../model/model';
 import type { ModelClass } from '../model/types';
 import { Drafts } from '../model/draft';
+import { DeleteRules, type DeleteRule } from '../relations/delete-rules';
+import type { OnDelete } from '../relations/on-delete';
 import { Chunks } from '../sql/chunks';
 import { DeleteBuilder } from '../sql/delete';
+import { ModelUpdate } from './model-update';
 import { WriteLifecycle } from './write-lifecycle';
 
 const CLAIMS = { journal: 'claimed deletes' };
+
+const ON_DELETE_ORDER: readonly OnDelete[] = ['restrict', 'nullify', 'cascade'];
 
 /**
  * Deletes a list of models by their keys, never by the query that found them: a
@@ -39,8 +45,73 @@ export class ModelDelete<M extends Model> {
 		return WriteLifecycle.around(
 			this.modelClass,
 			'deleted',
-			{ tx, oneStatement: () => this.keyChunks(models).length === 1 },
+			{
+				tx,
+				oneStatement: () =>
+					this.rules().length === 0 &&
+					this.keyChunks(models).length === 1,
+			},
 			async lifecycle => result(await this.within(lifecycle, models)),
+		);
+	}
+
+	private rules(): DeleteRule[] {
+		return DeleteRules.pointingAt(
+			this.modelClass,
+			this.modelClass.database,
+		);
+	}
+
+	private async follow(
+		rules: readonly DeleteRule[],
+		models: readonly M[],
+		tx: Transaction,
+	): Promise<void> {
+		const ordered = ON_DELETE_ORDER.flatMap(onDelete =>
+			rules.filter(rule => rule.onDelete === onDelete),
+		);
+		for (const rule of ordered) {
+			const rows = await DeleteRules.rowsOf(
+				rule,
+				this.modelClass,
+				models,
+				tx,
+			);
+			if (rows.length === 0) continue;
+
+			if (rule.onDelete === 'restrict') {
+				throw this.restricted(rule, models.length, rows.length);
+			}
+			if (rule.onDelete === 'nullify') {
+				const emptied = Object.fromEntries(
+					rule.emptied.map(column => [column, null]),
+				);
+				await new ModelUpdate(rule.childClass, {
+					values: () => emptied,
+				}).write(rows, tx);
+			} else {
+				await new ModelDelete(rule.childClass).write(rows, tx);
+			}
+		}
+	}
+
+	private restricted(
+		rule: DeleteRule,
+		parents: number,
+		rows: number,
+	): OrmError {
+		const { name } = this.modelClass;
+		const subject =
+			parents === 1
+				? `This ${name} can't be deleted`
+				: `These ${parents} ${name} rows can't be deleted`;
+		const pointing =
+			rows === 1
+				? `1 ${rule.childClass.name} row points`
+				: `${rows} ${rule.childClass.name} rows point`;
+		return new OrmError(
+			`[orm] ${subject}: ${pointing} at ${parents === 1 ? 'it' : 'them'} through ` +
+				`'${rule.relation}', which says onDelete: 'restrict'.`,
 		);
 	}
 
@@ -57,6 +128,10 @@ export class ModelDelete<M extends Model> {
 			models,
 			mine.map(model => [model, {}] as const),
 		);
+		const rules = this.rules();
+		if (rules.length > 0 && lifecycle.tx) {
+			await this.follow(rules, mine, lifecycle.tx);
+		}
 		for (const model of models) {
 			if (!mine.includes(model)) model.$exists = false;
 		}

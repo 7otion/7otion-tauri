@@ -9,7 +9,8 @@ It is built for that one setup and is not database-agnostic.
 - **Typed from one declaration.** Columns are declared once and TypeScript
   infers the rest. `where('age', 'x')` and `with('postz')` don't compile.
 - **Relations.** hasOne, hasMany, belongsTo, belongsToMany, morphTo and
-  morphMany, with composite keys, eager or lazy loading.
+  morphMany, with composite keys, eager or lazy loading, and what a delete does
+  to the rows pointing at it.
 - **One row, one instance.** Reading the same row twice gives the same object,
   so a write is visible everywhere. Edits go on a draft until `save()`.
 - **Live collections.** Query results and loaded relations update themselves as
@@ -52,7 +53,10 @@ class Post extends Model<typeof Post.schema> {
 	declare comments: Collection<Comment>;
 
 	static readonly relations = {
-		author: this.belongsTo(() => User, { foreignKey: 'user_id' }),
+		author: this.belongsTo(() => User, {
+			foreignKey: 'user_id',
+			onDelete: 'nullify',
+		}),
 		comments: this.hasMany(() => Comment, { foreignKey: 'post_id' }),
 	};
 }

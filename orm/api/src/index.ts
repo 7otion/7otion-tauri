@@ -47,6 +47,7 @@ export type { ModelConditions, ModelGroup } from './query/model-filter';
 export { Conditions, type CompareOperator } from './sql/conditions';
 export { SelectBuilder } from './sql/select';
 
+export type { OnDelete } from './relations/on-delete';
 export type { RelationPath } from './relations/paths';
 export { Collection } from './query/collection.svelte';
 

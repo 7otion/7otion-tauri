@@ -16,14 +16,18 @@ class Post extends Model<typeof Post.schema> {
 	static readonly schema = this.define({ … });
 
 	static readonly events: ModelEvents<Post> = {
-		'delete:before': async (written, tx) => {
-			await Comment.query()
-				.whereIn('post_id', written.map(([post]) => post.id))
-				.delete(tx);
+		'save:before': written => {
+			for (const [post] of written) {
+				post.draft().slug = slugify(post.draft().title);
+			}
 		},
 	};
 }
 ```
+
+What happens to the rows pointing at a deleted model is declared with
+`onDelete` on their relation, not written in a handler: see
+[Relationships](relationships.md).
 
 Handlers can also be set at runtime. Passing `null` removes it:
 

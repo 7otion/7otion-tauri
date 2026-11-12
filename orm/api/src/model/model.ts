@@ -25,6 +25,7 @@ import {
 	type HasKeys,
 	type MorphManyKeys,
 } from '../relations/has';
+import { DeleteRules } from '../relations/delete-rules';
 import type { Related } from '../relations/keyed-relation';
 import { MorphTo, type MorphToKeys } from '../relations/morph-to';
 import type { AnyRelations } from '../relations/paths';
@@ -103,6 +104,9 @@ abstract class BaseModel {
 		if (previous === database) return;
 		BaseModel.$default = database;
 		BaseModel.$generation++;
+		if (database) {
+			database.$checkBeforeUse(send => DeleteRules.check(database, send));
+		}
 		previous?.left();
 	}
 
@@ -144,6 +148,7 @@ abstract class BaseModel {
 		}
 		Accessors.columns(this as unknown as ModelRef, table);
 		Object.defineProperty(this, 'table', { value: table });
+		DeleteRules.register(this as unknown as ModelClass);
 		return definition;
 	}
 

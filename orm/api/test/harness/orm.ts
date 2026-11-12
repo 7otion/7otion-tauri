@@ -26,6 +26,8 @@ export class OrmBed {
 	async open(options: Partial<DatabaseOptions> = {}): Promise<Database> {
 		const database = await this.bed.databaseWith(SCHEMA, options);
 		Model.connect(database);
+		await database.$ready();
+		this.crate.calls.length = 0;
 		resetEvents();
 		return database;
 	}

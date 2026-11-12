@@ -9,7 +9,9 @@ const db = new Database({ path: 'app.sqlite' });
 Model.connect(db);
 ```
 
-A `Database` is one SQLite file. Nothing opens until the first statement.
+A `Database` is one SQLite file. Nothing opens until the first statement. The
+first statement after `Model.connect` checks the file's foreign keys against the
+models' `onDelete` rules first ([Relationships](relationships.md)).
 
 | option          | default | meaning                                                          |
 | --------------- | ------- | ---------------------------------------------------------------- |

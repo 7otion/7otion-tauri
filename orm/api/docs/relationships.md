@@ -36,10 +36,10 @@ so models can refer to each other.
 | --------------- | ---------------------------------------------------------------------------------- |
 | `hasOne`        | `foreignKey`; `localKey` defaults to the primary key.                              |
 | `hasMany`       | Same as `hasOne`.                                                                  |
-| `belongsTo`     | `foreignKey`; `ownerKey` defaults to the related primary key.                      |
+| `belongsTo`     | `foreignKey`; `ownerKey` defaults to the related primary key; `onDelete`.          |
 | `belongsToMany` | `pivot`, `foreignPivotKey`, `relatedPivotKey`; optional `parentKey`, `relatedKey`. |
 | `morphMany`     | Like `hasMany`, plus `typeColumn` and `typeValue`.                                 |
-| `morphTo`       | `typeColumn`, `keyColumn`, and `types`.                                            |
+| `morphTo`       | `typeColumn`, `keyColumn`, and `types`; `onDelete`.                                |
 
 `hasOne`, `hasMany`, `belongsTo` and `morphMany` accept composite keys as
 arrays.
@@ -104,6 +104,22 @@ Relations are read-only. Change the foreign key instead:
 post.draft().user_id = user.id;
 await post.save(); // post.author now points at `user`
 ```
+
+## When the row it points at is deleted
+
+```ts
+post: this.belongsTo(() => Post, { foreignKey: 'post_id', onDelete: 'cascade' }),
+```
+
+| `onDelete` | when the post is deleted, its comments are |
+| ---------- | ------------------------------------------ |
+| `cascade`  | deleted with it                            |
+| `nullify`  | kept, with `post_id` set to null           |
+| `restrict` | a reason to refuse the delete              |
+
+`morphTo` takes it too. Every foreign key needs one: the first statement after
+`Model.connect` fails, naming each that has none. The parent's `delete:before`
+runs first and still sees its children.
 
 ## Loaded relations stay up to date
 

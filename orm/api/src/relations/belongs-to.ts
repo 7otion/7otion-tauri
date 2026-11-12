@@ -6,12 +6,14 @@ import {
 	type Matching,
 	type Related,
 } from './keyed-relation';
+import { onDeleteOf, type OnDelete } from './on-delete';
 
 export interface BelongsToKeys {
 	/** On this model, pointing at the related row. */
 	foreignKey: KeyColumns;
 	/** On the related model. Defaults to its primary key. */
 	ownerKey?: KeyColumns;
+	onDelete?: OnDelete;
 }
 
 export class BelongsTo<R extends Model, RC = unknown> extends KeyedRelation<
@@ -19,6 +21,7 @@ export class BelongsTo<R extends Model, RC = unknown> extends KeyedRelation<
 	RC
 > {
 	readonly foreignKey: readonly string[];
+	readonly onDelete: OnDelete | null;
 	private readonly declaredOwnerKey: readonly string[] | null;
 
 	constructor(
@@ -31,6 +34,7 @@ export class BelongsTo<R extends Model, RC = unknown> extends KeyedRelation<
 		this.declaredOwnerKey = keys.ownerKey
 			? KeyedRelation.columns(keys.ownerKey)
 			: null;
+		this.onDelete = onDeleteOf(keys.onDelete, parentClass.name);
 	}
 
 	/** Read from the related class at first use, which a thunk may not have resolved before. */
