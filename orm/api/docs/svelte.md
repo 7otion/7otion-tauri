@@ -54,6 +54,14 @@ selected = $state.raw<Character | null>(null);
 
 Inside `{#each}`, use `{@const draft = row.draft()}`.
 
+An edit lives as long as something shows it. A draft column read in markup,
+`$derived` or `$effect` is held while any of them reads it; once the last one
+stops (the editor closes, or `character` becomes another row), its unsaved edit
+is discarded. So an editor needs no cleanup of its own. The discard waits until
+no save, write or transaction is running, so a save started before the editor
+closed writes what was typed. An edit never read in an effect, such as one a
+store makes, stays until it is saved or discarded.
+
 ## Compiling the library
 
 The package ships its TypeScript source, including `.svelte.ts` files, which

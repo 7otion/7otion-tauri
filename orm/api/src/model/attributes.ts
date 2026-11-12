@@ -125,6 +125,10 @@ export class Attributes {
 			: value;
 	}
 
+	isPending(column: string): boolean {
+		return column in this.pending;
+	}
+
 	/** Drops pending edits: those columns, or every one. */
 	discard(columns?: readonly string[]): void {
 		for (const column of columns ?? Object.keys(this.pending)) {

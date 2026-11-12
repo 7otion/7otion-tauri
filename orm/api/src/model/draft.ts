@@ -1,3 +1,4 @@
+import { DraftReaders } from './draft-readers';
 import type { Model } from './model';
 import type { ModelClass, ModelRef } from './types';
 
@@ -106,6 +107,7 @@ export class Drafts {
 					const owner = this.$owner;
 					owner.$assertReadable();
 					owner.$signals.readEdit(column);
+					DraftReaders.read(owner, column);
 					const value = owner.$attributes.draftValue(column);
 					if (
 						!type.copiedByDraft ||

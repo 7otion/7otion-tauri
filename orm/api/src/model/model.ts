@@ -1,6 +1,7 @@
 import type { Database } from '../database/database';
 import { Transaction } from '../database/transaction';
 import { ModelNotFoundError, OrmError } from '../errors';
+import { DraftReaders } from './draft-readers';
 import { ModelSignals } from './signals';
 import {
 	EventRegistry,
@@ -442,10 +443,14 @@ abstract class BaseModel {
 
 	/** Drops pending edits: those columns, or every one. */
 	discard(...columns: ColumnKey<this>[]): this {
-		const before = this.$attributes.shownSnapshot();
-		this.$attributes.discard(columns.length > 0 ? columns : undefined);
-		this.$edited(this.$attributes.shownChangedSince(before));
+		this.$discard(columns.length > 0 ? columns : undefined);
 		return this;
+	}
+
+	$discard(columns?: readonly string[]): void {
+		const before = this.$attributes.shownSnapshot();
+		this.$attributes.discard(columns);
+		this.$edited(this.$attributes.shownChangedSince(before));
 	}
 
 	/** @internal Pins while dirty, and tells the columns the draft now shows differently. */
@@ -623,8 +628,14 @@ abstract class BaseModel {
 		tx: Transaction | undefined,
 		...columns: ColumnKey<this>[]
 	): Promise<this>;
-	async save(
+	save(
 		...args: (Transaction | ColumnKey<this> | undefined)[]
+	): Promise<this> {
+		return DraftReaders.writing(() => this.saveNow(args));
+	}
+
+	private async saveNow(
+		args: readonly (Transaction | ColumnKey<this> | undefined)[],
 	): Promise<this> {
 		const tx = args[0] instanceof Transaction ? args[0] : undefined;
 		const columns = args.filter(

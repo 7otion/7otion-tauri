@@ -2,6 +2,7 @@ import type { Row, Value } from '../database/statement';
 import type { Transaction } from '../database/transaction';
 import { OrmError } from '../errors';
 import { Drafts } from '../model/draft';
+import { DraftReaders } from '../model/draft-readers';
 import { IdentityMap } from '../model/identity-map';
 import type { Model } from '../model/model';
 import type { Changes, ModelClass } from '../model/types';
@@ -73,13 +74,16 @@ export class ModelUpdate<M extends Model> {
 		const changed = this.withChanges(models);
 		if (changed.length === 0) return result([]);
 
-		return WriteLifecycle.around(
-			this.modelClass,
-			'updated',
-			// One row, not one statement: an UPDATE of two rows may write one and find the other
-			// missing, and the written one must then be rolled back, which needs a transaction.
-			{ tx, oneStatement: changed.length === 1 },
-			async lifecycle => result(await this.within(lifecycle, changed)),
+		return DraftReaders.writing(() =>
+			WriteLifecycle.around(
+				this.modelClass,
+				'updated',
+				// One row, not one statement: an UPDATE of two rows may write one and find the other
+				// missing, and the written one must then be rolled back, which needs a transaction.
+				{ tx, oneStatement: changed.length === 1 },
+				async lifecycle =>
+					result(await this.within(lifecycle, changed)),
+			),
 		);
 	}
 

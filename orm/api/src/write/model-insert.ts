@@ -6,6 +6,7 @@ import { IdentityMap } from '../model/identity-map';
 import type { Model } from '../model/model';
 import type { Changes, ModelClass } from '../model/types';
 import { Drafts } from '../model/draft';
+import { DraftReaders } from '../model/draft-readers';
 import { Chunks } from '../sql/chunks';
 import { InsertBuilder, type Values } from '../sql/insert';
 import { WriteLifecycle, type Landed } from './write-lifecycle';
@@ -56,11 +57,13 @@ export class ModelInsert<M extends Model> {
 		const sent = this.ignoring ? this.firstOfEach(models) : models;
 		if (sent.length === 0) return result([]);
 
-		return WriteLifecycle.around(
-			this.modelClass,
-			'created',
-			{ tx, oneStatement: () => this.statements(sent) === 1 },
-			async lifecycle => result(await this.within(lifecycle, sent)),
+		return DraftReaders.writing(() =>
+			WriteLifecycle.around(
+				this.modelClass,
+				'created',
+				{ tx, oneStatement: () => this.statements(sent) === 1 },
+				async lifecycle => result(await this.within(lifecycle, sent)),
+			),
 		);
 	}
 

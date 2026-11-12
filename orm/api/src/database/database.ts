@@ -4,6 +4,7 @@ import {
 	OrmError,
 	QueryError,
 } from '../errors';
+import { DraftReaders } from '../model/draft-readers';
 import { Bridge, type BridgeOptions } from './bridge';
 import {
 	Statement,
@@ -125,7 +126,14 @@ export class Database {
 		});
 	}
 
-	async transaction<T>(
+	transaction<T>(
+		work: (tx: Transaction) => Promise<T>,
+		inside?: Transaction,
+	): Promise<T> {
+		return DraftReaders.writing(() => this.transactionNow(work, inside));
+	}
+
+	private async transactionNow<T>(
 		work: (tx: Transaction) => Promise<T>,
 		inside?: Transaction,
 	): Promise<T> {
