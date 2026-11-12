@@ -99,6 +99,17 @@ class Chapter extends Model<typeof Chapter.schema> {
 	});
 }
 
+class Editor extends Model<typeof Editor.schema> {
+	static readonly schema = this.define({
+		table: 'editors',
+		columns: {
+			id: Column.integer().primary().generated(),
+			name: Column.text(),
+			desk: Column.text(),
+		},
+	});
+}
+
 export class Misdeclared extends Model<typeof Misdeclared.schema> {
 	static readonly schema = this.define({
 		table: 'misdeclared',
@@ -149,6 +160,11 @@ export async function usage(): Promise<void> {
 	draft.title = 'Dune Messiah';
 	const owner: Book = draft.model();
 	await book.save('title');
+	await book.save();
+	await book.save(undefined, 'title');
+	const saveName = (named: Author | Editor): Promise<Author | Editor> =>
+		named.save('name');
+	await saveName(await Editor.findOrFail(1));
 	await book.update({ title: 'Dune' });
 	book.discard('title');
 	void owner;

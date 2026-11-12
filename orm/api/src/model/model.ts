@@ -623,13 +623,9 @@ abstract class BaseModel {
 	 * Inserts the model when it is new, updates it otherwise. With `columns`, only those pending
 	 * edits are saved and the rest stay pending.
 	 */
-	save(...columns: ColumnKey<this>[]): Promise<this>;
 	save(
-		tx: Transaction | undefined,
-		...columns: ColumnKey<this>[]
-	): Promise<this>;
-	save(
-		...args: (Transaction | ColumnKey<this> | undefined)[]
+		...args:
+			[Transaction | undefined, ...ColumnKey<this>[]] | ColumnKey<this>[]
 	): Promise<this> {
 		return DraftReaders.writing(() => this.saveNow(args));
 	}
