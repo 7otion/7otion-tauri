@@ -51,7 +51,8 @@ await user.save(); // now 'Annie' everywhere
 ```
 
 There is one draft per model. `discard()` drops all edits, `discard('name')`
-just one. In a Svelte app an edit nobody shows any more is discarded by itself
+just one. In a Svelte app an edit nobody shows any more is discarded by itself,
+unless the model is held
 ([Svelte](svelte.md#editing-with-bind)).
 
 JSON, date and custom values read from a model are frozen. Edit them through

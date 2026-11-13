@@ -167,6 +167,8 @@ export async function usage(): Promise<void> {
 	await saveName(await Editor.findOrFail(1));
 	await book.update({ title: 'Dune' });
 	book.discard('title');
+	const release: () => void = book.hold();
+	release();
 	void owner;
 
 	const found: Book | null = await Book.find(1);

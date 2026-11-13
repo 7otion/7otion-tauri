@@ -10,16 +10,32 @@ export class DraftReaders {
 	private readonly subscriptions = new Map<string, () => void>();
 	private readonly shown = new Set<string>();
 	private readonly unshown = new Set<string>();
+	private holds = 0;
 
 	private constructor(private readonly model: Model) {}
 
 	static read(model: Model, column: string): void {
+		DraftReaders.of(model).subscribe(column);
+	}
+
+	static hold(model: Model): () => void {
+		const readers = DraftReaders.of(model);
+		readers.holds++;
+		let released = false;
+		return () => {
+			if (released) return;
+			released = true;
+			readers.release();
+		};
+	}
+
+	private static of(model: Model): DraftReaders {
 		let readers = DraftReaders.readers.get(model);
 		if (!readers) {
 			readers = new DraftReaders(model);
 			DraftReaders.readers.set(model, readers);
 		}
-		readers.subscribe(column);
+		return readers;
 	}
 
 	static writing<T>(work: () => Promise<T>): Promise<T> {
@@ -54,11 +70,22 @@ export class DraftReaders {
 	private unshow(column: string): void {
 		this.shown.delete(column);
 		this.unshown.add(column);
+		this.settle();
+	}
+
+	private release(): void {
+		this.holds--;
+		this.settle();
+	}
+
+	private settle(): void {
+		if (this.holds > 0) return;
 		if (DraftReaders.writes > 0) DraftReaders.waiting.add(this);
 		else this.dropUnshown();
 	}
 
 	private dropUnshown(): void {
+		if (this.holds > 0) return;
 		const columns = [...this.unshown].filter(
 			column =>
 				!this.shown.has(column) &&

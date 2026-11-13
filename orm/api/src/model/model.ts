@@ -452,6 +452,10 @@ abstract class BaseModel {
 		return this;
 	}
 
+	hold(): () => void {
+		return DraftReaders.hold(this);
+	}
+
 	$discard(columns?: readonly string[]): void {
 		const before = this.$attributes.shownSnapshot();
 		this.$attributes.discard(columns);

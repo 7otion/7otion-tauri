@@ -62,6 +62,24 @@ no save, write or transaction is running, so a save started before the editor
 closed writes what was typed. An edit never read in an effect, such as one a
 store makes, stays until it is saved or discarded.
 
+An editor that hides part of what it edits (a tab not shown, a row collapsed,
+one record of several shown at a time) and saves it all at once keeps the hidden
+edits by holding the models:
+
+```ts
+const release = character.hold();
+
+await character.save();
+release();
+```
+
+While a model is held, nothing it shows is discarded when it stops being shown.
+`release()` lets go of that hold: once no hold is left, the edits nobody shows
+any more are discarded as above, and those still on screen stay. A model can be
+held several times and stays held until each is released; a release called
+twice counts once. `save()` and `discard()` work on a held model as on any
+other.
+
 ## Compiling the library
 
 The package ships its TypeScript source, including `.svelte.ts` files, which

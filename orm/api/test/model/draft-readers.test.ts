@@ -524,3 +524,214 @@ describe('a draft column nobody shows, at the edges', () => {
 		dirty.stop();
 	});
 });
+
+describe('a held draft', () => {
+	const orm = OrmBed.use();
+
+	test('keeps an edit nobody shows while it is held, and drops it once released', async () => {
+		await orm.open();
+		const user = await User.create({ name: 'Ann', age: 30 });
+		const release = user.hold();
+		const field = new Watch(() => user.draft().name);
+		user.draft().name = 'Annie';
+
+		field.stop();
+		await settle();
+		expect(user.draft().name).toBe('Annie');
+		expect(user.isDirty).toBe(true);
+
+		release();
+		await settle();
+		expect(user.draft().name).toBe('Ann');
+		expect(user.isDirty).toBe(false);
+	});
+
+	test('an edit hidden and shown again while held stays after the release', async () => {
+		await orm.open();
+		const user = await User.create({ name: 'Ann', age: 30 });
+		const release = user.hold();
+		const first = new Watch(() => user.draft().name);
+		user.draft().name = 'Annie';
+
+		first.stop();
+		await settle();
+		const second = new Watch(() => user.draft().name);
+		release();
+		await settle();
+		expect(user.draft().name).toBe('Annie');
+
+		second.stop();
+		await settle();
+		expect(user.draft().name).toBe('Ann');
+	});
+
+	test('drops on release only the columns nobody shows', async () => {
+		await orm.open();
+		const user = await User.create({ name: 'Ann', age: 30 });
+		const release = user.hold();
+		const name = new Watch(() => user.draft().name);
+		const age = new Watch(() => user.draft().age);
+		user.draft().name = 'Annie';
+		user.draft().age = 31;
+
+		name.stop();
+		await settle();
+		release();
+		await settle();
+
+		expect(user.getDirty()).toEqual(['age']);
+		age.stop();
+	});
+
+	test('two holds keep the edit until both are released', async () => {
+		await orm.open();
+		const user = await User.create({ name: 'Ann', age: 30 });
+		const editor = user.hold();
+		const list = user.hold();
+		const field = new Watch(() => user.draft().name);
+		user.draft().name = 'Annie';
+		field.stop();
+
+		editor();
+		await settle();
+		expect(user.draft().name).toBe('Annie');
+
+		list();
+		await settle();
+		expect(user.draft().name).toBe('Ann');
+	});
+
+	test('a release called twice lets go once', async () => {
+		await orm.open();
+		const user = await User.create({ name: 'Ann', age: 30 });
+		const editor = user.hold();
+		const list = user.hold();
+		const field = new Watch(() => user.draft().name);
+		user.draft().name = 'Annie';
+		field.stop();
+
+		editor();
+		editor();
+		await settle();
+		expect(user.draft().name).toBe('Annie');
+		list();
+	});
+
+	test('a held edit nobody shows is saved with what was typed', async () => {
+		await orm.open();
+		const user = await User.create({ name: 'Ann', age: 30 });
+		const release = user.hold();
+		const field = new Watch(() => user.draft().name);
+		user.draft().name = 'Annie';
+
+		field.stop();
+		await settle();
+		await user.save();
+		release();
+		await settle();
+
+		expect(await storedName(user)).toBe('Annie');
+		expect(user.isDirty).toBe(false);
+	});
+
+	test('a held edit can still be discarded by hand', async () => {
+		await orm.open();
+		const user = await User.create({ name: 'Ann', age: 30 });
+		const release = user.hold();
+		const field = new Watch(() => user.draft().name);
+		user.draft().name = 'Annie';
+		field.stop();
+
+		user.discard();
+
+		expect(user.draft().name).toBe('Ann');
+		expect(user.isDirty).toBe(false);
+		release();
+	});
+
+	test('a release while another write runs waits for it, then drops', async () => {
+		await orm.open();
+		const ann = await User.create({ name: 'Ann', age: 30 });
+		const bob = await User.create({ name: 'Bob', age: 40 });
+		const release = ann.hold();
+		const field = new Watch(() => ann.draft().name);
+		ann.draft().name = 'Annie';
+		field.stop();
+
+		const elsewhere = bob.update({ age: 41 });
+		release();
+		await Promise.resolve();
+		await Promise.resolve();
+		expect(ann.draft().name).toBe('Annie');
+		await elsewhere;
+		await settle();
+
+		expect(ann.draft().name).toBe('Ann');
+	});
+
+	test('a hold taken while a write delays the drop keeps the edit', async () => {
+		await orm.open();
+		const ann = await User.create({ name: 'Ann', age: 30 });
+		const bob = await User.create({ name: 'Bob', age: 40 });
+		const field = new Watch(() => ann.draft().name);
+		ann.draft().name = 'Annie';
+
+		const elsewhere = bob.update({ age: 41 });
+		field.stop();
+		await Promise.resolve();
+		await Promise.resolve();
+		const release = ann.hold();
+		await elsewhere;
+		await settle();
+		expect(ann.draft().name).toBe('Annie');
+
+		release();
+		await settle();
+		expect(ann.draft().name).toBe('Ann');
+	});
+
+	test('a new model held while its form closes is inserted with what was typed', async () => {
+		await orm.open();
+		const user = new User();
+		const release = user.hold();
+		const form = new Watch(() => [user.draft().name, user.draft().age]);
+		user.draft().name = 'Nell';
+		user.draft().age = 20;
+
+		form.stop();
+		await settle();
+		await user.save();
+		release();
+
+		expect(user.exists).toBe(true);
+		expect(await storedName(user)).toBe('Nell');
+	});
+
+	test('a release after the model was deleted throws nothing', async () => {
+		await orm.open();
+		const user = await User.create({ name: 'Ann', age: 30 });
+		const release = user.hold();
+		const field = new Watch(() => user.draft().name);
+		user.draft().name = 'Annie';
+		field.stop();
+
+		await user.delete();
+		release();
+		await settle();
+
+		expect(user.exists).toBe(false);
+		expect(user.isDirty).toBe(false);
+	});
+
+	test('an edit made where no effect reads it stays after a release', async () => {
+		await orm.open();
+		const user = await User.create({ name: 'Ann', age: 30 });
+		const release = user.hold();
+		user.draft().name = 'Annie';
+
+		release();
+		await settle();
+
+		expect(user.draft().name).toBe('Annie');
+	});
+});
