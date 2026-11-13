@@ -54,7 +54,8 @@ export class LoadedRelations {
 	}
 
 	/**
-	 * @internal Dropped unless that load is still awaited; followed through `source` unless read
+	 * @internal Dropped unless that load is still awaited, or a newer one is and nothing is held yet,
+	 * which the newer one's answer then replaces; followed through `source` unless read
 	 * in a developer transaction. Under `tx`, what it replaces is kept for a rollback to put back.
 	 */
 	deliver(
@@ -64,7 +65,12 @@ export class LoadedRelations {
 		tx?: Transaction,
 		source?: Source<any>,
 	): void {
-		if (this.awaited.get(name) !== token) return;
+		const awaited = this.awaited.get(name);
+		if (
+			awaited !== token &&
+			(awaited === undefined || this.related.has(name))
+		)
+			return;
 
 		const live = source !== undefined && !tx?.ownsReads;
 		const followed: Source<any> | undefined = live

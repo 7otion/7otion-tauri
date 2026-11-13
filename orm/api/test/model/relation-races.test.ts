@@ -2,7 +2,10 @@ import { describe, expect, test } from 'bun:test';
 
 import type { Database } from '../../src/database/database';
 import type { Transaction } from '../../src/database/transaction';
-import type { Collection } from '../../src/query/collection.svelte';
+import type {
+	Collection,
+	LiveCollection,
+} from '../../src/query/collection.svelte';
 import { Post, User } from '../harness/models';
 import { OrmBed } from '../harness/orm';
 import { rejection } from '../harness/rejection';
@@ -137,5 +140,57 @@ describe('lazy loads racing', () => {
 		await loading;
 
 		expect(post.comments).toHaveLength(2);
+	});
+});
+
+describe('eager loads racing', () => {
+	const orm = OrmBed.use();
+
+	test('a live query refetched while another query loads its new rows shows them loaded', async () => {
+		const db = await orm.open();
+		await orm.seed(db, SEED);
+		const live = (await Post.query()
+			.where('title', 'Late')
+			.with('author')
+			.get()) as LiveCollection<Post>;
+		await orm.seed(db, [
+			"INSERT INTO posts (user_id, title, published) VALUES (1, 'Late', 1)",
+		]);
+
+		const crate = orm.crate;
+		const original = crate.invoke.bind(crate);
+		let secondSent!: () => void;
+		const second = new Promise<void>(resolve => (secondSent = resolve));
+		let releaseSecond!: () => void;
+		const secondGate = new Promise<void>(
+			resolve => (releaseSecond = resolve),
+		);
+		let authors = 0;
+		crate.invoke = async (command: string, args: unknown) => {
+			const sql = (args as { sql?: string } | undefined)?.sql ?? '';
+			if (!sql.includes('FROM `users`')) return original(command, args);
+			const turn = ++authors;
+			if (turn === 1) await second;
+			if (turn === 2) {
+				secondSent();
+				await secondGate;
+			}
+			return original(command, args);
+		};
+
+		const refetching = live.refetch();
+		const other = Post.query()
+			.where('title', 'Late')
+			.with('author')
+			.toArray();
+		await refetching;
+
+		const shown = live.rows.map(post => post.author?.name);
+		releaseSecond();
+		const [read] = await other;
+
+		expect(shown).toEqual(['Ann']);
+		expect(read!.author?.name).toBe('Ann');
+		live.release();
 	});
 });
