@@ -19,7 +19,7 @@ const BINARY = (() => {
 	const named = process.env.ORM_HARNESS;
 	if (named) return named;
 
-	const built = resolve(import.meta.dir, '../../../backend/target/debug');
+	const built = resolve(import.meta.dir, '../../../../target/debug');
 	for (const name of ['harness.exe', 'harness']) {
 		const path = join(built, name);
 		if (existsSync(path)) return path;

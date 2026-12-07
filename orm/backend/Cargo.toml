@@ -1,6 +1,3 @@
-[workspace]
-members = ["harness"]
-
 [package]
 name = "tauri-plugin-7otion-sqlite"
 version = "0.1.0"

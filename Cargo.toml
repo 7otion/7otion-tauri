@@ -1,0 +1,8 @@
+[workspace]
+members = [
+    "ipc/backend",
+    "localization/backend",
+    "orm/backend",
+    "orm/backend/harness",
+]
+resolver = "3"
