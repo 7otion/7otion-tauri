@@ -18,7 +18,7 @@ export interface DatabaseOptions extends BridgeOptions {
 	/** Relative to the app's data directory unless absolute. */
 	path: string;
 	loggerEnabled?: boolean;
-	/** What the stores living with this database begin their `localStorage` keys with. Defaults to the path. */
+	/** What the stores living with this database begin the keys of their stored values with. Defaults to the path. */
 	namespace?: string;
 }
 

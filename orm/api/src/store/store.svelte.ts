@@ -90,7 +90,7 @@ export abstract class Store {
 		if (failed) throw first;
 	}
 
-	/** What every key this store keeps in `localStorage` begins with. */
+	/** What every key of a value this store keeps begins with. */
 	protected get prefix(): string {
 		return '';
 	}
@@ -162,7 +162,7 @@ export abstract class Store {
 		);
 	}
 
-	/** A value kept in `localStorage`. */
+	/** A value kept in `Stored.backend`, `localStorage` unless the app set another. */
 	protected stored<T>(
 		key: string,
 		initial: T,

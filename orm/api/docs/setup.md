@@ -17,7 +17,7 @@ models' `onDelete` rules first ([Relationships](relationships.md)).
 | --------------- | ------- | ---------------------------------------------------------------- |
 | `path`          | —       | Relative to the app's data directory unless absolute.            |
 | `migrations`    | none    | The migration set to run on open, as registered in Rust.         |
-| `namespace`     | `path`  | Prefix for the keys of values its stores keep in `localStorage`. |
+| `namespace`     | `path`  | Prefix for the keys of values its stores keep, whatever backend. |
 | `pragmas`       | none    | Extra pragmas, run after the defaults.                           |
 | `writerWaitMs`  | `10000` | How long a write waits for the writer before failing as `busy`.  |
 | `readers`       | `4`     | Number of read-only connections.                                 |

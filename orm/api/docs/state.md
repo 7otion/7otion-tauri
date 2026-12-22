@@ -1,8 +1,8 @@
 # State
 
 A store is a class in a `.svelte.ts` file, using Svelte's own `$state` and
-`$derived`. The library adds live queries, values persisted to `localStorage`,
-and a lifetime.
+`$derived`. The library adds live queries, values persisted across runs, and a
+lifetime.
 
 ```ts
 // library.svelte.ts
@@ -44,7 +44,7 @@ another one with `Other.get()`.
 | ------------------------------------ | ------------------------------ |
 | `$state(initial)`                    | a value you write              |
 | `$derived(expression)`               | a value computed from others   |
-| `this.stored(key, initial)`          | a value kept in `localStorage` |
+| `this.stored(key, initial)`          | a value kept across runs       |
 | `this.query(() => Model.query()…)`   | a live query                   |
 | `this.counted(() => Model.query()…)` | a live row count               |
 | `this.summed(() => …, 'column')`     | a live sum                     |
@@ -129,7 +129,7 @@ class Library extends ConnectionStore {
 
 ```ts
 library.view.current; // 'grid'
-library.view.current = 'list'; // saved to localStorage
+library.view.current = 'list'; // saved, to localStorage unless told otherwise
 ```
 
 Values are replaced as a whole; mutating a stored array in place isn't saved.
@@ -139,6 +139,52 @@ valid.
 Keys of a connection store are prefixed with the database's `namespace`, so
 each project keeps its own values. `Stored.erase('alpha.')` removes everything
 under a prefix.
+
+### Where values are kept
+
+`localStorage` is the default. Another place is a `StoredBackend`: three
+synchronous calls over JSON text by key. Reads are synchronous so a store has
+its values the moment it is made; a backend over something slower loads what
+it needs first and writes behind.
+
+```ts
+import { Stored, type StoredBackend } from '@7otion-tauri/orm';
+
+class SettingRows implements StoredBackend {
+	constructor(private readonly kept: Map<string, string>) {}
+
+	read(key: string): string | null {
+		return this.kept.get(key) ?? null;
+	}
+
+	/** Null removes the key. */
+	write(key: string, raw: string | null): void {
+		if (raw === null) this.kept.delete(key);
+		else this.kept.set(key, raw);
+		void Setting.keep(key, raw);
+	}
+
+	erase(prefix: string): void {
+		for (const key of [...this.kept.keys()]) {
+			if (key.startsWith(prefix)) this.write(key, null);
+		}
+	}
+}
+
+Model.connect(database);
+const rows = await Setting.query().toArray();
+Stored.backend = new SettingRows(
+	new Map(rows.map(row => [row.key, row.value])),
+);
+// The stores built from here on keep their values in the rows.
+```
+
+Set `Stored.backend` before the stores that keep values are built. Each value
+keeps the backend it was made with, and `Stored.erase` erases through the one
+set now. `Stored.local` is the default, to go back to. `localStorage` failing
+(full, blocked) keeps nothing and breaks nothing; another backend that throws
+makes the assignment throw. In tests, set a backend in `beforeEach` and put
+`Stored.local` back after.
 
 ## Effects
 

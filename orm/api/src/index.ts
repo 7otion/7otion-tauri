@@ -61,4 +61,8 @@ export { ConnectionStore } from './store/connection-store';
 export { TabScope } from './store/tab-scope';
 export { TabStore } from './store/tab-store';
 export { Store, type StoreClass } from './store/store.svelte';
-export { Stored, type StoredOptions } from './store/stored.svelte';
+export {
+	Stored,
+	type StoredBackend,
+	type StoredOptions,
+} from './store/stored.svelte';

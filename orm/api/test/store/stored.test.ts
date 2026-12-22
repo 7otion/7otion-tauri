@@ -1,10 +1,37 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 
-import { Stored } from '../../src/store/stored.svelte';
+import { Stored, type StoredBackend } from '../../src/store/stored.svelte';
 import { storage } from '../../test-kit/storage';
 import { State, Watch } from '../../test-kit/watch.svelte';
 
-afterEach(() => storage.clear());
+afterEach(() => {
+	storage.clear();
+	Stored.backend = Stored.local;
+});
+
+/** A backend over a map, noting every call it gets. */
+class Rows implements StoredBackend {
+	readonly kept = new Map<string, string>();
+	readonly calls: string[] = [];
+
+	read(key: string): string | null {
+		this.calls.push(`read ${key}`);
+		return this.kept.get(key) ?? null;
+	}
+
+	write(key: string, raw: string | null): void {
+		this.calls.push(`write ${key} ${raw}`);
+		if (raw === null) this.kept.delete(key);
+		else this.kept.set(key, raw);
+	}
+
+	erase(prefix: string): void {
+		this.calls.push(`erase ${prefix}`);
+		for (const key of [...this.kept.keys()]) {
+			if (key.startsWith(prefix)) this.kept.delete(key);
+		}
+	}
+}
 
 describe('a stored value', () => {
 	test('starts from the initial value and writes every change as JSON', () => {
@@ -75,5 +102,67 @@ describe('a stored value', () => {
 		const value = new Stored<string | undefined>('value', 'x');
 		value.current = undefined;
 		expect(storage.getItem('value')).toBeNull();
+	});
+});
+
+describe('a stored value kept in another backend', () => {
+	test('reads, writes and erases through it, and leaves localStorage alone', () => {
+		const rows = new Rows();
+		Stored.backend = rows;
+
+		const view = new Stored('alpha.view', 'grid');
+		view.current = 'list';
+		const gone = new Stored<string | undefined>('alpha.gone', 'x');
+		gone.current = undefined;
+		Stored.erase('alpha.');
+
+		expect(rows.calls).toEqual([
+			'read alpha.view',
+			'write alpha.view "list"',
+			'read alpha.gone',
+			'write alpha.gone null',
+			'erase alpha.',
+		]);
+		expect(storage.length).toBe(0);
+	});
+
+	test('a value written through one is read back by the next made', () => {
+		Stored.backend = new Rows();
+
+		new Stored('count', 0).current = 7;
+
+		expect(new Stored('count', 0).current).toBe(7);
+	});
+
+	test('a refused or broken value still falls back to the initial one', () => {
+		const rows = new Rows();
+		Stored.backend = rows;
+		const isView = (value: unknown) => value === 'grid' || value === 'list';
+
+		rows.kept.set('view', '"table"');
+		expect(new Stored('view', 'grid', { validate: isView }).current).toBe(
+			'grid',
+		);
+		rows.kept.set('view', 'not json');
+		expect(new Stored('view', 'grid').current).toBe('grid');
+	});
+
+	test('a value keeps the backend it was made with when another is set', () => {
+		const first = new Rows();
+		Stored.backend = first;
+		const view = new Stored('view', 'grid');
+
+		Stored.backend = new Rows();
+		view.current = 'list';
+
+		expect(first.kept.get('view')).toBe('"list"');
+	});
+
+	test('the default is localStorage', () => {
+		expect(Stored.backend).toBe(Stored.local);
+
+		new Stored('view', 'grid').current = 'list';
+
+		expect(storage.getItem('view')).toBe('"list"');
 	});
 });

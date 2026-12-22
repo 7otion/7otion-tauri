@@ -5,16 +5,61 @@ export interface StoredOptions {
 	validate?: (value: unknown) => boolean;
 }
 
-/** A value kept in `localStorage` under its key: read once when made, written as JSON on every assignment. */
+/** Where stored values are kept, as JSON text by key. Reads are synchronous, so a value is whole the moment its store is made. */
+export interface StoredBackend {
+	/** Null when the key holds nothing. */
+	read(key: string): string | null;
+	/** Null removes the key. */
+	write(key: string, raw: string | null): void;
+	erase(prefix: string): void;
+}
+
+/** A storage that is full, blocked or missing keeps nothing and reads as empty. */
+const local: StoredBackend = {
+	read(key) {
+		try {
+			return localStorage.getItem(key);
+		} catch {
+			return null;
+		}
+	},
+	write(key, raw) {
+		try {
+			if (raw === null) localStorage.removeItem(key);
+			else localStorage.setItem(key, raw);
+		} catch {
+			// A full or blocked storage must not break the write.
+		}
+	},
+	erase(prefix) {
+		try {
+			for (const key of Object.keys(localStorage)) {
+				if (key.startsWith(prefix)) localStorage.removeItem(key);
+			}
+		} catch {
+			// No storage, nothing to erase.
+		}
+	},
+};
+
+/** A value kept under its key in a `StoredBackend`: read once when made, written as JSON on every assignment. */
 export class Stored<T> {
+	/** The default backend, `localStorage`. */
+	static readonly local: StoredBackend = local;
+
+	/** Where values made from now on are kept; each keeps the backend it was made with. */
+	static backend: StoredBackend = local;
+
 	#value: T;
+	readonly #backend: StoredBackend;
 
 	constructor(
 		readonly key: string,
 		initial: T,
 		options?: StoredOptions,
 	) {
-		this.#value = $state.raw(Stored.load(key, initial, options));
+		this.#backend = Stored.backend;
+		this.#value = $state.raw(this.load(initial, options));
 	}
 
 	get current(): T {
@@ -35,35 +80,26 @@ export class Stored<T> {
 		this.save(value);
 	}
 
-	/** Drops every stored value whose key begins with `prefix`, for a namespace that will not open again. */
+	/** Drops every value of `Stored.backend` whose key begins with `prefix`, for a namespace that will not open again. */
 	static erase(prefix: string): void {
-		try {
-			for (const key of Object.keys(localStorage)) {
-				if (key.startsWith(prefix)) localStorage.removeItem(key);
-			}
-		} catch {
-			// No storage, nothing to erase.
-		}
+		Stored.backend.erase(prefix);
 	}
 
 	private save(value: T): void {
+		let raw: string | undefined;
 		try {
-			const raw = JSON.stringify(value);
-			if (raw === undefined) localStorage.removeItem(this.key);
-			else localStorage.setItem(this.key, raw);
+			raw = JSON.stringify(value);
 		} catch {
-			// A full or blocked storage must not break the write.
+			// A value JSON cannot write is held, not saved.
+			return;
 		}
+		this.#backend.write(this.key, raw ?? null);
 	}
 
-	private static load<T>(
-		key: string,
-		initial: T,
-		options?: StoredOptions,
-	): T {
+	private load(initial: T, options?: StoredOptions): T {
+		const raw = this.#backend.read(this.key);
+		if (raw === null) return initial;
 		try {
-			const raw = localStorage.getItem(key);
-			if (raw === null) return initial;
 			const stored: unknown = JSON.parse(raw);
 			return options?.validate && !options.validate(stored)
 				? initial

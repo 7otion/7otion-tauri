@@ -35,6 +35,7 @@ describe('how long a store lives', () => {
 		for (const database of opened.splice(0))
 			await database.close().catch(() => {});
 		storage.clear();
+		Stored.backend = Stored.local;
 	});
 
 	test('a store is one instance for the app’s whole run', async () => {
@@ -245,6 +246,27 @@ describe('how long a store lives', () => {
 
 		expect(Library.get().view.current).toBe('grid');
 		expect(storage.getItem('alpha.view')).toBe('"list"');
+	});
+
+	test('a database store keeps its values in the backend set before it was built', () => {
+		const kept = new Map<string, string>();
+		Stored.backend = {
+			read: key => kept.get(key) ?? null,
+			write: (key, raw) =>
+				void (raw === null ? kept.delete(key) : kept.set(key, raw)),
+			erase: () => {},
+		};
+		kept.set('alpha.view', '"list"');
+		connect({ namespace: 'alpha' });
+
+		const library = Library.get();
+		expect(library.view.current).toBe('list');
+		library.view.current = 'grid';
+
+		expect(Object.fromEntries(kept)).toEqual({
+			'alpha.view': '"grid"',
+		});
+		expect(storage.length).toBe(0);
 	});
 
 	test('erase drops every stored value under a prefix and no other', () => {
