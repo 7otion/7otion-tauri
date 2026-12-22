@@ -20,12 +20,15 @@ export class LiveValue<T> implements Live {
 	private readonly signal = new Signal();
 	/** @internal */
 	released = false;
+	/** A write numbered up to this may be in `held` already, though not yet put right. */
+	private read: number;
 
 	constructor(
 		private readonly source: ValueSource<T>,
 		private held: T,
 	) {
 		const registry = LiveRegistry.of(source.modelClass.database);
+		this.read = registry.lastBegun;
 		registry.follow(this, registry.version(source.modelClass));
 		for (const modelClass of follows(source))
 			registry.add(this, modelClass);
@@ -44,11 +47,12 @@ export class LiveValue<T> implements Live {
 		this.released = true;
 	}
 
-	async reconcile(entries: readonly Entry[]): Promise<void> {
+	async reconcile(entries: readonly Entry[], write: number): Promise<void> {
 		if (this.released) return;
 		const { source } = this;
 		let held = this.held;
-		let asks = false;
+		// Moved by a write the read may have counted, it would count it twice.
+		let asks = write <= this.read;
 		for (const entry of entries) {
 			if (decidedElsewhere(source, entry)) {
 				asks = true;
@@ -79,6 +83,7 @@ export class LiveValue<T> implements Live {
 		if (this.released) return;
 		const next = await this.source.fetch();
 		if (this.released) return;
+		this.read = LiveRegistry.of(this.modelClass.database).lastBegun;
 		this.take(next);
 	}
 

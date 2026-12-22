@@ -32,6 +32,8 @@ export class Settlement {
 	>();
 
 	private task: AfterCommitTask | null = null;
+	/** This write's number, taken before its first statement. */
+	private readonly write: number;
 	/** Deleted rows a read made while their delete ran left a second instance for. */
 	private readonly strays: Entry[] = [];
 
@@ -39,7 +41,9 @@ export class Settlement {
 		private readonly database: Database,
 		private readonly entries: Entry[],
 		private readonly handlers: QueuedHandler[],
-	) {}
+	) {
+		this.write = LiveRegistry.of(database).begin();
+	}
 
 	/** The transaction's settlement, run after its COMMIT. */
 	static of(database: Database, tx: Transaction): Settlement {
@@ -175,7 +179,7 @@ export class Settlement {
 					failures.push({ source: 'loaded relations', error });
 				}
 			}
-			for (const error of await registry.reconcile(entries)) {
+			for (const error of await registry.reconcile(entries, this.write)) {
 				failures.push({ source: 'collections', error });
 			}
 			return { shared };

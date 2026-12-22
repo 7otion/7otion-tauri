@@ -17,8 +17,8 @@ export interface Entry {
 /** A held value put right after each commit that touched rows of `modelClass`. */
 export interface Live {
 	readonly modelClass: object;
-	/** @internal */
-	reconcile(entries: readonly Entry[]): Promise<void>;
+	/** @internal `write` is the commit's number from `LiveRegistry.begin`. */
+	reconcile(entries: readonly Entry[], write: number): Promise<void>;
 	/** @internal Asks the database again, for a value read before a commit it was not yet registered to see. */
 	refetch(): Promise<void>;
 	/** @internal Released by its owner: what it asks for no longer matters. */
@@ -37,6 +37,18 @@ export class LiveRegistry {
 	private last: Promise<unknown> = Promise.resolve();
 	/** Per class, how many commits touching its rows have been put right. */
 	private readonly commits = new Map<object, number>();
+	/** How many writes have begun; a write's number is the count when it began. */
+	private begun = 0;
+
+	/** Numbers a write as it begins, before its first statement is sent. */
+	begin(): number {
+		return ++this.begun;
+	}
+
+	/** The number of the last write begun: a read answered now may hold any write up to it, settled or not. */
+	get lastBegun(): number {
+		return this.begun;
+	}
 
 	/** How many commits touching `modelClass`'s rows have been put right: a value read before that number moved may have missed one. */
 	version(modelClass: object): number {
@@ -102,7 +114,10 @@ export class LiveRegistry {
 	 * Puts every value the classes of `entries` decide right; one that fails keeps none of the others from it.
 	 * Returns the failures, but for values released before they failed.
 	 */
-	async reconcile(entries: readonly Entry[]): Promise<unknown[]> {
+	async reconcile(
+		entries: readonly Entry[],
+		write: number,
+	): Promise<unknown[]> {
 		const failures: unknown[] = [];
 		const byClass = new Map<object, Entry[]>();
 		for (const entry of entries) {
@@ -123,7 +138,7 @@ export class LiveRegistry {
 					continue;
 				}
 				try {
-					await live.reconcile(mine);
+					await live.reconcile(mine, write);
 				} catch (error) {
 					if (!live.released) failures.push(error);
 				}

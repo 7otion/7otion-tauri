@@ -117,7 +117,7 @@ export class LiveRelation<R extends Model> implements Live {
 		};
 	}
 
-	async reconcile(entries: readonly Entry[]): Promise<void> {
+	async reconcile(entries: readonly Entry[], write: number): Promise<void> {
 		const reached = new Map<Live, Entry[]>();
 		const asked = new Set<Live>();
 
@@ -156,7 +156,7 @@ export class LiveRelation<R extends Model> implements Live {
 		);
 		for (const [live, mine] of reached) {
 			if (!asked.has(live))
-				work.push(LiveRelation.kept(live, live.reconcile(mine)));
+				work.push(LiveRelation.kept(live, live.reconcile(mine, write)));
 		}
 		LiveRelation.raise(await Promise.all(work));
 	}
