@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 
 import { Stored } from '../../src/store/stored.svelte';
-import { storage } from '../harness/storage';
-import { State, Watch } from '../harness/watch.svelte';
+import { storage } from '../../test-kit/storage';
+import { State, Watch } from '../../test-kit/watch.svelte';
 
 afterEach(() => storage.clear());
 

@@ -5,7 +5,7 @@ import { Model } from '../../src/model/model';
 import { Column } from '../../src/schema/column';
 import { Comment, Order, Post, User } from '../harness/models';
 import { OrmBed } from '../harness/orm';
-import { rejection } from '../harness/rejection';
+import { rejection } from '../../test-kit/rejection';
 
 async function untilStatementIsBuilt(): Promise<void> {
 	for (let i = 0; i < 20; i++) await Promise.resolve();

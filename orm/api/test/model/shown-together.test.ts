@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import { Note, Post, User } from '../harness/models';
 import { OrmBed } from '../harness/orm';
-import { Watch } from '../harness/watch.svelte';
+import { Watch } from '../../test-kit/watch.svelte';
 
 describe('a relation is shown with the commit that moved it', () => {
 	const orm = OrmBed.use();

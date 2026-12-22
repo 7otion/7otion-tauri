@@ -4,7 +4,7 @@ import type { Database } from '../../src/database/database';
 import { User } from '../harness/models';
 import { OrmBed } from '../harness/orm';
 import { Ages } from '../harness/stores.svelte';
-import { Watch } from '../harness/watch.svelte';
+import { Watch } from '../../test-kit/watch.svelte';
 
 const SEED = [
 	`INSERT INTO users (name, active, age, created_at, updated_at) VALUES

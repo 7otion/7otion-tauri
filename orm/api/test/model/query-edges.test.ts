@@ -5,7 +5,7 @@ import { QueryError } from '../../src/errors';
 import { SelectBuilder } from '../../src/sql/select';
 import { Post, User } from '../harness/models';
 import { OrmBed } from '../harness/orm';
-import { rejection } from '../harness/rejection';
+import { rejection } from '../../test-kit/rejection';
 
 const SEED = [
 	"INSERT INTO users (name, age) VALUES ('Ann', 30), ('Bob', 40), ('Cy', 50)",

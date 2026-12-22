@@ -7,7 +7,7 @@ import { StoreError } from '../../src/errors';
 import { Model } from '../../src/model/model';
 import { Stored } from '../../src/store/stored.svelte';
 import { OrmBed } from '../harness/orm';
-import { storage } from '../harness/storage';
+import { storage } from '../../test-kit/storage';
 import {
 	Breaks,
 	Counter,
@@ -19,7 +19,7 @@ import {
 	Shell,
 	Throws,
 } from '../harness/stores.svelte';
-import { Watch } from '../harness/watch.svelte';
+import { Watch } from '../../test-kit/watch.svelte';
 
 describe('how long a store lives', () => {
 	const orm = OrmBed.use();

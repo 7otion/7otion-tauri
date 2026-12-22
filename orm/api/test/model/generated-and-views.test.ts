@@ -4,8 +4,8 @@ import { Model } from '../../src/model/model';
 import { Column } from '../../src/schema/column';
 import { SCHEMA } from '../harness/models';
 import { OrmBed } from '../harness/orm';
-import { rejection } from '../harness/rejection';
-import { Watch } from '../harness/watch.svelte';
+import { rejection } from '../../test-kit/rejection';
+import { Watch } from '../../test-kit/watch.svelte';
 
 class Item extends Model<typeof Item.schema> {
 	static readonly schema = this.define({

@@ -4,7 +4,7 @@ import { Statement } from '../../src/database/statement';
 import { OrmError } from '../../src/errors';
 import { Order, Post, PostTag, User } from '../harness/models';
 import { OrmBed } from '../harness/orm';
-import { rejection } from '../harness/rejection';
+import { rejection } from '../../test-kit/rejection';
 
 describe('bulk writes', () => {
 	const orm = OrmBed.use();

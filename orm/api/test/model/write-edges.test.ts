@@ -3,7 +3,7 @@ import { describe, expect, test } from 'bun:test';
 import { Statement } from '../../src/database/statement';
 import { User } from '../harness/models';
 import { OrmBed } from '../harness/orm';
-import { rejection } from '../harness/rejection';
+import { rejection } from '../../test-kit/rejection';
 
 const TIMEOUT = 8000;
 

@@ -8,7 +8,7 @@ import { Model } from '../../src/model/model';
 import { Column } from '../../src/schema/column';
 import { Comment, Post, User } from '../harness/models';
 import { OrmBed } from '../harness/orm';
-import { rejection } from '../harness/rejection';
+import { rejection } from '../../test-kit/rejection';
 
 describe('model events', () => {
 	const orm = OrmBed.use();

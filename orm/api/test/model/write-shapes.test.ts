@@ -5,7 +5,7 @@ import { Model } from '../../src/model/model';
 import { Column } from '../../src/schema/column';
 import { Order, User } from '../harness/models';
 import { OrmBed } from '../harness/orm';
-import { rejection } from '../harness/rejection';
+import { rejection } from '../../test-kit/rejection';
 
 class Token extends Model<typeof Token.schema> {
 	static readonly schema = this.define({

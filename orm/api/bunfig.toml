@@ -1,2 +1,2 @@
 [test]
-preload = ["./test/harness/preload.ts"]
+preload = ["./test-kit/preload.ts"]

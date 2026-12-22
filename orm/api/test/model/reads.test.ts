@@ -3,7 +3,7 @@ import { describe, expect, test } from 'bun:test';
 import { Statement } from '../../src/database/statement';
 import { Comment, Post, User } from '../harness/models';
 import { OrmBed } from '../harness/orm';
-import { State, Watch } from '../harness/watch.svelte';
+import { State, Watch } from '../../test-kit/watch.svelte';
 
 describe('what a read follows', () => {
 	const orm = OrmBed.use();

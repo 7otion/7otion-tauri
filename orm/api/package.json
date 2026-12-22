@@ -6,6 +6,7 @@
 	"type": "module",
 	"files": [
 		"src",
+		"test-kit",
 		"docs",
 		"README.md",
 		"LICENSE"
@@ -29,9 +30,9 @@
 		}
 	},
 	"scripts": {
-		"check": "bun run harness && tsc && bun run test",
-		"harness": "cargo build --manifest-path ../backend/harness/Cargo.toml",
-		"typecheck": "tsc",
+		"check": "bun run harness && bun run typecheck && bun run test",
+		"harness": "cargo build --manifest-path ../backend/harness/Cargo.toml --bins --examples",
+		"typecheck": "tsc && tsc -p tsconfig.kit.json",
 		"test": "bun test --conditions browser",
 		"format": "prettier --write ."
 	},

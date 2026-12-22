@@ -18,6 +18,6 @@
 		"strictPropertyInitialization": false,
 		"paths": { "@7otion-tauri/orm": ["./src/index.ts"] }
 	},
-	"include": ["src/**/*", "test/**/*"],
+	"include": ["src/**/*", "test/**/*", "test-kit/**/*"],
 	"exclude": ["node_modules"]
 }

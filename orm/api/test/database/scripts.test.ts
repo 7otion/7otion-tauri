@@ -2,8 +2,8 @@ import { describe, expect, test } from 'bun:test';
 
 import { Statement } from '../../src/database/statement';
 import { DatabaseError } from '../../src/errors';
-import { FILE, TestBed } from '../harness/database';
-import { rejection } from '../harness/rejection';
+import { FILE, TestBed } from '../../test-kit/database';
+import { rejection } from '../../test-kit/rejection';
 
 const SCHEMA = ['CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)'];
 const PREFIX = 'plugin:7otion-sqlite|';

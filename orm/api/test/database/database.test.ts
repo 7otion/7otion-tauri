@@ -3,8 +3,8 @@ import { describe, expect, test } from 'bun:test';
 import { Database } from '../../src/database/database';
 import { Statement } from '../../src/database/statement';
 import { DatabaseError, OrmError } from '../../src/errors';
-import { FILE, TestBed } from '../harness/database';
-import { rejection } from '../harness/rejection';
+import { FILE, TestBed } from '../../test-kit/database';
+import { rejection } from '../../test-kit/rejection';
 
 const SCHEMA = [
 	`CREATE TABLE users (

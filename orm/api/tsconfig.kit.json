@@ -1,0 +1,15 @@
+// The kit under the stricter settings an app may compile it with, since apps import it as source.
+{
+	"extends": "./tsconfig.json",
+	"compilerOptions": {
+		"strictPropertyInitialization": true,
+		"verbatimModuleSyntax": true,
+		"isolatedModules": true,
+		"noImplicitOverride": true,
+		"allowJs": true,
+		"checkJs": true,
+		"target": "esnext",
+		"lib": ["esnext", "DOM", "DOM.Iterable"]
+	},
+	"include": ["test-kit/**/*"]
+}

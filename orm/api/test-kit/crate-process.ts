@@ -1,5 +1,11 @@
 import { Database as Sqlite } from 'bun:sqlite';
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	rmSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -13,21 +19,47 @@ const BunWebSocket = WebSocket as unknown as new (
 ) => WebSocket;
 const LISTENING = /ws:\/\/[^\s/]+\/ipc/;
 const READY = '[harness] ready';
+/** A run's root in the temp folder: this, its process id, `-` and random letters. */
+const ROOT_PREFIX = '7otion-tauri-orm-';
+const ROOT = new RegExp(`^${ROOT_PREFIX}(\\d+)-`);
 
-/** Built by `bun run harness`, from `backend/harness`. */
-const BINARY = (() => {
+function isRunning(pid: number): boolean {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/** Removes the roots of earlier runs whose process is gone: a run killed before it could remove its own. */
+function sweepEnded(): void {
+	for (const name of readdirSync(tmpdir())) {
+		const pid = Number(ROOT.exec(name)?.[1] ?? Number.NaN);
+		if (Number.isNaN(pid) || pid === process.pid || isRunning(pid))
+			continue;
+		try {
+			rmSync(join(tmpdir(), name), { recursive: true, force: true });
+		} catch {
+			// Its harness may still hold the files; the next run tries again.
+		}
+	}
+}
+
+/** `ORM_HARNESS`, or the library's own, built by `bun run harness` from `backend/harness`. */
+function defaultBinary(): string {
 	const named = process.env.ORM_HARNESS;
 	if (named) return named;
 
-	const built = resolve(import.meta.dir, '../../../../target/debug');
+	const built = resolve(import.meta.dir, '../../../target/debug');
 	for (const name of ['harness.exe', 'harness']) {
 		const path = join(built, name);
 		if (existsSync(path)) return path;
 	}
 	throw new Error(
-		`[test] No harness binary in ${built}. Build it with: cd api && bun run harness`,
+		`[test] No harness binary in ${built}. Build it with: cd orm/api && bun run harness`,
 	);
-})();
+}
 
 interface Answer {
 	id?: number | null;
@@ -36,19 +68,17 @@ interface Answer {
 	hello?: unknown;
 }
 
-/** The Rust crate itself, one process per test, reached over the socket `tauri-plugin-7otion-ipc` opens. */
+/** The Rust crate itself, in a harness binary's mock app, reached over the socket `tauri-plugin-7otion-ipc` opens. */
 export class CrateProcess {
 	readonly calls: Call[] = [];
 
-	private readonly root = mkdtempSync(join(tmpdir(), '7otion-tauri-orm-'));
+	private readonly root = mkdtempSync(
+		join(tmpdir(), `${ROOT_PREFIX}${process.pid}-`),
+	);
 	/** A directory of this test's own, so two tests never name the same file. */
 	private directory = this.root;
 	private tests = 0;
-	private readonly process = Bun.spawn([BINARY], {
-		stdin: 'pipe',
-		stdout: 'pipe',
-		stderr: 'inherit',
-	});
+	private readonly process;
 
 	private readonly waiting = new Map<
 		number,
@@ -60,8 +90,21 @@ export class CrateProcess {
 	private readonly transactions = new Map<number, number>();
 	private readonly connections = new Map<string, Sqlite>();
 	private next = 1;
+	private stopped = false;
+	private disposed: Promise<void> | null = null;
 	private reading!: Promise<void>;
-	private readonly socket = this.connect();
+	private readonly socket: Promise<WebSocket>;
+
+	/** `binary` is an app's harness, or by default `ORM_HARNESS` and then the library's own. */
+	constructor(binary: string = defaultBinary()) {
+		sweepEnded();
+		this.process = Bun.spawn([binary], {
+			stdin: 'pipe',
+			stdout: 'pipe',
+			stderr: 'inherit',
+		});
+		this.socket = this.connect();
+	}
 
 	/** Every statement received, control included, in order. */
 	get sql(): string[] {
@@ -77,11 +120,20 @@ export class CrateProcess {
 		);
 	}
 
+	/** Calls sent to the harness that have no answer yet. */
+	get pending(): number {
+		return this.waiting.size;
+	}
+
 	get openTransactions(): number {
 		return this.transactions.size;
 	}
 
-	/** The next `command` fails with `failure` before it is sent. */
+	/**
+	 * The next `command` fails with `failure` instead of being sent. A failed `commit` or
+	 * `rollback`, or a failure that says the transaction ended, rolls the transaction back as the
+	 * crate would, so the database is left unlocked.
+	 */
 	failNext(command: string, failure: CrateFailure): void {
 		this.failures.push({ command, failure });
 	}
@@ -89,7 +141,8 @@ export class CrateProcess {
 	/**
 	 * Hands the next test a clean slate on the same process: its own directory, so it shares
 	 * no database file with any other, and none of what earlier tests recorded or arranged.
-	 * Handles an earlier test left open are its own business; they name files nothing else uses.
+	 * The earlier test's directory is removed; one whose files the harness still holds open stays
+	 * until `dispose` removes the whole root.
 	 */
 	reset(): void {
 		for (const connection of this.connections.values()) connection.close();
@@ -98,8 +151,20 @@ export class CrateProcess {
 		this.failures.length = 0;
 		this.transactions.clear();
 
+		if (this.directory !== this.root) {
+			try {
+				rmSync(this.directory, { recursive: true, force: true });
+			} catch {
+				// Windows refuses while a handle is open.
+			}
+		}
 		this.directory = join(this.root, String(this.tests++));
 		mkdirSync(this.directory, { recursive: true });
+	}
+
+	/** The full path `path` names in this test's directory, where `load` finds it. */
+	file(path: string): string {
+		return resolve(this.directory, path);
 	}
 
 	/** A connection of this test's own on a file the crate has open, for schemas and for checking what is stored. */
@@ -113,10 +178,10 @@ export class CrateProcess {
 		return connection;
 	}
 
+	/** A command of the SQLite plugin is recorded in `calls`; any other goes to the binary as it is. */
 	async invoke(command: string, args: unknown): Promise<unknown> {
-		const name = command.startsWith(PREFIX)
-			? command.slice(PREFIX.length)
-			: command;
+		if (!command.startsWith(PREFIX)) return this.send(command, args ?? {});
+		const name = command.slice(PREFIX.length);
 		const input = JSON.parse(JSON.stringify(args ?? {})) as Record<
 			string,
 			any
@@ -141,7 +206,9 @@ export class CrateProcess {
 			failure => failure.command === name,
 		);
 		if (planned !== -1) {
-			throw this.failures.splice(planned, 1)[0]!.failure;
+			const { failure } = this.failures.splice(planned, 1)[0]!;
+			await this.endAsFailed(name, input, failure);
+			throw failure;
 		}
 
 		if (name === 'load') {
@@ -149,7 +216,7 @@ export class CrateProcess {
 			input.path = resolve(this.directory, input.path);
 		}
 		try {
-			const answer = await this.send(name, input);
+			const answer = await this.send(`${PREFIX}${name}`, input);
 			this.follow(name, input, answer);
 			return answer;
 		} catch (error) {
@@ -164,10 +231,28 @@ export class CrateProcess {
 		}
 	}
 
-	/** Everything `dispose` does that an exit handler can do, which cannot await. */
+	/** Everything `dispose` does that an exit handler can do, which cannot await: files the harness still holds stay. */
 	kill(): void {
+		this.stop();
+		this.remove(0);
+	}
+
+	/** Ends the harness and removes its root with every test's directory; once, however often it is called. */
+	dispose(): Promise<void> {
+		this.disposed ??= (async () => {
+			this.stop();
+			await this.process.exited;
+			await this.reading;
+			this.remove(5);
+		})();
+		return this.disposed;
+	}
+
+	private stop(): void {
 		for (const connection of this.connections.values()) connection.close();
 		this.connections.clear();
+		if (this.stopped) return;
+		this.stopped = true;
 		void this.socket.then(
 			socket => socket.close(),
 			() => {},
@@ -176,21 +261,34 @@ export class CrateProcess {
 		this.process.kill();
 	}
 
-	async dispose(): Promise<void> {
-		this.kill();
-		await this.process.exited;
-		await this.reading;
-
+	private remove(retries: number): void {
 		try {
 			rmSync(this.root, {
 				recursive: true,
 				force: true,
-				maxRetries: 5,
+				maxRetries: retries,
 				retryDelay: 20,
 			});
 		} catch {
-			// Windows may still hold the WAL files; the system's temp directory is cleared by the system.
+			// Windows refuses while a handle is open.
 		}
+	}
+
+	/** The rollback a planned failure stands for, sent unrecorded: the code under test never sent it. */
+	private async endAsFailed(
+		command: string,
+		input: Record<string, any>,
+		failure: CrateFailure,
+	): Promise<void> {
+		const tx = input.tx ?? null;
+		const ends =
+			command === 'commit' ||
+			command === 'rollback' ||
+			failure.transactionEnded;
+		if (tx === null || !ends || !this.transactions.has(tx)) return;
+
+		this.transactions.delete(tx);
+		await this.send(`${PREFIX}rollback`, { handle: input.handle, tx });
 	}
 
 	private async send(command: string, args: object): Promise<unknown> {
@@ -200,7 +298,7 @@ export class CrateProcess {
 			this.waiting.set(id, { resolve, reject });
 		});
 
-		socket.send(JSON.stringify({ id, cmd: `${PREFIX}${command}`, args }));
+		socket.send(JSON.stringify({ id, cmd: command, args }));
 		return settled;
 	}
 

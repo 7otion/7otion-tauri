@@ -2,8 +2,8 @@ import { describe, expect, test } from 'bun:test';
 
 import { Post, User } from '../harness/models';
 import { OrmBed } from '../harness/orm';
-import { rejection } from '../harness/rejection';
-import { Watch } from '../harness/watch.svelte';
+import { rejection } from '../../test-kit/rejection';
+import { Watch } from '../../test-kit/watch.svelte';
 
 describe('what a commit tells Svelte', () => {
 	const orm = OrmBed.use();

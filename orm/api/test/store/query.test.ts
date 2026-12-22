@@ -6,7 +6,7 @@ import { Model } from '../../src/model/model';
 import { User } from '../harness/models';
 import { OrmBed } from '../harness/orm';
 import { Users } from '../harness/stores.svelte';
-import { mounted, State, Watch } from '../harness/watch.svelte';
+import { mounted, State, Watch } from '../../test-kit/watch.svelte';
 
 describe('a query', () => {
 	const orm = OrmBed.use();

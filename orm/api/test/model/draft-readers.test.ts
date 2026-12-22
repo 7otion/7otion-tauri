@@ -4,12 +4,12 @@ import { flushSync } from 'svelte';
 import { Model } from '../../src/model/model';
 import { User } from '../harness/models';
 import { OrmBed } from '../harness/orm';
-import { rejection } from '../harness/rejection';
+import { rejection } from '../../test-kit/rejection';
 import {
 	readInDerivedOnly,
 	shownThroughDerived,
 } from '../harness/shown.svelte';
-import { State, Watch } from '../harness/watch.svelte';
+import { State, Watch } from '../../test-kit/watch.svelte';
 
 const settle = (): Promise<void> =>
 	new Promise(resolve => setTimeout(resolve, 0));

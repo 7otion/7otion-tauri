@@ -1,7 +1,7 @@
 [package]
 name = "harness"
 version = "0.0.0"
-description = "The plugin behind a mock Tauri app, so the TypeScript tests reach it as the app does."
+description = "The plugin behind a mock Tauri app, so the TypeScript tests reach it as the app does; an app's own harness binary calls its run()."
 edition = "2024"
 publish = false
 

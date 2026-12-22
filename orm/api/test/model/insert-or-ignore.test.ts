@@ -4,7 +4,7 @@ import { DatabaseError, OrmError } from '../../src/errors';
 import type { Written } from '../../src/model/types';
 import { PostTag, User } from '../harness/models';
 import { OrmBed } from '../harness/orm';
-import { rejection } from '../harness/rejection';
+import { rejection } from '../../test-kit/rejection';
 
 const rowsIn = (sql: string) => sql.split('), (').length;
 

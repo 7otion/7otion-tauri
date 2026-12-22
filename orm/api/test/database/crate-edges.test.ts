@@ -3,10 +3,10 @@ import { describe, expect, test } from 'bun:test';
 import { Statement } from '../../src/database/statement';
 import { Model } from '../../src/model/model';
 import { Column } from '../../src/schema/column';
-import { FILE, TestBed } from '../harness/database';
+import { FILE, TestBed } from '../../test-kit/database';
 import { User } from '../harness/models';
 import { OrmBed } from '../harness/orm';
-import { rejection } from '../harness/rejection';
+import { rejection } from '../../test-kit/rejection';
 
 class Child extends Model<typeof Child.schema> {
 	static readonly schema = this.define({

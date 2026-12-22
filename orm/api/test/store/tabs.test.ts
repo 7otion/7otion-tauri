@@ -6,7 +6,7 @@ import { StoreError } from '../../src/errors';
 import { Model } from '../../src/model/model';
 import { TabScope } from '../../src/store/tab-scope';
 import { OrmBed } from '../harness/orm';
-import { storage } from '../harness/storage';
+import { storage } from '../../test-kit/storage';
 import {
 	Library,
 	Pane,

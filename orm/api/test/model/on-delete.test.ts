@@ -8,8 +8,8 @@ import { Model } from '../../src/model/model';
 import type { Collection } from '../../src/query/collection.svelte';
 import type { OnDelete } from '../../src/relations/on-delete';
 import { Column } from '../../src/schema/column';
-import { TestBed } from '../harness/database';
-import { rejection } from '../harness/rejection';
+import { TestBed } from '../../test-kit/database';
+import { rejection } from '../../test-kit/rejection';
 
 class Shelf extends Model<typeof Shelf.schema> {
 	static readonly schema = this.define({

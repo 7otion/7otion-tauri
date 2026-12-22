@@ -8,7 +8,7 @@ import type {
 } from '../../src/query/collection.svelte';
 import { Post, User } from '../harness/models';
 import { OrmBed } from '../harness/orm';
-import { rejection } from '../harness/rejection';
+import { rejection } from '../../test-kit/rejection';
 
 const SEED = [
 	"INSERT INTO users (name) VALUES ('Ann'), ('Bob'), ('Cy')",
@@ -159,6 +159,8 @@ describe('eager loads racing', () => {
 
 		const crate = orm.crate;
 		const original = crate.invoke.bind(crate);
+		let firstSent!: () => void;
+		const first = new Promise<void>(resolve => (firstSent = resolve));
 		let secondSent!: () => void;
 		const second = new Promise<void>(resolve => (secondSent = resolve));
 		let releaseSecond!: () => void;
@@ -170,7 +172,10 @@ describe('eager loads racing', () => {
 			const sql = (args as { sql?: string } | undefined)?.sql ?? '';
 			if (!sql.includes('FROM `users`')) return original(command, args);
 			const turn = ++authors;
-			if (turn === 1) await second;
+			if (turn === 1) {
+				firstSent();
+				await second;
+			}
 			if (turn === 2) {
 				secondSent();
 				await secondGate;
@@ -178,7 +183,10 @@ describe('eager loads racing', () => {
 			return original(command, args);
 		};
 
+		// The harness may answer two queries in either order, so the second starts only once the
+		// refetch's authors are asked for: the first `users` query is the refetch's.
 		const refetching = live.refetch();
+		await first;
 		const other = Post.query()
 			.where('title', 'Late')
 			.with('author')

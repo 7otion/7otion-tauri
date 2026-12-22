@@ -4,8 +4,8 @@ import { Statement } from '../../src/database/statement';
 import { Model } from '../../src/model/model';
 import { Post, User } from '../harness/models';
 import { OrmBed } from '../harness/orm';
-import { Watch } from '../harness/watch.svelte';
-import { rejection } from '../harness/rejection';
+import { Watch } from '../../test-kit/watch.svelte';
+import { rejection } from '../../test-kit/rejection';
 
 const delay = (ms: number) =>
 	new Promise<void>(resolve => setTimeout(resolve, ms));

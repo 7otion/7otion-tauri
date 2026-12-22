@@ -15,7 +15,7 @@ import {
 	User,
 } from '../harness/models';
 import { OrmBed } from '../harness/orm';
-import { rejection } from '../harness/rejection';
+import { rejection } from '../../test-kit/rejection';
 
 describe('writing', () => {
 	const orm = OrmBed.use();

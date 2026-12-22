@@ -125,6 +125,7 @@ refetching.
 - [Transactions](docs/transactions.md)
 - [Svelte](docs/svelte.md)
 - [State](docs/state.md)
+- [Testing an app](docs/testing.md)
 
 ## Limitations
 

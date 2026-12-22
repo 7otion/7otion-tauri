@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 
 import { Statement } from '../../src/database/statement';
-import { TestBed } from '../harness/database';
-import { rejection } from '../harness/rejection';
+import { TestBed } from '../../test-kit/database';
+import { rejection } from '../../test-kit/rejection';
 
 const SCHEMA = [
 	'CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL UNIQUE)',

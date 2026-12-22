@@ -4,8 +4,8 @@ import { Statement } from '../../src/database/statement';
 import { QueryError } from '../../src/errors';
 import { InsertBuilder } from '../../src/sql/insert';
 import { SelectBuilder } from '../../src/sql/select';
-import { FILE, TestBed } from '../harness/database';
-import { rejection } from '../harness/rejection';
+import { FILE, TestBed } from '../../test-kit/database';
+import { rejection } from '../../test-kit/rejection';
 
 const PREFIX = 'plugin:7otion-sqlite|';
 

@@ -4,8 +4,8 @@ import { Statement } from '../../src/database/statement';
 import { InsertBuilder } from '../../src/sql/insert';
 import { SelectBuilder } from '../../src/sql/select';
 import { UpdateManyBuilder } from '../../src/sql/update-many';
-import { TestBed } from '../harness/database';
-import { rejection } from '../harness/rejection';
+import { TestBed } from '../../test-kit/database';
+import { rejection } from '../../test-kit/rejection';
 
 const SCHEMA = [
 	`CREATE TABLE items (

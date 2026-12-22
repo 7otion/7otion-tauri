@@ -8,8 +8,8 @@ import {
 	DatabaseError,
 	TransactionError,
 } from '../../src/errors';
-import { FILE, TestBed } from '../harness/database';
-import { rejection } from '../harness/rejection';
+import { FILE, TestBed } from '../../test-kit/database';
+import { rejection } from '../../test-kit/rejection';
 
 const SCHEMA = [
 	'CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL UNIQUE)',
@@ -484,6 +484,29 @@ describe('Transaction', () => {
 		expect(bed.crate.sql).not.toContain('ROLLBACK');
 		expect(complaint).not.toHaveBeenCalled();
 		complaint.mockRestore();
+	});
+
+	test('a failed COMMIT leaves its writes undone and the database free for the next transaction', async () => {
+		const db = await bed.databaseWith(SCHEMA);
+
+		bed.crate.failNext('commit', {
+			code: 'unknown',
+			message: 'disk I/O error',
+			transactionEnded: false,
+		});
+		await rejection(
+			db.transaction(async tx => {
+				await db.run(insert('lost'), tx);
+			}),
+		);
+		const started = performance.now();
+		await db.transaction(async tx => {
+			await db.run(insert('kept'), tx);
+		});
+
+		expect(performance.now() - started).toBeLessThan(1000);
+		expect(await bodies(db)).toEqual(['kept']);
+		expect(bed.crate.openTransactions).toBe(0);
 	});
 
 	test('closing the database rolls back a transaction left open', async () => {

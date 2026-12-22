@@ -2,8 +2,8 @@ import { describe, expect, test } from 'bun:test';
 
 import { Statement } from '../../src/database/statement';
 import { DatabaseError } from '../../src/errors';
-import { TestBed } from '../harness/database';
-import { rejection } from '../harness/rejection';
+import { TestBed } from '../../test-kit/database';
+import { rejection } from '../../test-kit/rejection';
 
 describe('migrations named at open', () => {
 	const bed = TestBed.use();

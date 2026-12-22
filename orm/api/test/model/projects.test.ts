@@ -6,7 +6,7 @@ import { OrmError } from '../../src/errors';
 import { Model } from '../../src/model/model';
 import { Post, SCHEMA, User } from '../harness/models';
 import { OrmBed } from '../harness/orm';
-import { rejection } from '../harness/rejection';
+import { rejection } from '../../test-kit/rejection';
 
 /**
  * One SQLite file per project, opened and left open while the app runs, and changed

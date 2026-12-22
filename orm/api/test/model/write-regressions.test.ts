@@ -4,7 +4,7 @@ import { Statement } from '../../src/database/statement';
 import { OrmError } from '../../src/errors';
 import { User } from '../harness/models';
 import { OrmBed } from '../harness/orm';
-import { rejection } from '../harness/rejection';
+import { rejection } from '../../test-kit/rejection';
 
 describe('write regressions', () => {
 	const orm = OrmBed.use();

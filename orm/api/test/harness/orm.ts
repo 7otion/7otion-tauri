@@ -3,7 +3,7 @@ import { afterEach } from 'bun:test';
 import type { Database, DatabaseOptions } from '../../src/database/database';
 import { Statement } from '../../src/database/statement';
 import { Model } from '../../src/model/model';
-import { TestBed } from './database';
+import { TestBed } from '../../test-kit/database';
 import { resetEvents, SCHEMA } from './models';
 
 /** A test bed whose database carries the fixture schema and has every model bound to it. */

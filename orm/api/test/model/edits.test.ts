@@ -6,7 +6,7 @@ import type { Codec } from '../../src/schema/codec';
 import { Column } from '../../src/schema/column';
 import { User } from '../harness/models';
 import { OrmBed } from '../harness/orm';
-import { Watch } from '../harness/watch.svelte';
+import { Watch } from '../../test-kit/watch.svelte';
 
 class Article extends Model<typeof Article.schema> {
 	static readonly schema = this.define({

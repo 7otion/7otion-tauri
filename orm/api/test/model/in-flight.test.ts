@@ -7,7 +7,7 @@ import { Model } from '../../src/model/model';
 import { Column } from '../../src/schema/column';
 import { Comment, Post, User } from '../harness/models';
 import { OrmBed } from '../harness/orm';
-import { rejection } from '../harness/rejection';
+import { rejection } from '../../test-kit/rejection';
 
 /** Resolves to 'hung' when `promise` has not settled within `ms`. */
 function settled<T>(promise: Promise<T>, ms = 1500): Promise<T | 'hung'> {

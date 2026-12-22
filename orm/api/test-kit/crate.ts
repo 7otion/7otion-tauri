@@ -18,11 +18,20 @@ export interface Call {
 	args: Record<string, any>;
 }
 
+/** Answers an `invoke` that is not the SQLite plugin's, as the app's own command or another plugin's would. */
+export type Answer = (command: string, args: unknown) => unknown;
+
 let running: CrateProcess | null = null;
 
 export const crate = {
 	/** The one `invoke` reaches. */
 	current: null as CrateProcess | null,
+
+	/** The harness binary to run; unset, `ORM_HARNESS`, then the library's own build. */
+	binary: null as string | null,
+
+	/** Null sends every command to the harness binary, which answers the commands it registers. */
+	answer: null as Answer | null,
 
 	/**
 	 * One crate for the whole run, reset between tests. Spawning the mock Tauri app costs
@@ -30,11 +39,18 @@ export const crate = {
 	 */
 	open(): CrateProcess {
 		if (!running) {
-			running = new CrateProcess();
+			running = new CrateProcess(crate.binary ?? undefined);
 			const started = running;
 			process.on('exit', () => started.kill());
 		}
 		running.reset();
 		return running;
+	},
+
+	/** Ends the run's crate and removes its files; the kit's preload calls it after the last test. */
+	async close(): Promise<void> {
+		const started = running;
+		running = null;
+		await started?.dispose();
 	},
 };

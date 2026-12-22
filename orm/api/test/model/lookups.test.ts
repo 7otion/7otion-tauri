@@ -3,8 +3,8 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import type { Database } from '../../src/database/database';
 import { Note, Post, Profile, User } from '../harness/models';
 import { OrmBed } from '../harness/orm';
-import { Watch } from '../harness/watch.svelte';
-import { rejection } from '../harness/rejection';
+import { Watch } from '../../test-kit/watch.svelte';
+import { rejection } from '../../test-kit/rejection';
 
 const SEED = [
 	"INSERT INTO users (name, active) VALUES ('Ann', 1), ('Bob', 0)",
