@@ -9,6 +9,7 @@ import { Conditions } from '../../src/sql/conditions';
 import { DeleteBuilder } from '../../src/sql/delete';
 import { InsertBuilder } from '../../src/sql/insert';
 import { SelectBuilder } from '../../src/sql/select';
+import { SqlWriter } from '../../src/sql/sql-writer';
 import { UpdateBuilder } from '../../src/sql/update';
 import { UpdateManyBuilder } from '../../src/sql/update-many';
 
@@ -135,6 +136,56 @@ const cases: Case[] = [
 		name: 'a list of only nulls',
 		statement: () => SelectBuilder.from('users').whereIn('email', [null]),
 		sql: 'SELECT * FROM `users` WHERE `email` IS NULL',
+	},
+	{
+		name: 'a long list binds as one JSON array, read back by json_each',
+		statement: () =>
+			SelectBuilder.from('users').whereNotIn('id', [
+				...Array.from({ length: SqlWriter.LONG_LIST }, (_, at) => at),
+				'a',
+				true,
+			]),
+		sql: 'SELECT * FROM `users` WHERE `id` NOT IN (SELECT value FROM json_each(?))',
+		params: [
+			JSON.stringify([
+				...Array.from({ length: SqlWriter.LONG_LIST }, (_, at) => at),
+				'a',
+				true,
+			]),
+		],
+	},
+	{
+		name: 'a long list of tuples reads each column from its place in the row',
+		statement: () =>
+			SelectBuilder.from('items').whereTuplesIn(
+				['order_id', 'line'],
+				Array.from({ length: SqlWriter.LONG_LIST }, (_, at) => [
+					at,
+					'a',
+				]),
+			),
+		sql: 'SELECT * FROM `items` WHERE (`order_id`, `line`) IN (SELECT value ->> 0, value ->> 1 FROM json_each(?))',
+		params: [
+			JSON.stringify(
+				Array.from({ length: SqlWriter.LONG_LIST }, (_, at) => [
+					at,
+					'a',
+				]),
+			),
+		],
+	},
+	{
+		name: 'a long list holding bytes binds value by value, as JSON holds none',
+		statement: () =>
+			SelectBuilder.from('files').whereIn('hash', [
+				...Array.from({ length: SqlWriter.LONG_LIST }, () => 'x'),
+				new Uint8Array([1]),
+			]),
+		sql: `SELECT * FROM \`files\` WHERE \`hash\` IN (${Array.from({ length: SqlWriter.LONG_LIST + 1 }, () => '?').join(', ')})`,
+		params: [
+			...Array.from({ length: SqlWriter.LONG_LIST }, () => 'x'),
+			new Uint8Array([1]),
+		],
 	},
 	{
 		name: 'several columns matched together, as row values',

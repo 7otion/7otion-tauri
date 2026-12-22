@@ -92,6 +92,24 @@ query.whereAttributes({ role: 'admin', active: true });
 Each has an `or` variant. Values are converted the way the column stores them,
 so a `Date` or a boolean works as expected. Passing `undefined` throws.
 
+### Long lists
+
+A `whereIn` or `whereNotIn` list may be any length:
+
+```ts
+await Post.query().whereIn('id', selection).delete(); // 40,000 ids is fine
+```
+
+Up to 1,000 values bind one by one, as `IN (?, ?, …)`. A longer list binds as
+one JSON array, read back with `IN (SELECT value FROM json_each(?))`. It stays
+one statement, so ordering, limits, counts, `update()`, `delete()`, `whereHas`
+and live queries need no splitting, and a key or indexed column is still looked
+up by its index. A null in the list means the same in both forms.
+
+A list holding bytes always binds one by one, since JSON has none, and SQLite
+takes at most 32,766 values in one statement; past that the statement is
+refused before it is sent.
+
 ### Groups
 
 ```ts

@@ -466,8 +466,7 @@ export class Conditions {
 					};
 				}
 
-				const list = values.map(value => writer.bind(value)).join(', ');
-				const test = `${column} ${condition.negated ? 'NOT IN' : 'IN'} (${list})`;
+				const test = `${column} ${condition.negated ? 'NOT IN' : 'IN'} ${writer.list(values)}`;
 				if (!nulls) return { sql: test, atomic: false };
 
 				// NULL is in no list, and NOT IN a list holding one is never true.
@@ -484,14 +483,8 @@ export class Conditions {
 					return { sql: '1 = 0', atomic: false };
 				}
 				const columns = writer.identifiers(condition.columns);
-				const rows = condition.tuples
-					.map(
-						tuple =>
-							`(${tuple.map(value => writer.bind(value)).join(', ')})`,
-					)
-					.join(', ');
 				return {
-					sql: `(${columns}) IN (VALUES ${rows})`,
+					sql: `(${columns}) IN ${writer.tuples(condition.tuples)}`,
 					atomic: false,
 				};
 			}

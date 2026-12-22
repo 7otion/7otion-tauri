@@ -97,11 +97,17 @@ describe('query edges', () => {
 		await open();
 		const ids = Array.from({ length: 32767 }, (_, index) => index);
 
-		const error = await rejection(User.query().whereIn('id', ids).get());
+		const among = (list: number[]) =>
+			User.query().whereRaw(
+				`id IN (${list.map(() => '?').join(', ')})`,
+				list,
+			);
+
+		const error = await rejection(among(ids).get());
 
 		expect(error).toBeInstanceOf(QueryError);
 		expect(error.message).toContain('at most 32766');
-		expect(await User.query().whereIn('id', ids.slice(1)).count()).toBe(3);
+		expect(await among(ids.slice(1)).count()).toBe(3);
 	});
 
 	test('toObject() hands back copies, so editing them leaves the model as it was', async () => {

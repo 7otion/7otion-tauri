@@ -112,8 +112,8 @@ export class Database {
 		if (length > Statement.MAX_PARAMS) {
 			throw new QueryError(
 				`[orm] The statement binds ${length} values, and SQLite takes at most ` +
-					`${Statement.MAX_PARAMS} in one statement. Split the list, as a whereIn over ` +
-					`that many values, into several queries.\n  while running: ${prepared.sql.slice(0, 200)}`,
+					`${Statement.MAX_PARAMS} in one statement. A whereIn binds a long list as one value; ` +
+					`these come from raw SQL's params or a list holding bytes.\n  while running: ${prepared.sql.slice(0, 200)}`,
 			);
 		}
 
