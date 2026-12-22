@@ -26,22 +26,36 @@ const EVENTS: ReadonlySet<string> = new Set(
 	),
 );
 
+/**
+ * What the handlers of one write hand each other, `S` naming what they put in it. It starts empty
+ * with each write and goes with it; a write a handler makes has its own.
+ */
+export type Shared<S extends object> = Partial<S>;
+
 /** Runs inside the write; its own reads and writes must carry `tx`. A throw rolls the write back. */
-export type WriteHandler<M> = (written: Written<M>, tx: Transaction) => unknown;
+export type WriteHandler<M, S extends object = {}> = (
+	written: Written<M>,
+	tx: Transaction,
+	shared: Shared<S>,
+) => unknown;
 
 /** Runs after the outermost commit; never on rollback. What it returns is awaited, then ignored. */
-export type CommitHandler<M> = (written: Written<M>) => unknown;
+export type CommitHandler<M, S extends object = {}> = (
+	written: Written<M>,
+	shared: Shared<S>,
+) => unknown;
 
 export type EventHandler<
 	M,
 	E extends ModelEvent,
-> = E extends `${string}:committed` ? CommitHandler<M> : WriteHandler<M>;
+	S extends object = {},
+> = E extends `${string}:committed` ? CommitHandler<M, S> : WriteHandler<M, S>;
 
-export type ModelEvents<M> = {
-	readonly [E in ModelEvent]?: EventHandler<M, E>;
+export type ModelEvents<M, S extends object = {}> = {
+	readonly [E in ModelEvent]?: EventHandler<M, E, S>;
 };
 
-type AnyHandler = (written: Written<any>, tx: Transaction) => unknown;
+type AnyHandler = (written: Written<any>, ...rest: any[]) => unknown;
 
 interface EventSource {
 	readonly name: string;

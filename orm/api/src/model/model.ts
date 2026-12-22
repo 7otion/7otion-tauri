@@ -118,7 +118,7 @@ abstract class BaseModel {
 		object,
 		EventRegistry
 	>();
-	declare static readonly events?: ModelEvents<any>;
+	declare static readonly events?: ModelEvents<any, any>;
 
 	declare static readonly mutators?: Mutators<any>;
 
@@ -332,10 +332,14 @@ abstract class BaseModel {
 	 * Replaces this class's handler for `event`; null removes it, and the one `events`
 	 * declares applies again. On `Model` it runs for every model, before the model's own.
 	 */
-	static registerEvent<M extends Model, E extends ModelEvent>(
+	static registerEvent<
+		M extends Model,
+		E extends ModelEvent,
+		S extends object = {},
+	>(
 		this: abstract new () => M,
 		event: E,
-		handler: EventHandler<M, E> | null,
+		handler: EventHandler<M, E, S> | null,
 	): void {
 		(this as unknown as typeof BaseModel).$events.register(
 			event,

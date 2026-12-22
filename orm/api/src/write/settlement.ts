@@ -13,7 +13,8 @@ import { Notices } from '../reactivity/notices';
 /** A `:committed` handler, queued when its write began; `entries` are filled in once the write landed. */
 export interface QueuedHandler {
 	source: string;
-	handler: CommitHandler<any>;
+	handler: CommitHandler<any, any>;
+	shared: object;
 	entries: Entry[];
 }
 
@@ -68,8 +69,12 @@ export class Settlement {
 		this.entries.push(...entries);
 	}
 
-	queue(source: string, handler: CommitHandler<any>): QueuedHandler {
-		const queued = { source, handler, entries: [] };
+	queue(
+		source: string,
+		handler: CommitHandler<any, any>,
+		shared: object,
+	): QueuedHandler {
+		const queued = { source, handler, shared, entries: [] };
 		this.handlers.push(queued);
 		return queued;
 	}
@@ -107,7 +112,8 @@ export class Settlement {
 		const { shared } = await this.madeTrue(failures);
 
 		return async () => {
-			for (const { source, handler, entries: told } of handlers) {
+			for (const queued of handlers) {
+				const { source, handler, entries: told } = queued;
 				if (told.length === 0) continue;
 				try {
 					await handler(
@@ -115,6 +121,7 @@ export class Settlement {
 							entry =>
 								[shared(entry).model, entry.changes] as const,
 						),
+						queued.shared,
 					);
 				} catch (error) {
 					failures.push({ source, error });

@@ -3,11 +3,11 @@
 Events are named `verb:moment`. The verbs are `create`, `update`, `delete`, and
 `save` (create or update).
 
-| moment       | runs                                   | arguments       | if it throws           |
-| ------------ | -------------------------------------- | --------------- | ---------------------- |
-| `:before`    | inside the write, before the statement | `(written, tx)` | the write rolls back   |
-| `:after`     | inside the write, after the statement  | `(written, tx)` | the write rolls back   |
-| `:committed` | after the commit                       | `(written)`     | the write still stands |
+| moment       | runs                                   | arguments               | if it throws           |
+| ------------ | -------------------------------------- | ----------------------- | ---------------------- |
+| `:before`    | inside the write, before the statement | `(written, tx, shared)` | the write rolls back   |
+| `:after`     | inside the write, after the statement  | `(written, tx, shared)` | the write rolls back   |
+| `:committed` | after the commit                       | `(written, shared)`     | the write still stands |
 
 ## Declaring
 
@@ -53,6 +53,41 @@ Post.registerEvent('update:committed', written => {
 ```
 
 Bulk writes call the handler once with all their rows.
+
+## Handing values along
+
+`shared` is one object for every handler of one write, from `:before` to
+`:committed`: what a handler puts in it, the next one reads. A handler that only
+needs `written` leaves it out. Name what is shared as the second type of
+`ModelEvents`:
+
+```ts
+class Asset extends Model<typeof Asset.schema> {
+	static readonly events: ModelEvents<Asset, { stills: string[] }> = {
+		'delete:before': async (written, tx, shared) => {
+			const ids = written.map(([asset]) => asset.id);
+			shared.stills = await Still.query()
+				.whereIn('asset_id', ids)
+				.pluck('path', tx);
+		},
+		'delete:committed': async (written, shared) => {
+			await removeFiles(shared.stills ?? []);
+		},
+	};
+}
+```
+
+Each value is optional (`Shared<S>` is `Partial<S>`), since a handler
+registered while a write runs applies from the next write. With
+`registerEvent`, type the argument:
+`(written, tx, shared: Shared<{ stills: string[] }>) => …`.
+
+Each write has its own: two writes running at once never see each other's, and
+a write a handler makes (deleting the rows it points at, say) starts with an
+empty one of its own. A save shares one between its `save:` and `create:` or
+`update:` handlers, and a handler registered on `Model` gets the same one as the
+model's own. It goes with the write; a write that rolls back runs no
+`:committed` handler and leaves nothing behind.
 
 ## Inside the write
 

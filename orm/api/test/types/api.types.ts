@@ -13,6 +13,7 @@ import {
 	type Draft,
 	type ModelEvents,
 	type ModelQuery,
+	type Shared,
 	type Transaction,
 } from '@7otion-tauri/orm';
 
@@ -86,6 +87,28 @@ class Book extends Model<typeof Book.schema> {
 	get label(): string {
 		return `${this.title} (${this.price.cents})`;
 	}
+}
+
+class Edition extends Model<typeof Edition.schema> {
+	static readonly schema = this.define({
+		table: 'editions',
+		columns: {
+			id: Column.integer().primary().generated(),
+			file: Column.text(),
+		},
+	});
+
+	static readonly events: ModelEvents<Edition, { files: string[] }> = {
+		'delete:before': (written, _tx, shared) => {
+			shared.files = written.map(([edition]) => edition.file);
+		},
+		'delete:committed': (_written, shared) => {
+			const files: string[] | undefined = shared.files;
+			// @ts-expect-error only files was named to be shared
+			void shared.covers;
+			void files;
+		},
+	};
 }
 
 class Chapter extends Model<typeof Chapter.schema> {
@@ -220,6 +243,24 @@ export async function usage(): Promise<void> {
 			)
 			.count(tx);
 	});
+	await Edition.query().delete();
+	Book.registerEvent('delete:before', (_written, _tx, shared) => {
+		// @ts-expect-error nothing was named to be shared
+		shared.titles = [];
+	});
+	Book.registerEvent(
+		'delete:before',
+		(written, _tx, shared: Shared<{ titles: string[] }>) => {
+			shared.titles = written.map(([b]) => b.title);
+		},
+	);
+	Book.registerEvent(
+		'delete:committed',
+		(_written, shared: Shared<{ titles: string[] }>) => {
+			const titles: string[] | undefined = shared.titles;
+			void titles;
+		},
+	);
 	Book.registerEvent('save:committed', null);
 	Model.registerEvent('delete:committed', written => void written.length);
 	Book.registerEvent(

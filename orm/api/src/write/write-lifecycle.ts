@@ -45,6 +45,8 @@ export class WriteLifecycle<M extends Model> {
 	private readonly recorded: Entry[] = [];
 	private readonly tracked = new Map<M, Checkpoint>();
 	private readonly verbs: readonly EventVerb[];
+	/** Handed to every handler of this write, and to no other write's. */
+	private readonly shared: object = {};
 
 	private constructor(
 		private readonly modelClass: ModelClass<M>,
@@ -170,7 +172,8 @@ export class WriteLifecycle<M extends Model> {
 				this.queued.push(
 					this.settlement.queue(
 						`${verb}:committed on ${this.modelClass.name}`,
-						handler as CommitHandler<M>,
+						handler as CommitHandler<M, object>,
+						this.shared,
 					),
 				);
 			}
@@ -228,7 +231,7 @@ export class WriteLifecycle<M extends Model> {
 		if (written.length === 0 || handlers.length === 0 || !this.tx) return;
 
 		for (const handler of handlers) {
-			await handler(written, this.tx);
+			await handler(written, this.tx, this.shared);
 		}
 	}
 

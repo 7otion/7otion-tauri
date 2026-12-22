@@ -51,7 +51,12 @@ export type { OnDelete } from './relations/on-delete';
 export type { RelationPath } from './relations/paths';
 export { Collection } from './query/collection.svelte';
 
-export type { EventHandler, ModelEvent, ModelEvents } from './events/events';
+export type {
+	EventHandler,
+	ModelEvent,
+	ModelEvents,
+	Shared,
+} from './events/events';
 
 export type { RelationMember } from './write/relation-writer';
 export { StoreError } from './errors';
