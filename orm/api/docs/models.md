@@ -112,9 +112,29 @@ class LibraryItem extends Model<typeof LibraryItem.schema> {
 ```
 
 A view's rows are written through the tables it reads, so a commit to any model
-`reads` names reads every live query, collection and relation of `LibraryItem`
-again, and writing a `LibraryItem` throws. A table the view reads that `reads`
-leaves out is not followed.
+`reads` names reads every live query, collection, count, aggregate and relation
+of `LibraryItem` again, the stores' `this.query()` and `this.counted()`
+included, and writing a `LibraryItem` throws. Nothing has to be refreshed by
+hand.
+
+`reads` is what makes a model a view's. Without it the model is taken for a
+table: no write reaches it, so nothing of it follows any commit. Name the model
+of every table the view reads, those read through a join, a subquery or another
+view included; a table left out, or written outside the ORM, is not followed. A
+model over another view may be named instead of that view's tables: it stands
+for what its own `reads` names.
+
+A model in `reads` may name the columns the view reads of it:
+
+```ts
+reads: () => [Entry, Asset.reading('kind', 'size', 'entry_id')],
+```
+
+A commit that created or deleted assets reads the view again, and so does one
+that updated `kind`, `size` or `entry_id`; one that only updated other columns
+of assets is passed over, and nothing asks the database. A model named alone
+follows every column. The names are checked against the model's columns, and
+`reading()` on a model over a view throws: such a model is named alone.
 
 ## Columns
 

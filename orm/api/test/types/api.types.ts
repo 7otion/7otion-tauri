@@ -149,6 +149,23 @@ export class Misdeclared extends Model<typeof Misdeclared.schema> {
 	});
 }
 
+export class Shelved extends Model<typeof Shelved.schema> {
+	static readonly schema = this.define({
+		table: 'shelved',
+		columns: { title: Column.text().primary(), author: Column.text() },
+		reads: () => [Author, Book.reading('title', 'author_id', 'in_print')],
+	});
+}
+
+export class Misread extends Model<typeof Misread.schema> {
+	static readonly schema = this.define({
+		table: 'misread',
+		columns: { title: Column.text().primary() },
+		// @ts-expect-error a column read names one the model declares
+		reads: () => [Book.reading('titel')],
+	});
+}
+
 export class Untabled extends Model<typeof Untabled.schema> {
 	// @ts-expect-error a schema names its table
 	static readonly schema = this.define({
@@ -343,6 +360,17 @@ class Shelf extends ConnectionStore {
 	readonly wrong = this.loaded(async () => 0, 0, {
 		// @ts-expect-error reads names models, nothing else
 		reads: () => [Money],
+	});
+	readonly priced = this.loaded(async () => Book.query().count(), 0, {
+		reads: () => [Author, Book.reading('price', 'in_print'), Shelved],
+	});
+	readonly misspelt = this.loaded(async () => 0, 0, {
+		// @ts-expect-error a column read names one the model declares
+		reads: () => [Book.reading('prise')],
+	});
+	readonly crossed = this.loaded(async () => 0, 0, {
+		// @ts-expect-error the columns are the named model's own
+		reads: () => [Author.reading('title')],
 	});
 	rename(title: string): Promise<void> {
 		return Promise.resolve(void title);

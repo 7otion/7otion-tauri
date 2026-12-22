@@ -4,6 +4,7 @@ import { flushSync } from 'svelte';
 import type { Database } from '../../src/database/database';
 import type { ModelClass } from '../../src/model/types';
 import { LiveRegistry } from '../../src/query/live';
+import type { Reading } from '../../src/query/reads';
 import { Loaded } from '../../src/store/loaded.svelte';
 import { TabScope } from '../../src/store/tab-scope';
 import { Post, User } from '../harness/models';
@@ -336,5 +337,165 @@ describe('a loaded value that names models in reads', () => {
 
 		await db.close();
 		expect(following(db)).toBe(before);
+	});
+});
+
+describe('a loaded value that names the columns that decide it', () => {
+	const orm = OrmBed.use();
+	const made: { unmount(): void }[] = [];
+	afterEach(() => made.splice(0).forEach(mount => mount.unmount()));
+
+	/** Counts active users, and how many times it ran. */
+	const active = (
+		reads: () => readonly (ModelClass<any> | Reading<any>)[] = () => [
+			User.reading('active'),
+		],
+	) => {
+		const runs = { count: 0 };
+		const mount = mounted(
+			() =>
+				new Loaded(
+					async () => {
+						runs.count++;
+						return User.query().where('active', true).count();
+					},
+					0,
+					{ reads },
+				),
+		);
+		made.push(mount);
+		return { value: mount.made, runs };
+	};
+	const counted = () =>
+		orm.crate.statements.filter(sql => sql.includes('COUNT')).length;
+
+	test('passes over an update of other columns, asking nothing, and runs for one of a named column', async () => {
+		await orm.open();
+		const ann = await User.create({ name: 'Ann', active: true });
+		const { value, runs } = active();
+		expect(await value.settled()).toBe(1);
+		orm.crate.calls.length = 0;
+
+		await ann.update({ name: 'Annie', age: 30 });
+		await value.settled();
+		expect(runs.count).toBe(1);
+		expect(counted()).toBe(0);
+
+		await ann.update({ active: false });
+		expect(await value.settled()).toBe(0);
+		expect(runs.count).toBe(2);
+		expect(counted()).toBe(1);
+	});
+
+	test('runs for every create and delete, whatever their columns', async () => {
+		await orm.open();
+		const { value, runs } = active();
+		await value.settled();
+
+		const bob = await User.create({ name: 'Bob', active: false });
+		await value.settled();
+		expect(runs.count).toBe(2);
+
+		await bob.delete();
+		await value.settled();
+		expect(runs.count).toBe(3);
+
+		await User.createMany([
+			{ name: 'Cy', active: false },
+			{ name: 'Dee', active: true },
+		]);
+		expect(await value.settled()).toBe(1);
+		expect(runs.count).toBe(4);
+	});
+
+	test('runs once for a commit that mixes a passed-over and a deciding write', async () => {
+		const db = await orm.open();
+		const [ann, bob] = await User.createMany([
+			{ name: 'Ann', active: true },
+			{ name: 'Bob', active: false },
+		]);
+		const { value, runs } = active();
+		await value.settled();
+
+		await db.transaction(async tx => {
+			await ann!.update({ name: 'Annie' }, tx);
+			await bob!.update({ active: true }, tx);
+			await ann!.update({ age: 3 }, tx);
+		});
+		expect(await value.settled()).toBe(2);
+		expect(runs.count).toBe(2);
+
+		await db.transaction(async tx => {
+			await ann!.update({ name: 'Ann' }, tx);
+			await bob!.update({ email: 'bob@example.com' }, tx);
+		});
+		await value.settled();
+		expect(runs.count).toBe(2);
+	});
+
+	test('passes over a query’s update of other columns and runs for one of a named column', async () => {
+		await orm.open();
+		await User.createMany([
+			{ name: 'Ann', active: true },
+			{ name: 'Bob', active: false },
+		]);
+		const { value, runs } = active();
+		await value.settled();
+		orm.crate.calls.length = 0;
+
+		await User.query().where('name', 'Ann').update({ age: 30 });
+		await value.settled();
+		expect(runs.count).toBe(1);
+		expect(counted()).toBe(0);
+
+		await User.query().where('name', 'Bob').update({ active: true });
+		expect(await value.settled()).toBe(2);
+		expect(runs.count).toBe(2);
+
+		await User.query().where('name', 'Bob').delete();
+		expect(await value.settled()).toBe(1);
+		expect(runs.count).toBe(3);
+	});
+
+	test('a model named alone beside one with columns still follows every column', async () => {
+		await orm.open();
+		const ann = await User.create({ name: 'Ann', active: false });
+		const post = await Post.create({ title: 'T', user_id: ann.id });
+		const { value, runs } = active(() => [User, Post.reading('user_id')]);
+		await value.settled();
+
+		await ann.update({ name: 'Annie' });
+		await value.settled();
+		expect(runs.count).toBe(2);
+
+		await post.update({ title: 'U' });
+		await value.settled();
+		expect(runs.count).toBe(2);
+
+		await post.update({ user_id: null });
+		await value.settled();
+		expect(runs.count).toBe(3);
+	});
+
+	test('a model named with no column follows only rows that come and go', async () => {
+		await orm.open();
+		const ann = await User.create({ name: 'Ann', active: false });
+		const { value, runs } = active(() => [User.reading()]);
+		await value.settled();
+
+		await ann.update({ active: true });
+		await value.settled();
+		expect(runs.count).toBe(1);
+
+		await ann.delete();
+		await value.settled();
+		expect(runs.count).toBe(2);
+	});
+
+	test('a column the model does not declare is refused', async () => {
+		await orm.open();
+		expect(() => User.reading('nmae' as never)).toThrow(
+			"declares no column named 'nmae'",
+		);
 	});
 });

@@ -1,32 +1,38 @@
 import { tick, untrack } from 'svelte';
 
 import type { ModelClass } from '../model/types';
-import { LiveRegistry, type Live } from '../query/live';
+import type { Decider } from '../query/collection.svelte';
+import { LiveRegistry, type Entry, type Live } from '../query/live';
+import { decides, deciders, type Reading } from '../query/reads';
 import { Signal } from '../reactivity/signal.svelte';
 
 export interface LoadedOptions {
-	/** Models whose committed writes run it again; a model over a view stands for the tables it reads. */
-	reads?: () => readonly ModelClass<any>[];
+	/**
+	 * Models whose committed writes run it again, each alone or with the columns that decide
+	 * (`Model.reading`); a model over a view stands for the tables it reads.
+	 */
+	reads?: () => readonly (ModelClass<any> | Reading<any>)[];
 }
 
-/** Bumped after each commit that wrote to a model it was added for; one commit bumps once. */
+/** Bumped after each commit that wrote what its deciders name; one commit bumps once. */
 class Writes implements Live {
 	readonly signal = new Signal();
 	readonly modelClass: object;
 	private readonly registries: LiveRegistry[] = [];
 
-	constructor(models: readonly ModelClass<any>[]) {
-		this.modelClass = models[0]!;
-		for (const model of models) {
-			const registry = LiveRegistry.of(model.database);
-			registry.add(this, model);
+	constructor(private readonly deciders: readonly Decider[]) {
+		this.modelClass = deciders[0]!.modelClass;
+		for (const { modelClass } of deciders) {
+			const registry = LiveRegistry.of(modelClass.database);
+			registry.add(this, modelClass);
 			if (!this.registries.includes(registry))
 				this.registries.push(registry);
 		}
 	}
 
-	async reconcile(): Promise<void> {
-		this.signal.bump();
+	async reconcile(entries: readonly Entry[]): Promise<void> {
+		if (entries.some(entry => decides(this.deciders, entry)))
+			this.signal.bump();
 	}
 
 	async refetch(): Promise<void> {
@@ -57,8 +63,8 @@ export class Loaded<T> {
 		options: LoadedOptions = {},
 	) {
 		this.#current = initial;
-		const models = options.reads?.() ?? [];
-		const writes = models.length > 0 ? new Writes(models) : null;
+		const read = deciders(options.reads?.() ?? []);
+		const writes = read.length > 0 ? new Writes(read) : null;
 		try {
 			$effect(() => {
 				writes?.signal.read();

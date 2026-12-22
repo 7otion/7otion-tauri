@@ -1,4 +1,5 @@
 import type { Row, Value } from '../database/statement';
+import type { Read } from '../query/reads';
 import { OrmError } from '../errors';
 import type { Values } from '../sql/insert';
 import { DateCodec } from './codec';
@@ -18,7 +19,8 @@ export interface TableDefinition<
 	fillable?: readonly (keyof C & string)[];
 	/** Columns `fill()` may never set. Ignored when `fillable` is present. */
 	guarded?: readonly (keyof C & string)[];
-	reads?: () => readonly (abstract new () => object)[];
+	/** For a model over a view: the models of the tables it reads, each alone or with the columns that decide (`Model.reading`). */
+	reads?: () => readonly Read[];
 }
 
 export class Table {
@@ -30,8 +32,8 @@ export class Table {
 
 	private readonly fillableColumns: ReadonlySet<string> | null;
 	private readonly guardedColumns: ReadonlySet<string>;
-	private readonly declaredReads: (() => readonly object[]) | null;
-	private resolvedReads: readonly object[] | null = null;
+	private readonly declaredReads: (() => readonly Read[]) | null;
+	private resolvedReads: readonly Read[] | null = null;
 
 	/** `owner` is the model declaring it, which errors about a column's values name. */
 	constructor(definition: TableDefinition<any>, owner = definition.table) {
@@ -57,7 +59,7 @@ export class Table {
 		return this.declaredReads !== null;
 	}
 
-	get reads(): readonly object[] {
+	get reads(): readonly Read[] {
 		if (!this.declaredReads) return [];
 		return (this.resolvedReads ??= this.declaredReads());
 	}

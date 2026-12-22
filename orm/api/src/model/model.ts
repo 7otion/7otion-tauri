@@ -13,6 +13,7 @@ import {
 } from '../events/events';
 import type { Collection } from '../query/collection.svelte';
 import { ModelQuery } from '../query/model-query';
+import type { Reading } from '../query/reads';
 import { BelongsTo, type BelongsToKeys } from '../relations/belongs-to';
 import {
 	BelongsToMany,
@@ -158,6 +159,31 @@ abstract class BaseModel {
 		mutators: Mutators<M>,
 	): Mutators<M> {
 		return mutators;
+	}
+
+	/**
+	 * This model with the columns whose change decides a value, for `reads`: a commit that only
+	 * updated its rows in other columns is passed over. A model over a view is named alone.
+	 */
+	static reading<M extends Model>(
+		this: ModelRef<M>,
+		...columns: ColumnKey<M>[]
+	): Reading<M> {
+		const { table } = this;
+		if (table.isView) {
+			throw new OrmError(
+				`[orm] ${this.name} is read from a view, which stands for what its own reads ` +
+					'names. Name it alone, or name the columns of those tables there.',
+			);
+		}
+		for (const column of columns) {
+			if (!table.has(column)) {
+				throw new OrmError(
+					`[orm] ${this.name} declares no column named '${column}'.`,
+				);
+			}
+		}
+		return { model: this, columns };
 	}
 
 	/** Set on the class by `define`; a subclass of a model shares its parent's. */

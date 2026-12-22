@@ -189,6 +189,30 @@ readonly counts = this.loaded(
 );
 ```
 
+A model may also be named with the columns that decide the value:
+`Asset.reading('kind', 'size', 'entry_id')`. A commit then runs it again when
+it created or deleted rows of that model, or updated one of those columns; a
+commit that only updated other columns of its rows is passed over, and the
+database is not asked. `Asset.reading()` with no column follows only rows that
+come and go. The columns are checked against the model's own, and a model over
+a view is named alone, standing for what its `reads` names with its columns.
+
+```ts
+readonly sizes = this.loaded(
+	async () =>
+		Asset.query()
+			.select('kind')
+			.selectRaw('SUM(size) AS bytes')
+			.groupBy('kind')
+			.rows<{ kind: string; bytes: number }>(),
+	[],
+	{ reads: () => [Asset.reading('kind', 'size')] },
+);
+```
+
+Every write says which columns it changed, a query's `update()` included, so
+the rule holds whichever way the rows were written.
+
 Both work together: the value runs again for the state it read and for the
 writes. A component can own one with `new Loaded(load, initial, options)`; it
 ends with the component, and a store's ends with the store.

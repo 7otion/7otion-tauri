@@ -2,6 +2,7 @@ import { Signal } from '../reactivity/signal.svelte';
 import type { Model } from '../model/model';
 import type { ModelClass } from '../model/types';
 import { LiveRegistry, type Entry, type Live } from './live';
+import { decides } from './reads';
 
 /** A read-only list of rows. `rows` is replaced whole on every change and never edited. */
 export class Collection<T> implements Iterable<T> {
@@ -194,14 +195,7 @@ export function decidedBy(
 }
 
 export function decidedElsewhere(source: Decided, entry: Entry): boolean {
-	return (source.also ?? []).some(
-		({ modelClass, columns }) =>
-			entry.model.constructor === modelClass &&
-			(entry.kind !== 'updated' ||
-				Object.keys(entry.changes).some(column =>
-					decidedBy({ modelClass, decidingColumns: columns }, column),
-				)),
-	);
+	return decides(source.also ?? [], entry);
 }
 
 export function follows(source: Decided): object[] {

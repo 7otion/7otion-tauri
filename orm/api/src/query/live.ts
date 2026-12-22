@@ -2,6 +2,7 @@ import type { Database } from '../database/database';
 import type { Changes } from '../model/types';
 import type { Model } from '../model/model';
 import type { Table } from '../schema/table';
+import { decides, viewDeciders } from './reads';
 
 export type WriteKind = 'created' | 'updated' | 'deleted';
 
@@ -121,7 +122,8 @@ export class LiveRegistry {
 		for (const [viewClass, refs] of this.held) {
 			const { table } = viewClass as { table?: Table };
 			if (!table?.isView) continue;
-			if (!table.reads.some(read => byClass.has(read))) continue;
+			const read = viewDeciders(viewClass);
+			if (!entries.some(entry => decides(read, entry))) continue;
 			this.commits.set(viewClass, this.version(viewClass) + 1);
 			for (const ref of refs) {
 				const live = ref.deref();

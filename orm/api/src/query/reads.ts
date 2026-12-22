@@ -1,0 +1,70 @@
+import type { Model } from '../model/model';
+import type { ColumnKey, ModelClass, ModelRef } from '../model/types';
+import type { Table } from '../schema/table';
+import type { Decider } from './collection.svelte';
+import type { Entry } from './live';
+
+/** A model and the columns whose change decides a value, made with `Model.reading(...)`. */
+export interface Reading<M extends Model = Model> {
+	readonly model: ModelRef<M>;
+	readonly columns: readonly ColumnKey<M>[];
+}
+
+/** One entry of `reads`: a model, every column of it, or a model with the columns that decide. */
+export type Read = (abstract new () => object) | Reading<any>;
+
+const expanded = new WeakMap<object, readonly Decider[]>();
+
+/** Whether `entry` concerns one of `deciders`: a row of its model came or went, or a column it names changed. */
+export function decides(deciders: readonly Decider[], entry: Entry): boolean {
+	return deciders.some(
+		({ modelClass, columns }) =>
+			entry.model.constructor === modelClass &&
+			(entry.kind !== 'updated' ||
+				columns === null ||
+				Object.keys(entry.changes).some(
+					column =>
+						columns.includes(column) ||
+						columns.includes(`${modelClass.table.name}.${column}`),
+				)),
+	);
+}
+
+/**
+ * The tables, and their columns, whose writes concern what `reads` names. A model over a view
+ * stands for what its own `reads` names; one reached again on the way is skipped.
+ */
+export function deciders(
+	reads: readonly Read[],
+	passing: ReadonlySet<object> = new Set(),
+): Decider[] {
+	return reads.flatMap((read): Decider[] => {
+		if (typeof read !== 'function') {
+			return [
+				{
+					modelClass: read.model as ModelClass<any>,
+					columns: read.columns,
+				},
+			];
+		}
+		const { table } = read as { table?: Table };
+		if (!table?.isView) {
+			return [{ modelClass: read as ModelClass<any>, columns: null }];
+		}
+		if (passing.has(read)) return [];
+		return [...viewDeciders(read, passing)];
+	});
+}
+
+/** What a model over a view stands for, from its own `reads`. */
+export function viewDeciders(
+	viewClass: object,
+	passing: ReadonlySet<object> = new Set(),
+): readonly Decider[] {
+	const known = expanded.get(viewClass);
+	if (known) return known;
+	const { table } = viewClass as { table: Table };
+	const found = deciders(table.reads, new Set([...passing, viewClass]));
+	if (passing.size === 0) expanded.set(viewClass, found);
+	return found;
+}
