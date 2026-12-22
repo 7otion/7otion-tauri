@@ -1,3 +1,4 @@
+import { OrmError } from '../errors';
 import type { Model } from '../model/model';
 import type { ColumnKey, ModelClass, ModelRef } from '../model/types';
 import type { Table } from '../schema/table';
@@ -5,10 +6,14 @@ import type { RawReads } from '../sql/conditions';
 import type { Decider } from './collection.svelte';
 import type { Entry } from './live';
 
-/** A model and the columns whose change decides a value, made with `Model.reading(...)`. */
+/**
+ * A model and the columns whose change decides a value, made with `Model.reading(...)`, or with
+ * `Model.updating(...)`, where its rows coming and going decide nothing.
+ */
 export interface Reading<M extends Model = Model> {
 	readonly model: ModelRef<M>;
 	readonly columns: readonly ColumnKey<M>[];
+	readonly updatesOnly: boolean;
 }
 
 /** One entry of `reads`: a model, every column of it, or a model with the columns that decide. */
@@ -33,21 +38,48 @@ export function rawReads(
 	return { columns, others: deciders(others) };
 }
 
+/** `model` with `columns`, checked against its own; a model over a view is refused. */
+export function readingOf<M extends Model>(
+	model: ModelRef<M>,
+	columns: readonly ColumnKey<M>[],
+	updatesOnly: boolean,
+): Reading<M> {
+	const { table } = model;
+	if (table.isView) {
+		throw new OrmError(
+			`[orm] ${model.name} is read from a view, which stands for what its own reads ` +
+				'names. Name it alone, or name the columns of those tables there.',
+		);
+	}
+	for (const column of columns) {
+		if (!table.has(column)) {
+			throw new OrmError(
+				`[orm] ${model.name} declares no column named '${column}'.`,
+			);
+		}
+	}
+	return { model, columns, updatesOnly };
+}
+
 const expanded = new WeakMap<object, readonly Decider[]>();
 
-/** Whether `entry` concerns one of `deciders`: a row of its model came or went, or a column it names changed. */
+/**
+ * Whether `entry` concerns one of `deciders`: a row of its model came or went, where that counts,
+ * or a column it names changed.
+ */
 export function decides(deciders: readonly Decider[], entry: Entry): boolean {
-	return deciders.some(
-		({ modelClass, columns }) =>
-			entry.model.constructor === modelClass &&
-			(entry.kind !== 'updated' ||
-				columns === null ||
-				Object.keys(entry.changes).some(
-					column =>
-						columns.includes(column) ||
-						columns.includes(`${modelClass.table.name}.${column}`),
-				)),
-	);
+	return deciders.some(({ modelClass, columns, updatesOnly }) => {
+		if (entry.model.constructor !== modelClass) return false;
+		if (entry.kind !== 'updated') return !updatesOnly;
+		return (
+			columns === null ||
+			Object.keys(entry.changes).some(
+				column =>
+					columns.includes(column) ||
+					columns.includes(`${modelClass.table.name}.${column}`),
+			)
+		);
+	});
 }
 
 /**
@@ -64,6 +96,7 @@ export function deciders(
 				{
 					modelClass: read.model as ModelClass<any>,
 					columns: read.columns,
+					updatesOnly: read.updatesOnly,
 				},
 			];
 		}

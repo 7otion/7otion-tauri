@@ -136,6 +136,15 @@ of assets is passed over, and nothing asks the database. A model named alone
 follows every column. The names are checked against the model's columns, and
 `reading()` on a model over a view throws: such a model is named alone.
 
+`updating()` names columns the same way, and passes over commits that only
+created or deleted rows of the model. It is for a table the view reaches only
+through a key another model in `reads` holds, where a row nothing points at
+changes nothing:
+
+```ts
+reads: () => [Asset.reading('file_id'), File.updating('size', 'duration')],
+```
+
 ## Columns
 
 | factory                     | TypeScript   | stored as   |

@@ -147,6 +147,8 @@ export class Collection<T> implements Iterable<T> {
 export interface Decider {
 	modelClass: ModelClass<any>;
 	columns: readonly string[] | null;
+	/** Whether its rows coming and going decide nothing. */
+	updatesOnly?: boolean;
 }
 
 export interface Decided {

@@ -196,8 +196,9 @@ A model may also be named with the columns that decide the value:
 it created or deleted rows of that model, or updated one of those columns; a
 commit that only updated other columns of its rows is passed over, and the
 database is not asked. `Asset.reading()` with no column follows only rows that
-come and go. The columns are checked against the model's own, and a model over
-a view is named alone, standing for what its `reads` names with its columns.
+come and go, and `Asset.updating('size')` only updates of `size`. The columns
+are checked against the model's own, and a model over a view is named alone,
+standing for what its `reads` names with its columns.
 
 ```ts
 readonly sizes = this.loaded(
