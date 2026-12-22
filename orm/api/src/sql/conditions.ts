@@ -38,6 +38,13 @@ type Condition =
 	  }
 	| { kind: 'in'; column: string; values: readonly Value[]; negated: boolean }
 	| {
+			kind: 'inQuery';
+			column: string;
+			subquery: Subquery;
+			others: readonly object[];
+			negated: boolean;
+	  }
+	| {
 			kind: 'tuples';
 			columns: readonly string[];
 			tuples: readonly (readonly Value[])[];
@@ -94,6 +101,7 @@ export class Conditions {
 			switch (condition.kind) {
 				case 'compare':
 				case 'in':
+				case 'inQuery':
 				case 'null':
 					columns.push(condition.column);
 					break;
@@ -118,7 +126,8 @@ export class Conditions {
 
 	others(): object[] {
 		return this.clauses.flatMap(({ condition }) => {
-			if (condition.kind === 'exists') return [...condition.others];
+			if (condition.kind === 'exists' || condition.kind === 'inQuery')
+				return [...condition.others];
 			if (condition.kind === 'raw')
 				return [...(condition.reads?.others ?? [])];
 			return condition.kind === 'group'
@@ -172,6 +181,40 @@ export class Conditions {
 
 	orWhereNotIn(column: string, values: readonly Value[]): Conditions {
 		return this.in('or', column, values, true);
+	}
+
+	/** `others` are the tables, and their deciding columns, that `subquery` reads. */
+	whereInQuery(
+		column: string,
+		subquery: Subquery,
+		others: readonly object[],
+	): Conditions {
+		return this.inQuery('and', column, subquery, others);
+	}
+
+	orWhereInQuery(
+		column: string,
+		subquery: Subquery,
+		others: readonly object[],
+	): Conditions {
+		return this.inQuery('or', column, subquery, others);
+	}
+
+	/** As in SQL, a null `subquery` selects leaves no row matching. */
+	whereNotInQuery(
+		column: string,
+		subquery: Subquery,
+		others: readonly object[],
+	): Conditions {
+		return this.inQuery('and', column, subquery, others, true);
+	}
+
+	orWhereNotInQuery(
+		column: string,
+		subquery: Subquery,
+		others: readonly object[],
+	): Conditions {
+		return this.inQuery('or', column, subquery, others, true);
 	}
 
 	/** A tuple holding a null matches nothing. */
@@ -378,6 +421,7 @@ export class Conditions {
 
 			case 'raw':
 			case 'exists':
+			case 'inQuery':
 				return undefined;
 
 			case 'group':
@@ -451,6 +495,22 @@ export class Conditions {
 		});
 	}
 
+	private inQuery(
+		connector: 'and' | 'or',
+		column: string,
+		subquery: Subquery,
+		others: readonly object[],
+		negated = false,
+	): Conditions {
+		return this.add(connector, false, {
+			kind: 'inQuery',
+			column,
+			subquery,
+			others: [...others],
+			negated,
+		});
+	}
+
 	private add(
 		connector: 'and' | 'or',
 		negated: boolean,
@@ -502,6 +562,12 @@ export class Conditions {
 					atomic: true,
 				};
 			}
+
+			case 'inQuery':
+				return {
+					sql: `${writer.identifier(condition.column)} ${condition.negated ? 'NOT IN' : 'IN'} (${condition.subquery.write(writer)})`,
+					atomic: false,
+				};
 
 			case 'tuples': {
 				if (condition.tuples.length === 0) {

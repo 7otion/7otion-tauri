@@ -111,6 +111,11 @@ export class ModelQuery<M extends Model, R = any>
 		return this.builder.toStatement();
 	}
 
+	/** The model whose rows this query reads; its table is `model.table.name`. */
+	get model(): ModelClass<M> {
+		return this.modelClass;
+	}
+
 	/**
 	 * @internal Whether `other` reads the same rows the same way: the same statement, and the same
 	 * relations to load, a constraint compared by the statement it builds.

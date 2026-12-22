@@ -159,4 +159,15 @@ describe('query edges', () => {
 			orm.crate.statements.filter(sql => sql.includes('`comments`')),
 		).toEqual([]);
 	});
+
+	test('a query names the model it reads, and through it the table, whatever it was built into', () => {
+		const query = Post.query()
+			.where('published', true)
+			.whereHas('author')
+			.orderBy('id');
+
+		expect(query.model).toBe(Post);
+		expect(query.model.table.name).toBe('posts');
+		expect(User.query().model.table.name).toBe('users');
+	});
 });

@@ -135,32 +135,60 @@ export abstract class ModelFilter<M extends Model, R = any> {
 		);
 	}
 
+	/** `values` may be a query that selects one column, written as `IN (SELECT …)`. */
 	whereIn<K extends ColumnRef<M>>(
 		column: K,
-		values: readonly ValueOf<M, K>[],
+		values: readonly ValueOf<M, K>[] | ModelQuery<any, any>,
 	): this {
-		return this.withConditions(this.inList('and', column, values, false));
+		return this.withConditions(
+			Array.isArray(values)
+				? this.inList('and', column, values, false)
+				: this.inQuery('and', column, values as ModelQuery<any, any>),
+		);
 	}
 
 	orWhereIn<K extends ColumnRef<M>>(
 		column: K,
-		values: readonly ValueOf<M, K>[],
+		values: readonly ValueOf<M, K>[] | ModelQuery<any, any>,
 	): this {
-		return this.withConditions(this.inList('or', column, values, false));
+		return this.withConditions(
+			Array.isArray(values)
+				? this.inList('or', column, values, false)
+				: this.inQuery('or', column, values as ModelQuery<any, any>),
+		);
 	}
 
+	/** `values` may be a query that selects one column, written as `NOT IN (SELECT …)`. */
 	whereNotIn<K extends ColumnRef<M>>(
 		column: K,
-		values: readonly ValueOf<M, K>[],
+		values: readonly ValueOf<M, K>[] | ModelQuery<any, any>,
 	): this {
-		return this.withConditions(this.inList('and', column, values, true));
+		return this.withConditions(
+			Array.isArray(values)
+				? this.inList('and', column, values, true)
+				: this.inQuery(
+						'and',
+						column,
+						values as ModelQuery<any, any>,
+						true,
+					),
+		);
 	}
 
 	orWhereNotIn<K extends ColumnRef<M>>(
 		column: K,
-		values: readonly ValueOf<M, K>[],
+		values: readonly ValueOf<M, K>[] | ModelQuery<any, any>,
 	): this {
-		return this.withConditions(this.inList('or', column, values, true));
+		return this.withConditions(
+			Array.isArray(values)
+				? this.inList('or', column, values, true)
+				: this.inQuery(
+						'or',
+						column,
+						values as ModelQuery<any, any>,
+						true,
+					),
+		);
 	}
 
 	whereNull(column: ColumnRef<M>): this {
@@ -315,6 +343,42 @@ export abstract class ModelFilter<M extends Model, R = any> {
 				others,
 			),
 		);
+	}
+
+	/** A live value follows the subquery's table through the columns that decide its rows, and the tables it reads. */
+	private inQuery(
+		connector: 'and' | 'or',
+		column: string,
+		subquery: ModelQuery<any, any>,
+		negated = false,
+	): Conditions {
+		const { builder } = subquery;
+		if (builder.selectionWidth !== 1) {
+			throw new QueryError(
+				`[orm] whereIn on ${this.table.name}.${column} was given a query on ` +
+					`${subquery.model.table.name} that selects ${builder.selectionWidth || 'every'} ` +
+					"column(s); it must select one, as in query.select('id').",
+			);
+		}
+		const deciding = builder.decidingColumns();
+		const selected = builder.selectedColumns();
+		const others = [
+			{
+				modelClass: subquery.model,
+				columns:
+					deciding === null || selected === null
+						? null
+						: [...deciding, ...selected],
+			},
+			...builder.others(),
+		];
+		if (negated)
+			return connector === 'and'
+				? this.conditions.whereNotInQuery(column, builder, others)
+				: this.conditions.orWhereNotInQuery(column, builder, others);
+		return connector === 'and'
+			? this.conditions.whereInQuery(column, builder, others)
+			: this.conditions.orWhereInQuery(column, builder, others);
 	}
 
 	/** A null in the list is tested for apart; IN alone never matches one. */

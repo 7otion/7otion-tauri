@@ -20,6 +20,9 @@ const total = await active.count(); // still just `active`
 
 Column names and value types are checked by TypeScript.
 
+A query names the model it reads as `query.model`, so a helper handed a query
+finds the table there (`query.model.table.name`) instead of being told it.
+
 ## Finding
 
 ```ts
@@ -109,6 +112,24 @@ up by its index. A null in the list means the same in both forms.
 A list holding bytes always binds one by one, since JSON has none, and SQLite
 takes at most 32,766 values in one statement; past that the statement is
 refused before it is sent.
+
+### By the values another query selects
+
+```ts
+User.query().whereIn(
+	'id',
+	Post.query().select('user_id').where('published', true),
+);
+// WHERE id IN (SELECT posts.user_id FROM posts WHERE published = ?)
+```
+
+`whereIn`, `orWhereIn`, `whereNotIn` and `orWhereNotIn` take a query that
+selects one column, and such queries nest; as in SQL, a null the query selects
+leaves `NOT IN` matching no row. Where `whereHas` asks a correlated `EXISTS` for every row of the
+outer table, `IN` reads the inner query once and looks the outer rows up by
+the column, so it is the faster form when the inner query is small and the
+outer table large and keyed on that column. A live value follows the inner
+table through the columns its conditions, order and selection read.
 
 ### Groups
 

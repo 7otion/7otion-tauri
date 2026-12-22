@@ -213,6 +213,21 @@ export class SelectBuilder extends Filtered implements StatementSource {
 		);
 	}
 
+	/** @internal How many values each row holds; 0 when every column is selected. */
+	get selectionWidth(): number {
+		return this.parts.columns.length;
+	}
+
+	/** @internal The plain columns selected; null when a raw or aggregate selection hides what it reads. */
+	selectedColumns(): string[] | null {
+		const columns: string[] = [];
+		for (const selection of this.parts.columns) {
+			if (selection.kind !== 'column') return null;
+			columns.push(selection.name);
+		}
+		return columns;
+	}
+
 	get isDistinct(): boolean {
 		return this.parts.distinct;
 	}

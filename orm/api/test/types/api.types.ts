@@ -347,6 +347,13 @@ export async function usage(): Promise<void> {
 	Book.query().whereRaw('lower(title) = ?', ['x'], { reads: ['titel'] });
 	// @ts-expect-error a raw order names columns of the query's own model
 	Book.query().orderByRaw('length(name)', [], { reads: ['name'] });
+	Author.query().whereIn('id', Book.query().select('author_id'));
+	Author.query().whereNotIn('id', Book.query().select('author_id'));
+	Author.query().where(group =>
+		group.orWhereIn('id', Book.query().select('author_id')),
+	);
+	// @ts-expect-error a whereIn over a query still names a column of the model
+	Author.query().whereIn('nope', Book.query().select('author_id'));
 	Book.query().where(group =>
 		group
 			.where('in_print', false)
@@ -361,8 +368,12 @@ export async function usage(): Promise<void> {
 	);
 	// @ts-expect-error a query starts from Model.query(), never from a constructor
 	void new ModelQuery();
+	const read: string = Book.query().where('in_print', true).model.table.name;
+	const made: Book = new (Book.query().model)();
+	// @ts-expect-error a query's model is read, never replaced
+	Book.query().model = Author;
 
-	void [created, pages, books, author, chapters];
+	void [created, pages, books, author, chapters, read, made];
 }
 
 import {
