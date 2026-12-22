@@ -1,13 +1,12 @@
-use std::fmt;
 use std::path::Path;
 use std::time::Duration;
 
 use serde::Deserialize;
-#[cfg(feature = "encryption")]
-use sqlx::ConnectOptions;
-use sqlx::sqlite::SqliteConnectOptions;
+use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection};
+use sqlx::{ConnectOptions, Executor};
 
 use crate::error::{Error, Result};
+use crate::key::Key;
 
 const DEFAULT_PRAGMAS: &[(&str, &str)] = &[
     ("journal_mode", "WAL"),
@@ -29,11 +28,11 @@ const DEFAULT_WRITER_WAIT: Duration = Duration::from_secs(10);
 const DEFAULT_READERS: u32 = 4;
 
 /// How a database is opened. Loading an open database with a different config is refused.
-#[derive(Clone, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct DatabaseConfig {
-    /// SQLCipher key; needs the `encryption` feature.
-    pub key: Option<String>,
+    /// Needs the `encryption` feature.
+    pub key: Option<Key>,
     /// Run in order after the defaults; one naming a default replaces it.
     pub pragmas: Vec<(String, String)>,
     /// How long a write waits for the writer connection. Defaults to 10000.
@@ -47,7 +46,7 @@ impl DatabaseConfig {
         Self::default()
     }
 
-    pub fn key(mut self, key: impl Into<String>) -> Self {
+    pub fn key(mut self, key: impl Into<Key>) -> Self {
         self.key = Some(key.into());
         self
     }
@@ -101,11 +100,9 @@ impl DatabaseConfig {
         effective
     }
 
-    pub(crate) fn connect_options(
-        &self,
-        path: &Path,
-        read_only: bool,
-    ) -> Result<SqliteConnectOptions> {
+    /// A connection to `path`, given the key, if there is one, and then the pragmas.
+    pub(crate) async fn connect(&self, path: &Path, read_only: bool) -> Result<SqliteConnection> {
+        let pragmas = self.pragma_script(read_only)?;
         let mut options = SqliteConnectOptions::new()
             .filename(path)
             .create_if_missing(!read_only)
@@ -114,26 +111,40 @@ impl DatabaseConfig {
             // sqlx keeps a cached statement's columns from its first preparation; after a schema
             // change SQLite re-prepares it with other columns, and sqlx panics reading its rows.
             .statement_cache_capacity(0);
+        if self.key.is_some() {
+            options = options.disable_statement_logging();
+        }
 
-        let defaults = DEFAULT_PRAGMAS
-            .iter()
-            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()));
+        let mut connection = options.connect().await?;
+        if let Some(key) = &self.key {
+            Self::give_key(key, &mut connection).await?;
+        }
+        (&mut connection).execute(sqlx::raw_sql(&pragmas)).await?;
+        Ok(connection)
+    }
 
-        for (name, value) in defaults.chain(self.pragmas.iter().cloned()) {
+    /// The statements that set the pragmas, those the file's form depends on first.
+    fn pragma_script(&self, read_only: bool) -> Result<String> {
+        let mut pragmas = self.effective_pragmas();
+        pragmas.sort_by_key(|(name, _)| !Self::shapes_file(name));
+
+        let mut script = String::new();
+        for (name, value) in pragmas {
             Self::validate_pragma(&name)?;
-            let writer_only = WRITER_ONLY_PRAGMAS
-                .iter()
-                .any(|pragma| name.eq_ignore_ascii_case(pragma));
-            if !(read_only && writer_only) {
-                options = options.pragma(name, value);
+            if !(read_only && WRITER_ONLY_PRAGMAS.contains(&name.as_str())) {
+                script.push_str(&format!("PRAGMA {name} = {value}; "));
             }
         }
+        Ok(script)
+    }
 
-        if let Some(key) = &self.key {
-            options = Self::with_key(options, key)?;
-        }
-
-        Ok(options)
+    /// Whether the pragma `name` counts only before anything is read or `journal_mode` is set.
+    fn shapes_file(name: &str) -> bool {
+        name.starts_with("cipher_")
+            || matches!(
+                name,
+                "kdf_iter" | "page_size" | "locking_mode" | "auto_vacuum"
+            )
     }
 
     fn validate_pragma(name: &str) -> Result<()> {
@@ -153,26 +164,12 @@ impl DatabaseConfig {
     }
 
     #[cfg(feature = "encryption")]
-    fn with_key(options: SqliteConnectOptions, key: &str) -> Result<SqliteConnectOptions> {
-        // sqlx runs `key` before every other PRAGMA, as SQLCipher requires, and logs what it runs.
-        Ok(options
-            .pragma("key", format!("'{}'", key.replace('\'', "''")))
-            .disable_statement_logging())
+    async fn give_key(key: &Key, connection: &mut SqliteConnection) -> Result<()> {
+        key.give_to(connection).await
     }
 
     #[cfg(not(feature = "encryption"))]
-    fn with_key(_options: SqliteConnectOptions, _key: &str) -> Result<SqliteConnectOptions> {
+    async fn give_key(_key: &Key, _connection: &mut SqliteConnection) -> Result<()> {
         Err(Error::EncryptionDisabled)
-    }
-}
-
-impl fmt::Debug for DatabaseConfig {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("DatabaseConfig")
-            .field("key", &self.key.as_ref().map(|_| "<redacted>"))
-            .field("pragmas", &self.pragmas)
-            .field("writer_wait_ms", &self.writer_wait_ms)
-            .field("readers", &self.readers)
-            .finish()
     }
 }

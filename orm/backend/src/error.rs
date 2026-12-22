@@ -52,6 +52,9 @@ pub enum Error {
     #[error("a key needs the plugin's `encryption` feature, which this build does not enable")]
     EncryptionDisabled,
 
+    #[error("SQLCipher did not take the key")]
+    KeyRefused,
+
     #[error("invalid PRAGMA name {0:?}")]
     InvalidPragma(String),
 

@@ -6,6 +6,7 @@ mod config;
 mod database;
 mod databases;
 mod error;
+mod key;
 pub mod migrate;
 pub mod model;
 mod value;
@@ -22,6 +23,7 @@ pub use config::DatabaseConfig;
 pub use database::{Database, WriterGuard};
 pub use databases::Databases;
 pub use error::{Code, Error, Failure, Result};
+pub use key::Key;
 
 use tauri::plugin::TauriPlugin;
 use tauri::webview::PageLoadEvent;

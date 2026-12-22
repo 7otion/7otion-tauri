@@ -208,8 +208,16 @@ use tauri_plugin_7otion_sqlite::{DatabaseConfig, SqliteExt};
 app.sqlite().load("app.sqlite", None, Some(DatabaseConfig::new().key(key))).await?;
 ```
 
-sqlx logs none of an encrypted database's statements, since the first one holds
-the key.
+`key` takes a passphrase, or a raw key of 256 bits as `x'<64 hexadecimal
+digits>'`, which SQLCipher does not stretch. It is held as a `Key`, wiped from
+memory when the database's last `Arc` drops, and handed to SQLCipher itself, not
+as a `PRAGMA`, whose text would leave copies.
+
+A wrong key, a damaged first page and a file that is no database are one error,
+SQLite's code 26. sqlx logs none of an encrypted database's statements.
+
+An OpenSSL built as a static library needs `user32` and `advapi32` on Windows,
+which the crate links.
 
 ## License
 

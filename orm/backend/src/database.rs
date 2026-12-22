@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use serde_json::Value as JsonValue;
 use sqlx::sqlite::SqliteConnection;
-use sqlx::{Column, ConnectOptions, Connection, Either, Executor, Row, Statement};
+use sqlx::{Column, Connection, Either, Executor, Row, Statement};
 use tokio::sync::{Mutex, OwnedMutexGuard, Semaphore, SemaphorePermit};
 use tokio::time::timeout;
 
@@ -78,14 +78,14 @@ impl Database {
         migrations: Option<&Migrations>,
     ) -> Result<Self> {
         // The writer first: it creates the file and puts it in WAL mode, which a reader cannot.
-        let mut writer = config.connect_options(path, false)?.connect().await?;
+        let mut writer = config.connect(path, false).await?;
         if let Some(migrations) = migrations {
             migrations.apply(&mut writer, &id).await?;
         }
 
         let mut readers = Vec::with_capacity(config.reader_count());
         for _ in 0..config.reader_count() {
-            readers.push(config.connect_options(path, true)?.connect().await?);
+            readers.push(config.connect(path, true).await?);
         }
 
         Ok(Self {

@@ -30,6 +30,7 @@ serde_json = { version = "1", features = ["float_roundtrip"] }
 thiserror = "2"
 base64 = "0.22"
 tracing = "0.1"
+zeroize = { version = "1", default-features = false, features = ["alloc"] }
 
 [build-dependencies]
 tauri-plugin = { version = "2.6", features = ["build"] }
