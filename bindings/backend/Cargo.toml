@@ -1,0 +1,36 @@
+[package]
+name = "tauri-7otion-bindings"
+version = "0.1.0"
+description = "TypeScript for a Tauri app's commands, the types they carry and its events, read from the app's Rust source."
+authors = ["Burak Kartal"]
+license = "MIT"
+repository = "https://github.com/7otion/tauri-orm"
+edition = "2024"
+
+[features]
+event = ["dep:tauri", "dep:serde"]
+generate = [
+	"dep:syn",
+	"dep:proc-macro2",
+	"dep:quote",
+	"dep:heck",
+	"dep:thiserror",
+]
+
+[dependencies]
+tauri = { version = "2.11", optional = true, default-features = false }
+serde = { version = "1", optional = true }
+syn = { version = "3", optional = true, default-features = false, features = [
+	"full",
+	"parsing",
+	"printing",
+	"clone-impls",
+] }
+# Line numbers of spans outside a procedural macro.
+proc-macro2 = { version = "1", optional = true, default-features = false, features = [
+	"span-locations",
+] }
+quote = { version = "1", optional = true, default-features = false }
+# The case conversion Tauri's command macro uses for argument keys.
+heck = { version = "0.5", optional = true }
+thiserror = { version = "2", optional = true }

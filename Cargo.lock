@@ -3102,6 +3102,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "tauri-7otion-bindings"
+version = "0.1.0"
+dependencies = [
+ "heck 0.5.0",
+ "proc-macro2",
+ "quote",
+ "serde",
+ "syn 3.0.5",
+ "tauri",
+ "thiserror 2.0.20",
+]
+
+[[package]]
 name = "tauri-build"
 version = "2.6.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"

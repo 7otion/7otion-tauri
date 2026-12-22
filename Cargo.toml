@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "bindings/backend",
     "ipc/backend",
     "localization/backend",
     "orm/backend",

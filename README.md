@@ -35,6 +35,17 @@ nothing of it ships.
 - [`ipc/shim`](ipc/shim): the Vite plugin that installs
   `window.__TAURI_INTERNALS__` in the browser (`@7otion-tauri/ipc`)
 
+## bindings
+
+TypeScript for an app's commands, the types they carry and its events, read
+from its Rust source without annotations. It runs from the app's `build.rs`,
+writes one file per module and the `generate_handler!` list, and stops the
+build with the file and line of anything it cannot translate.
+
+- [`bindings/backend`](bindings/backend): the Rust crate
+  (`tauri-7otion-bindings`), the generator behind the feature `generate` and
+  the typed `Event<T>` behind `event`
+
 ## localization
 
 Translation in TOML language files, with keys typed from the English file,
