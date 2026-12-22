@@ -95,6 +95,8 @@ class Edition extends Model<typeof Edition.schema> {
 		columns: {
 			id: Column.integer().primary().generated(),
 			file: Column.text(),
+			format: Column.text().oneOf(['paper', 'ebook']),
+			pages: Column.integer().oneOf([100, 200]).nullable(),
 		},
 	});
 
@@ -244,6 +246,15 @@ export async function usage(): Promise<void> {
 			.count(tx);
 	});
 	await Edition.query().delete();
+	const edition = new Edition();
+	const format: 'paper' | 'ebook' = edition.format;
+	const editionPages: 100 | 200 | null = edition.pages;
+	edition.draft().format = 'ebook';
+	// @ts-expect-error not one of the listed values
+	edition.draft().format = 'audio';
+	// @ts-expect-error a column's list holds values of its type
+	Column.text().oneOf([1]);
+	void [format, editionPages];
 	Book.registerEvent('delete:before', (_written, _tx, shared) => {
 		// @ts-expect-error nothing was named to be shared
 		shared.titles = [];

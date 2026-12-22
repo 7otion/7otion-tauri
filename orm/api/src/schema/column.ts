@@ -1,4 +1,5 @@
 import type { StoredValue, Value } from '../database/statement';
+import { OrmError } from '../errors';
 import {
 	BooleanCodec,
 	DateCodec,
@@ -37,6 +38,8 @@ interface ColumnFlags {
 	readonly generated: boolean;
 	readonly emptyToNull: boolean;
 	readonly nocase: boolean;
+	/** The only values the column takes; null when any value of its type is. */
+	readonly listed: readonly unknown[] | null;
 }
 
 const NO_FLAGS: ColumnFlags = {
@@ -44,6 +47,7 @@ const NO_FLAGS: ColumnFlags = {
 	generated: false,
 	emptyToNull: false,
 	nocase: false,
+	listed: null,
 };
 
 /** Immutable. `P` marks a key column for the types. */
@@ -60,6 +64,8 @@ export class Column<T = unknown, P extends boolean = boolean, W = T> {
 		private readonly flags: ColumnFlags,
 		/** Set by the table that declares it; codec errors name it. */
 		readonly name = '',
+		/** The model, or the table, that declares it, for errors about its values. */
+		private readonly owner = '',
 	) {}
 
 	/** @internal What a table hands out for a name it does not declare, as a joined or computed column. */
@@ -122,6 +128,16 @@ export class Column<T = unknown, P extends boolean = boolean, W = T> {
 		return new Column(this.codec, { ...this.flags, nocase: true });
 	}
 
+	/**
+	 * Takes only these values, and is typed by them. A row read holding another is refused, and
+	 * so is a write of one. Null passes when the column is nullable.
+	 */
+	oneOf<const V extends readonly NonNullable<T>[]>(
+		values: V,
+	): Column<V[number] | Extract<T, null>, P, V[number] | Extract<W, null>> {
+		return new Column(this.codec, { ...this.flags, listed: [...values] });
+	}
+
 	get isPrimary(): boolean {
 		return this.flags.primary;
 	}
@@ -155,8 +171,8 @@ export class Column<T = unknown, P extends boolean = boolean, W = T> {
 	}
 
 	/** @internal */
-	named(name: string): Column<T, P, W> {
-		return new Column(this.codec, this.flags, name);
+	named(name: string, owner = ''): Column<T, P, W> {
+		return new Column(this.codec, this.flags, name, owner);
 	}
 
 	accept(value: unknown): unknown {
@@ -176,8 +192,22 @@ export class Column<T = unknown, P extends boolean = boolean, W = T> {
 
 	/** @internal */
 	decode(value: StoredValue | undefined): unknown {
-		if (value === null || value === undefined || !this.codec) return value;
-		return this.codec.decode(value, this.name);
+		if (value === null || value === undefined) return value;
+		const decoded = this.codec
+			? this.codec.decode(value, this.name)
+			: value;
+		this.assertListed(decoded, 'holds');
+		return decoded;
+	}
+
+	/** @internal Refuses a value the column does not list; `what` is the verb of the error, as in 'holds'. */
+	assertListed(value: unknown, what: string): void {
+		const { listed } = this.flags;
+		if (!listed || listed.some(taken => this.same(value, taken))) return;
+		throw new OrmError(
+			`[orm] ${this.owner}.${this.name} ${what} ${JSON.stringify(value)}, which is not one of ` +
+				`${listed.map(listedValue => JSON.stringify(listedValue)).join(', ')}.`,
+		);
 	}
 
 	/** @internal A stored value as SQLite's `=` compares it on this column: NOCASE folds A-Z only, so 'É' and 'é' stay apart. */

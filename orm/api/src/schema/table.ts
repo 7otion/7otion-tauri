@@ -33,11 +33,12 @@ export class Table {
 	private readonly declaredReads: (() => readonly object[]) | null;
 	private resolvedReads: readonly object[] | null = null;
 
-	constructor(definition: TableDefinition<any>) {
+	/** `owner` is the model declaring it, which errors about a column's values name. */
+	constructor(definition: TableDefinition<any>, owner = definition.table) {
 		this.name = definition.table;
 		this.columns = new Map(
 			Object.entries(definition.columns as Record<string, Column>).map(
-				([name, column]) => [name, column.named(name)],
+				([name, column]) => [name, column.named(name, owner)],
 			),
 		);
 		this.primaryKey = this.resolvePrimaryKey();
@@ -83,12 +84,16 @@ export class Table {
 			: !this.guardedColumns.has(column);
 	}
 
-	/** Undefined values are left out; an undeclared column, as a joined or computed one is, passes through. */
+	/** For a write. Undefined values are left out; an undeclared column, as a joined or computed one is, passes through. */
 	encode(values: Readonly<Record<string, unknown>>): Values {
 		const row: Record<string, Value> = {};
 		for (const [name, value] of Object.entries(values)) {
 			if (value === undefined) continue;
-			row[name] = this.column(name).encode(value);
+			const column = this.column(name);
+			const encoded = column.encode(value);
+			if (encoded !== null)
+				column.assertListed(value, 'cannot be written as');
+			row[name] = encoded;
 		}
 		return row;
 	}

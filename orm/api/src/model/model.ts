@@ -138,7 +138,7 @@ abstract class BaseModel {
 				`Table ${definition.table}`,
 			);
 		}
-		const table = new Table(definition);
+		const table = new Table(definition, this.name);
 
 		if (this === BaseModel) {
 			throw new OrmError(

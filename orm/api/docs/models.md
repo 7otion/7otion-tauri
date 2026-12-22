@@ -137,11 +137,29 @@ leaves out is not followed.
 | `generated()`   | On the key, the database fills it on insert; on any other column, the database computes it, it is read back after every write, and it cannot be assigned. |
 | `emptyToNull()` | Stores `''` as `NULL`.                                                                                                                                    |
 | `nocase()`      | The column is `COLLATE NOCASE`.                                                                                                                           |
+| `oneOf(values)` | Takes only `values`, and is typed by them.                                                                                                                |
 
 Conversions apply everywhere, including values passed to `where()`.
 
 The ORM does not read collations from the database. If a key column is
 `COLLATE NOCASE`, also mark it `nocase()` so relations match it the same way.
+
+### Listed values
+
+```ts
+export const JOB_KINDS = ['import', 'compress', 'edit'] as const;
+
+kind: Column.text().oneOf(JOB_KINDS), // 'import' | 'compress' | 'edit'
+step: Column.integer().oneOf([1, 2, 3]).nullable(), // 1 | 2 | 3 | null
+```
+
+`Column.text<'a' | 'b'>()` only types the column; `oneOf` also checks it. A row
+read holding another value is refused, and the read rejects with an `OrmError`
+naming the model, the column and the value. Assigning another value is a type
+error, and a write of one that gets past the types (a cast, a mutator's result)
+is refused before its statement is sent. `null` passes where the column is
+nullable, and so does `''` where `emptyToNull()` stores it as null. Dates and
+JSON are compared by what they hold. Values given to `where()` are not checked.
 
 ### Dates
 
