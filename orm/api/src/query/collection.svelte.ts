@@ -1,3 +1,4 @@
+import type { Pause } from '../reactivity/pause.svelte';
 import { Signal } from '../reactivity/signal.svelte';
 import type { Model } from '../model/model';
 import type { ModelClass } from '../model/types';
@@ -218,6 +219,8 @@ export class LiveCollection<M extends Model>
 {
 	/** @internal */
 	released = false;
+	/** @internal */
+	pause: Pause | null = null;
 	private readonly leave: (() => void) | undefined;
 
 	constructor(
@@ -293,8 +296,13 @@ export class LiveCollection<M extends Model>
 		const joined: M[] = [];
 		if (!ask && judge && touched.size > 0) {
 			const judged = LiveCollection.judged(judge, rows, touched, bounded);
-			if (judged === undefined) ask = true;
-			else {
+			// A row that joins has its relations asked for, which waits too while paused.
+			if (
+				judged === undefined ||
+				(judged.joined.length > 0 && this.pause?.holds())
+			) {
+				ask = true;
+			} else {
 				rows = judged.rows;
 				joined.push(...judged.joined);
 			}
@@ -305,7 +313,7 @@ export class LiveCollection<M extends Model>
 			if (this.released) return;
 		}
 
-		if (ask) {
+		if (ask && !this.pause?.holds()) {
 			const fetched = await this.source.fetch();
 			await this.source.complete?.(fetched);
 			if (this.released) return;
@@ -401,7 +409,7 @@ export class LiveCollection<M extends Model>
 
 	/** @internal */
 	async refetch(): Promise<void> {
-		if (this.released) return;
+		if (this.released || this.pause?.holds()) return;
 		const fetched = await this.source.fetch();
 		await this.source.complete?.(fetched);
 		if (this.released || Collection.same(fetched, this.rows)) return;

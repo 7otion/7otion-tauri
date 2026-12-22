@@ -1,10 +1,13 @@
 import { tick, untrack } from 'svelte';
 
 import { Unawaited } from '../errors';
+import { LiveRegistry, type Live } from '../query/live';
 import type { ModelQuery } from '../query/model-query';
+import { Pause } from '../reactivity/pause.svelte';
 
 export interface Releasable {
 	release(): void;
+	pause?: Pause | null;
 }
 
 export abstract class Followed<H extends Releasable> {
@@ -16,10 +19,12 @@ export abstract class Followed<H extends Releasable> {
 	#loading: Promise<unknown> = Promise.resolve();
 	/** The query asked for last; one built again the same is not asked for twice. */
 	#asked: ModelQuery<any, any> | null = null;
+	readonly #pause: Pause | null;
 
 	constructor(build: () => ModelQuery<any, any>, initial: H) {
 		this.#held = initial;
 		this.#settling = Promise.resolve(initial);
+		this.#pause = Pause.of(() => this.catchUp());
 		$effect(() => {
 			const query = build();
 			untrack(() => {
@@ -59,6 +64,15 @@ export abstract class Followed<H extends Releasable> {
 		return untrack(() => this.#held);
 	}
 
+	private catchUp(): void {
+		const held: Releasable & Partial<Live> = this.#held;
+		// What is held before the first load lands follows nothing.
+		if (this.#asked && held.refetch) {
+			const { database } = this.#asked.modelClass;
+			LiveRegistry.of(database).catchUp(held as Live);
+		}
+	}
+
 	/** A result from a load begun earlier than the latest is dropped; the latest wins whatever order they land in. */
 	private load(query: ModelQuery<any, any>): Promise<H> {
 		const sequence = ++this.#sequence;
@@ -92,6 +106,7 @@ export abstract class Followed<H extends Releasable> {
 			return this.#held;
 		}
 		const previous = this.#held;
+		held.pause = this.#pause;
 		this.#held = held;
 		this.#error = null;
 		this.#loaded = true;

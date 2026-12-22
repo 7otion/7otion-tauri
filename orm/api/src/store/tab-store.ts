@@ -9,6 +9,13 @@ import { TabScope } from './tab-scope';
  */
 export abstract class TabStore extends Store {
 	private static constructingIn: TabScope | null = null;
+	/**
+	 * Whether the values this store makes as it is constructed ask nothing after a commit while
+	 * their tab is hidden, and once when it shows. For a store whose queries cost and which
+	 * nothing reads while its tab is hidden. Relations loaded on their rows do not pause: the
+	 * rows are shared, and may be shown elsewhere.
+	 */
+	protected static readonly pausesHidden: boolean = false;
 
 	/** The tab this store lives in. */
 	readonly scope: TabScope;
@@ -39,7 +46,12 @@ export abstract class TabStore extends Store {
 		const previous = TabStore.constructingIn;
 		TabStore.constructingIn = within;
 		try {
-			return Store.held(within.stores, this);
+			const { pausesHidden } = this as unknown as typeof TabStore;
+			return Store.held(
+				within.stores,
+				this,
+				pausesHidden ? within.isShown : null,
+			);
 		} finally {
 			TabStore.constructingIn = previous;
 		}

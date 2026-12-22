@@ -19,8 +19,15 @@ export class TabScope {
 	private ended = false;
 	private readonly forget: () => void;
 
-	/** `namespace` begins the key of every stored value kept by this scope's stores, after the database's. */
-	constructor(readonly namespace = '') {
+	/**
+	 * `namespace` begins the key of every stored value kept by this scope's stores, after the
+	 * database's. `isShown` says whether the tab is in front, from state effects follow; stores
+	 * that pause while hidden go by it.
+	 */
+	constructor(
+		readonly namespace = '',
+		readonly isShown: () => boolean = () => true,
+	) {
 		const database = Model.$default;
 		if (!database?.isOpen) {
 			throw new StoreError(

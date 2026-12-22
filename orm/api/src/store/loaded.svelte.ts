@@ -5,6 +5,7 @@ import type { ModelClass } from '../model/types';
 import type { Decider } from '../query/collection.svelte';
 import { LiveRegistry, type Entry, type Live } from '../query/live';
 import { decides, deciders, type Reading } from '../query/reads';
+import { Pause } from '../reactivity/pause.svelte';
 import { Signal } from '../reactivity/signal.svelte';
 
 export interface LoadedOptions {
@@ -20,9 +21,11 @@ class Writes implements Live {
 	readonly signal = new Signal();
 	readonly modelClass: object;
 	private readonly registries: LiveRegistry[] = [];
+	private readonly pause: Pause | null;
 
 	constructor(private readonly deciders: readonly Decider[]) {
 		this.modelClass = deciders[0]!.modelClass;
+		this.pause = Pause.of(() => this.signal.bump());
 		for (const { modelClass } of deciders) {
 			const registry = LiveRegistry.of(modelClass.database);
 			registry.add(this, modelClass);
@@ -33,11 +36,11 @@ class Writes implements Live {
 
 	async reconcile(entries: readonly Entry[]): Promise<void> {
 		if (entries.some(entry => decides(this.deciders, entry)))
-			this.signal.bump();
+			await this.refetch();
 	}
 
 	async refetch(): Promise<void> {
-		this.signal.bump();
+		if (!this.pause?.holds()) this.signal.bump();
 	}
 
 	release(): void {

@@ -382,3 +382,26 @@ export class Search extends TabStore {
 
 `Search.get()` inside the tab returns that tab's instance. Outside a component,
 pass the scope: `Search.get(scope)`.
+
+Tabs that stay mounted while hidden keep their queries correct, and pay for it
+after every commit. A store whose queries cost, and which nothing reads while
+its tab is hidden, can wait instead: tell the scope when the tab is in front,
+and set `pausesHidden`:
+
+```ts
+const scope = new TabScope('library', () => activeTab.id === tab.id).provide();
+```
+
+```ts
+export class Search extends TabStore {
+	protected static override readonly pausesHidden = true;
+}
+```
+
+While the tab is hidden, its queries, counts and loaded values made in fields
+or the constructor ask nothing after a commit. When the tab shows, those a
+commit concerned ask once.
+
+Relations loaded on the rows with `with()` do not pause. A row is one instance
+wherever it is shown, so another tab may be showing the same `album.songs`, and
+a commit that concerns it still asks for it.

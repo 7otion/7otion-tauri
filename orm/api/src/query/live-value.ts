@@ -1,5 +1,6 @@
 import type { Model } from '../model/model';
 import type { ModelClass } from '../model/types';
+import type { Pause } from '../reactivity/pause.svelte';
 import { Signal } from '../reactivity/signal.svelte';
 import {
 	decidedBy,
@@ -20,6 +21,8 @@ export class LiveValue<T> implements Live {
 	private readonly signal = new Signal();
 	/** @internal */
 	released = false;
+	/** @internal */
+	pause: Pause | null = null;
 	/** A write numbered up to this may be in `held` already, though not yet put right. */
 	private read: number;
 
@@ -80,7 +83,7 @@ export class LiveValue<T> implements Live {
 	}
 
 	async refetch(): Promise<void> {
-		if (this.released) return;
+		if (this.released || this.pause?.holds()) return;
 		const next = await this.source.fetch();
 		if (this.released) return;
 		this.read = LiveRegistry.of(this.modelClass.database).lastBegun;

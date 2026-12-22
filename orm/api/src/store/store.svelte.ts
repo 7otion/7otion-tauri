@@ -1,6 +1,7 @@
 import type { Model } from '../model/model';
 import type { ColumnKey, ColumnsOf, NumericKey } from '../model/types';
 import type { ModelQuery } from '../query/model-query';
+import { Pause } from '../reactivity/pause.svelte';
 import { StoreError } from '../errors';
 import { Aggregate, Count } from './count.svelte';
 import { Loaded, type LoadedOptions } from './loaded.svelte';
@@ -51,10 +52,11 @@ export abstract class Store {
 		return () => Class.get();
 	}
 
-	/** @internal The instance `stores` holds for `Class`, made and kept when there is none. */
+	/** @internal The instance `stores` holds for `Class`, made and kept when there is none; its values pause while `isShown` says false. */
 	protected static held<S extends Store>(
 		stores: Map<StoreClass<Store>, Held>,
 		Class: StoreClass<S>,
+		isShown: (() => boolean) | null = null,
 	): S {
 		const held = stores.get(Class as StoreClass<Store>);
 		if (held) return held.store as S;
@@ -66,7 +68,9 @@ export abstract class Store {
 		try {
 			// A root of its own: the store's effects end with it, and its state is not owned by whoever asked first.
 			end = $effect.root(() => {
-				store = new Class();
+				Pause.during(isShown, () => {
+					store = new Class();
+				});
 			});
 		} finally {
 			Store.constructing = previous;
