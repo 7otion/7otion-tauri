@@ -13,6 +13,8 @@ export abstract class Followed<H extends Releasable> {
 	#sequence = 0;
 	#settling: Promise<H>;
 	#loading: Promise<unknown> = Promise.resolve();
+	/** The query asked for last; one built again the same is not asked for twice. */
+	#asked: ModelQuery<any, any> | null = null;
 
 	constructor(build: () => ModelQuery<any, any>, initial: H) {
 		this.#held = initial;
@@ -20,6 +22,8 @@ export abstract class Followed<H extends Releasable> {
 		$effect(() => {
 			const query = build();
 			untrack(() => {
+				if (this.#asked?.sameAs(query)) return;
+				this.#asked = query;
 				this.#settling = this.load(query);
 			});
 		});
@@ -74,7 +78,11 @@ export abstract class Followed<H extends Releasable> {
 		try {
 			held = await this.fetch(query);
 		} catch (error) {
-			if (sequence === this.#sequence) this.#error = error;
+			if (sequence === this.#sequence) {
+				this.#error = error;
+				// Built the same again, a query that failed is asked for again.
+				this.#asked = null;
+			}
 			return this.#held;
 		}
 		if (sequence !== this.#sequence) {

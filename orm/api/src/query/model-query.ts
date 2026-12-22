@@ -114,6 +114,78 @@ export class ModelQuery<M extends Model, R = any>
 		return this.builder.toStatement();
 	}
 
+	/**
+	 * @internal Whether `other` reads the same rows the same way: the same statement, and the same
+	 * relations to load, a constraint compared by the statement it builds.
+	 */
+	sameAs(other: ModelQuery<any, any>): boolean {
+		if (
+			other.modelClass !== this.modelClass ||
+			other.generation !== this.generation ||
+			!ModelQuery.sameStatement(this.toStatement(), other.toStatement())
+		) {
+			return false;
+		}
+		const paths = [...this.eager.keys()];
+		const others = [...other.eager.keys()];
+		if (paths.length !== others.length) return false;
+		return paths.every(
+			(path, index) =>
+				path === others[index] &&
+				this.sameConstraint(
+					path,
+					this.eager.get(path),
+					other.eager.get(path),
+				),
+		);
+	}
+
+	private sameConstraint(
+		path: string,
+		mine: EagerConstraint | undefined,
+		theirs: EagerConstraint | undefined,
+	): boolean {
+		if (mine === theirs) return true;
+		if (!mine || !theirs) return false;
+		let related: ModelClass<any> | undefined = this.modelClass;
+		for (const name of path.split('.')) {
+			related = related?.relations[name]?.relatedClass?.();
+		}
+		if (!related) return false;
+		try {
+			const base = related.query();
+			const built: unknown = mine(base);
+			const given: unknown = theirs(base);
+			return (
+				built instanceof ModelQuery &&
+				given instanceof ModelQuery &&
+				built.sameAs(given)
+			);
+		} catch {
+			return false;
+		}
+	}
+
+	private static sameStatement(a: Statement, b: Statement): boolean {
+		return (
+			a.sql === b.sql &&
+			a.params.length === b.params.length &&
+			a.params.every((value, index) => {
+				const other = b.params[index]!;
+				if (
+					value instanceof Uint8Array &&
+					other instanceof Uint8Array
+				) {
+					return (
+						value.length === other.length &&
+						value.every((byte, at) => byte === other[at])
+					);
+				}
+				return Object.is(value, other);
+			})
+		);
+	}
+
 	// shape
 
 	/** Adds to what is already selected. */

@@ -95,6 +95,18 @@ await library.files.settled();
 
 A query is iterable, so `{#each library.files as file}` works directly.
 
+A query built again into the same statement, with the same relations to load,
+keeps its collection and asks for nothing. An id list held as an array can be
+read as it is, even when each change makes a new array of the same ids:
+
+```ts
+readonly covers = this.query(() =>
+	Image.query().whereIn('id', this.selected.map(entry => entry.cover_id)),
+);
+```
+
+A constraint on a relation to load is compared by the statement it builds.
+
 A component can also own a query with `new Query(() => …)`; it ends with the
 component.
 

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { flushSync } from 'svelte';
 
+import { Count } from '../../src/store/count.svelte';
 import { Query } from '../../src/store/query.svelte';
 import { Model } from '../../src/model/model';
 import { User } from '../harness/models';
@@ -184,5 +185,100 @@ describe('a query', () => {
 		Model.connect(orm.bed.database());
 		await User.create({ name: 'Cy', active: true });
 		expect(users.names).toBe('Ann');
+	});
+
+	test('built again the same, from a new array of the same values, it keeps its collection and asks for nothing', async () => {
+		await orm.open();
+		const [ann, bob] = await User.createMany([
+			{ name: 'Ann' },
+			{ name: 'Bob' },
+		]);
+		const ids = new State([ann!.id, bob!.id]);
+		const users = query(
+			() =>
+				new Query(() =>
+					User.query()
+						.whereIn('id', ids.value)
+						.with({
+							posts: posts => posts.where('published', true),
+						})
+						.orderBy('name'),
+				),
+		);
+		const held = await users.settled();
+		orm.crate.calls.length = 0;
+
+		ids.value = [ann!.id, bob!.id];
+		await users.settled();
+
+		expect(users.collection).toBe(held);
+		expect(orm.crate.calls).toEqual([]);
+
+		await bob!.update({ name: 'Al' });
+		expect(users.collection.pluck('name')).toEqual(['Al', 'Ann']);
+
+		ids.value = [ann!.id];
+		await users.settled();
+		expect(users.collection.pluck('name')).toEqual(['Ann']);
+	});
+
+	test('relations to load, or a constraint on them, that differ make it load again', async () => {
+		await orm.open();
+		await User.create({ name: 'Ann' });
+		const published = new State(true);
+		const users = query(
+			() =>
+				new Query(() => {
+					const shown = published.value;
+					return User.query().with({
+						posts: posts => posts.where('published', shown),
+					});
+				}),
+		);
+		const held = await users.settled();
+
+		published.value = false;
+		await users.settled();
+
+		expect(users.collection).not.toBe(held);
+	});
+
+	test('a live count built again the same keeps counting without asking', async () => {
+		await orm.open();
+		await User.create({ name: 'Ann', active: true });
+		const active = new State(true);
+		const count = query(
+			() => new Count(() => User.query().where('active', active.value)),
+		);
+		expect(await count.settled()).toBe(1);
+		orm.crate.calls.length = 0;
+
+		active.value = !active.value;
+		active.value = true;
+		await count.settled();
+		expect(orm.crate.calls).toEqual([]);
+
+		await User.create({ name: 'Bob', active: true });
+		expect(count.current).toBe(2);
+	});
+
+	test('a failed load built again the same is asked for again', async () => {
+		await orm.open();
+		const tries = new State(0);
+		const users = query(
+			() =>
+				new Query(() => {
+					void tries.value;
+					return User.query().whereRaw('no_such_column = ?', [1]);
+				}),
+		);
+		await users.settled();
+		orm.crate.calls.length = 0;
+
+		tries.value++;
+		await users.settled();
+
+		expect(orm.crate.calls).toHaveLength(1);
+		expect(users.error).toBeInstanceOf(Error);
 	});
 });
