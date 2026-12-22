@@ -188,6 +188,7 @@ Everything in `7otion-tauri/orm/api/test-kit/` is imported by path:
 | `watch.svelte.ts`  | `Watch` (what markup would show), `State` (a piece of state), `mounted` (a component)                         |
 | `rejection.ts`     | `rejection(promise)`: what a promise rejected with                                                            |
 | `storage.ts`       | `storage`: the `localStorage` in use                                                                          |
+| `unawaited.ts`     | `reported()`: what `Unawaited` was handed in each test, in place of an uncaught error                         |
 
 ```ts
 // tests/store/shelf.test.ts
@@ -227,6 +228,28 @@ SQLite plugin (`run`, `begin`, `commit`, …) fail with `failure` without reachi
 SQLite. A failed `commit` or `rollback`, or a failure whose `transactionEnded`
 is true, rolls the transaction back as the crate would, so the next transaction
 begins at once.
+
+A store's loaded value that fails while nobody awaits it hands the error to
+`Unawaited.report` ([State](state.md)), which by default turns it into an
+unhandled rejection: Bun reports that as an error between tests and fails the
+run. A test that expects such a failure collects it instead:
+
+```ts
+import { reported } from '../../../7otion-tauri/orm/api/test-kit/unawaited';
+
+describe('the shelf offline', () => {
+	const bed = TestBed.use();
+	const errors = reported();
+
+	test('keeps what it showed when a load fails', async () => {
+		// …
+		expect(errors).toHaveLength(1);
+	});
+});
+```
+
+`reported()` registers its hooks where it is called, like `TestBed.use()`: the
+list is emptied before each test, and `Unawaited.report` is put back after it.
 
 The library's own tests, under `test/`, use the same kit; `test/kit/app.test.ts`
 runs one with the example binary.

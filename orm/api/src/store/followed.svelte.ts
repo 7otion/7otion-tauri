@@ -1,5 +1,6 @@
 import { tick, untrack } from 'svelte';
 
+import { Unawaited } from '../errors';
 import type { ModelQuery } from '../query/model-query';
 
 export interface Releasable {
@@ -82,6 +83,7 @@ export abstract class Followed<H extends Releasable> {
 				this.#error = error;
 				// Built the same again, a query that failed is asked for again.
 				this.#asked = null;
+				Unawaited.report(error);
 			}
 			return this.#held;
 		}

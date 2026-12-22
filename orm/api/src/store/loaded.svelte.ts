@@ -1,5 +1,6 @@
 import { tick, untrack } from 'svelte';
 
+import { Unawaited } from '../errors';
 import type { ModelClass } from '../model/types';
 import type { Decider } from '../query/collection.svelte';
 import { LiveRegistry, type Entry, type Live } from '../query/live';
@@ -117,7 +118,9 @@ export class Loaded<T> {
 			this.#current = value;
 			this.#error = null;
 		} catch (error) {
-			if (sequence === this.#sequence) this.#error = error;
+			if (sequence !== this.#sequence) return;
+			this.#error = error;
+			Unawaited.report(error);
 		} finally {
 			if (sequence === this.#sequence) this.#loading = false;
 		}

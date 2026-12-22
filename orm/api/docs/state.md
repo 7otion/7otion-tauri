@@ -217,6 +217,34 @@ Both work together: the value runs again for the state it read and for the
 writes. A component can own one with `new Loaded(load, initial, options)`; it
 ends with the component, and a store's ends with the store.
 
+## When a load fails
+
+A query, a count or aggregate, and a loaded value load by themselves, so no
+caller awaits them. A load that fails keeps what was shown before, holds the
+error in `error` for markup that shows it, and hands it once to
+`Unawaited.report`. `settled()` resolves all the same. By default the error
+becomes a rejection nobody handles, as a failed call nobody awaited would, so
+an app that sets nothing still sees it in the console and in its own
+`unhandledrejection` listener. To show or log it another way, set the hook once
+at startup:
+
+```ts
+import { Unawaited } from '@7otion-tauri/orm';
+
+Unawaited.report = error => toast.error(String(error));
+// Unawaited.uncaught is the default, to go back to.
+```
+
+A run that a later one overtook, or one still out when its owner ended,
+reports nothing: its answer would never be shown. A live value asking again
+by itself, for a commit it was read too early to see, reports the same way.
+One put right after a commit does not: its failure rejects the write that
+committed, as an `AfterCommitError` whose failures name `collections`, so it
+reaches the caller of the write.
+
+In tests, `reported()` from the test kit collects what was handed over in
+place of the default ([Testing](testing.md#4-writing-tests)).
+
 ## Persistence
 
 ```ts

@@ -216,7 +216,8 @@ export class LiveCollection<M extends Model>
 	extends Collection<M>
 	implements Live
 {
-	private released = false;
+	/** @internal */
+	released = false;
 	private readonly leave: (() => void) | undefined;
 
 	constructor(

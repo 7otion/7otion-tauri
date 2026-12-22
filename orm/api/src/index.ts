@@ -20,6 +20,7 @@ export {
 	OrmError,
 	QueryError,
 	TransactionError,
+	Unawaited,
 	type ErrorCode,
 } from './errors';
 

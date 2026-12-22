@@ -200,7 +200,7 @@ export class LiveRelation<R extends Model> implements Live {
 			this.collected.register(live, place, live);
 		}
 		if (seen !== undefined && this.version() !== seen) {
-			void this.registry.turn(() => live.refetch());
+			this.registry.catchUp(live);
 		}
 		return () => {
 			const place = this.places.get(live);

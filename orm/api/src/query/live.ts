@@ -1,6 +1,7 @@
 import type { Database } from '../database/database';
 import type { Changes } from '../model/types';
 import type { Model } from '../model/model';
+import { Unawaited } from '../errors';
 import type { Table } from '../schema/table';
 import { decides, viewDeciders } from './reads';
 
@@ -20,6 +21,8 @@ export interface Live {
 	reconcile(entries: readonly Entry[]): Promise<void>;
 	/** @internal Asks the database again, for a value read before a commit it was not yet registered to see. */
 	refetch(): Promise<void>;
+	/** @internal Released by its owner: what it asks for no longer matters. */
+	readonly released?: boolean;
 }
 
 /** The live values of one database, by the class whose rows decide them, held weakly. */
@@ -43,8 +46,14 @@ export class LiveRegistry {
 	/** Registers `live`, read when `version(live.modelClass)` was `seen`, asking again if a commit was put right meanwhile. */
 	follow(live: Live, seen: number): void {
 		this.add(live);
-		if (this.version(live.modelClass) !== seen)
-			void this.turn(() => live.refetch());
+		if (this.version(live.modelClass) !== seen) this.catchUp(live);
+	}
+
+	/** Asks again for `live` in a turn; nobody awaits it, so a failure goes to `Unawaited`. */
+	catchUp(live: Live): void {
+		this.turn(() => live.refetch()).catch(error => {
+			if (!live.released) Unawaited.report(error);
+		});
 	}
 
 	/**

@@ -75,3 +75,16 @@ export class AfterCommitError extends OrmError {
 
 /** A misuse of the store layer: a store made with `new`, one asked for with no database open, one used after its database closed. */
 export class StoreError extends OrmError {}
+
+/**
+ * Where a failure goes that no caller awaits: a load a store or a live value began by itself.
+ * Set `report` once at startup to show or log it; `uncaught` is the default, to go back to.
+ */
+export class Unawaited {
+	static report: (error: unknown) => void = Unawaited.uncaught;
+
+	/** Leaves `error` as a rejection nobody handles, which reaches the window's `unhandledrejection` listeners. */
+	static uncaught(this: void, error: unknown): void {
+		void Promise.reject(error);
+	}
+}

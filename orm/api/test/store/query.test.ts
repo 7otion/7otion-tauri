@@ -7,10 +7,12 @@ import { Model } from '../../src/model/model';
 import { User } from '../harness/models';
 import { OrmBed } from '../harness/orm';
 import { Users } from '../harness/stores.svelte';
+import { reported } from '../../test-kit/unawaited';
 import { mounted, State, Watch } from '../../test-kit/watch.svelte';
 
 describe('a query', () => {
 	const orm = OrmBed.use();
+	const errors = reported();
 	const made: { unmount(): void }[] = [];
 	const query = <T>(make: () => T): T => {
 		const mount = mounted(make);
@@ -101,6 +103,29 @@ describe('a query', () => {
 		expect(users.rows.length).toBe(0);
 		expect(users.error).toBeInstanceOf(Error);
 		expect(users.loaded).toBe(false);
+		expect(errors).toEqual([users.error]);
+	});
+
+	test('a count whose load fails reports it once, and one ended before it answered reports nothing', async () => {
+		await orm.open();
+		const counted = query(
+			() =>
+				new Count(() =>
+					User.query().whereRaw('no_such_column = ?', [1]),
+				),
+		);
+		await counted.settled();
+		expect(errors).toEqual([counted.error]);
+
+		const ended = mounted(
+			() =>
+				new Count(() =>
+					User.query().whereRaw('no_such_column = ?', [2]),
+				),
+		);
+		ended.unmount();
+		await new Promise(resolve => setTimeout(resolve, 50));
+		expect(errors).toHaveLength(1);
 	});
 
 	test('rebuilt several times while a load runs, it loads the latest build alone after it', async () => {
@@ -280,5 +305,6 @@ describe('a query', () => {
 
 		expect(orm.crate.calls).toHaveLength(1);
 		expect(users.error).toBeInstanceOf(Error);
+		expect(errors).toHaveLength(2);
 	});
 });

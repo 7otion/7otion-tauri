@@ -18,7 +18,8 @@ export interface ValueSource<T> extends Decided {
 
 export class LiveValue<T> implements Live {
 	private readonly signal = new Signal();
-	private released = false;
+	/** @internal */
+	released = false;
 
 	constructor(
 		private readonly source: ValueSource<T>,

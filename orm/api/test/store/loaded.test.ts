@@ -3,6 +3,7 @@ import { flushSync } from 'svelte';
 
 import type { Database } from '../../src/database/database';
 import type { ModelClass } from '../../src/model/types';
+import { Unawaited } from '../../src/errors';
 import { LiveRegistry } from '../../src/query/live';
 import type { Reading } from '../../src/query/reads';
 import { Loaded } from '../../src/store/loaded.svelte';
@@ -11,6 +12,7 @@ import { Post, User } from '../harness/models';
 import { OrmBed } from '../harness/orm';
 import { Census, Named, TabCensus } from '../harness/stores.svelte';
 import { rejection } from '../../test-kit/rejection';
+import { reported } from '../../test-kit/unawaited';
 import { mounted, State } from '../../test-kit/watch.svelte';
 
 /** A promise answered from outside, for a run that lands when the test says. */
@@ -21,6 +23,7 @@ function later<T>(): { promise: Promise<T>; answer(value: T): void } {
 }
 
 describe('a loaded value', () => {
+	const errors = reported();
 	const made: { unmount(): void }[] = [];
 	const loaded = <T>(make: () => Loaded<T>): Loaded<T> => {
 		const mount = mounted(make);
@@ -103,10 +106,92 @@ describe('a loaded value', () => {
 		await value.settled();
 		expect(value.current).toBe(1);
 		expect(value.error).toBeInstanceOf(Error);
+		expect(errors).toEqual([value.error]);
 
 		fail.value = false;
 		await value.settled();
 		expect(value.error).toBeNull();
+		expect(errors).toHaveLength(1);
+	});
+
+	test('a failed run is reported once, and awaiting it hands nothing on twice', async () => {
+		const failure = new Error('no');
+		const value = loaded(
+			() =>
+				new Loaded(async () => {
+					throw failure;
+				}, 0),
+		);
+
+		expect(await value.settled()).toBe(0);
+		await value.settled();
+
+		expect(value.error).toBe(failure);
+		expect(errors).toEqual([failure]);
+	});
+
+	test('a failed run that a later one overtook reports nothing', async () => {
+		const runs: ReturnType<typeof later<number>>[] = [];
+		const fails: ((error: Error) => void)[] = [];
+		const which = new State(0);
+		const value = loaded(
+			() =>
+				new Loaded(() => {
+					void which.value;
+					const run = later<number>();
+					runs.push(run);
+					return new Promise<number>((resolve, reject) => {
+						fails.push(reject);
+						void run.promise.then(resolve);
+					});
+				}, 0),
+		);
+		which.value = 1;
+		flushSync();
+		expect(runs).toHaveLength(2);
+
+		runs[1]!.answer(2);
+		expect(await value.settled()).toBe(2);
+		fails[0]!(new Error('late'));
+		await Promise.resolve();
+
+		expect(value.error).toBeNull();
+		expect(errors).toEqual([]);
+	});
+
+	test('a run that fails after what made it is gone reports nothing', async () => {
+		let fail!: (error: Error) => void;
+		const mount = mounted(
+			() =>
+				new Loaded(
+					() => new Promise<number>((_, reject) => (fail = reject)),
+					0,
+				),
+		);
+
+		mount.unmount();
+		fail(new Error('late'));
+		await Promise.resolve();
+		await Promise.resolve();
+
+		expect(errors).toEqual([]);
+	});
+
+	test('the report can be replaced, and put back', async () => {
+		const seen: unknown[] = [];
+		Unawaited.report = error => void seen.push(error);
+		const value = loaded(
+			() =>
+				new Loaded(async () => {
+					throw new Error('no');
+				}, 0),
+		);
+		await value.settled();
+		expect(seen).toEqual([value.error]);
+		expect(errors).toEqual([]);
+
+		Unawaited.report = Unawaited.uncaught;
+		expect(Unawaited.report).toBe(Unawaited.uncaught);
 	});
 
 	test('once what made it is gone, a run still out never lands', async () => {

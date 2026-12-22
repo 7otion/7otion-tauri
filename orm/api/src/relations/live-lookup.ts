@@ -5,7 +5,8 @@ import { LiveRegistry, type Entry, type Live } from '../query/live';
 
 /** A loaded to-one relation, registered with its database so each commit can put it right. */
 export class LiveLookup<M extends Model> implements Live {
-	private released = false;
+	/** @internal */
+	released = false;
 	private readonly leave: (() => void) | undefined;
 
 	constructor(
