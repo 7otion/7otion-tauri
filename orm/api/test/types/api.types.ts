@@ -222,9 +222,9 @@ export async function usage(): Promise<void> {
 	});
 	Book.registerEvent('save:committed', null);
 	Model.registerEvent('delete:committed', written => void written.length);
-	// @ts-expect-error a :committed handler runs after the transaction and gets no tx
 	Book.registerEvent(
 		'save:committed',
+		// @ts-expect-error a :committed handler runs after the transaction and gets no tx
 		(_written, tx: Transaction) => void tx,
 	);
 	// @ts-expect-error not an event

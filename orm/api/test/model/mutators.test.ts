@@ -165,8 +165,8 @@ export function mutatorsAreTyped(): void {
 			columns: { id: Column.integer().primary(), name: Column.text() },
 		});
 
-		// @ts-expect-error no column named `nmae`
 		static readonly mutators = this.mutate({
+			// @ts-expect-error no column named `nmae`
 			nmae: (value: string) => value,
 		});
 	}
