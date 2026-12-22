@@ -55,13 +55,9 @@ export type EagerConstraints<R> = {
 	) => ModelQuery<any, any>;
 };
 
-export type HasConstraint<R, K extends string> = (
-	query: ModelQuery<ModelAtPath<R, K> & Model, RelationsAtPath<R, K>>,
-) => ModelQuery<any, any>;
-
 /** Immutable: every method returns a new query, so a base query can branch. */
 export class ModelQuery<M extends Model, R = any>
-	extends ModelFilter<M>
+	extends ModelFilter<M, R>
 	implements StatementSource
 {
 	/** @internal A query starts from `Model.query()`. */
@@ -243,12 +239,13 @@ export class ModelQuery<M extends Model, R = any>
 		return this.withBuilder(this.builder.groupBy(...columns));
 	}
 
-	having(group: ModelGroup<M>): this {
+	having(group: ModelGroup<M, R>): this {
 		return this.withBuilder(
 			this.builder.having(
 				conditions =>
-					group(new ModelConditions<M>(this.table, conditions))
-						.untyped,
+					group(
+						new ModelConditions<M, R>(this.modelClass, conditions),
+					).untyped,
 			),
 		);
 	}
@@ -311,66 +308,6 @@ export class ModelQuery<M extends Model, R = any>
 			eager,
 			this.generation,
 		) as this;
-	}
-
-	whereHas<K extends RelationPath<R>>(
-		relation: K,
-		constraint?: HasConstraint<R, K>,
-	): this {
-		return this.has('and', false, relation, constraint);
-	}
-
-	orWhereHas<K extends RelationPath<R>>(
-		relation: K,
-		constraint?: HasConstraint<R, K>,
-	): this {
-		return this.has('or', false, relation, constraint);
-	}
-
-	whereDoesntHave<K extends RelationPath<R>>(
-		relation: K,
-		constraint?: HasConstraint<R, K>,
-	): this {
-		return this.has('and', true, relation, constraint);
-	}
-
-	orWhereDoesntHave<K extends RelationPath<R>>(
-		relation: K,
-		constraint?: HasConstraint<R, K>,
-	): this {
-		return this.has('or', true, relation, constraint);
-	}
-
-	private has(
-		connector: 'and' | 'or',
-		negated: boolean,
-		path: string,
-		constraint: EagerConstraint | undefined,
-	): this {
-		const [name, ...rest] = path.split('.') as [string, ...string[]];
-		const relation = this.modelClass.$relation(name);
-		if (!relation.existence) {
-			throw new OrmError(
-				`[orm] '${name}' is polymorphic, so ${this.modelClass.name} cannot be asked ` +
-					'whether it has one: there is no single related table to look in.',
-			);
-		}
-
-		const beneath = rest.join('.');
-		const inner: EagerConstraint | undefined =
-			rest.length === 0
-				? constraint
-				: query => query.whereHas(beneath, constraint);
-		const { subquery, columns, others } = relation.existence(name, inner);
-		return this.withConditions(
-			this.conditions.exists(
-				connector,
-				negated,
-				subquery,
-				columns,
-				others,
-			),
-		);
 	}
 
 	// reads

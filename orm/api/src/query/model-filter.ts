@@ -1,14 +1,22 @@
 import type { Value } from '../database/statement';
-import { QueryError } from '../errors';
+import { OrmError, QueryError } from '../errors';
 import type { Model } from '../model/model';
 import type {
 	ColumnRef,
 	ColumnsOf,
+	ModelClass,
 	PrimaryKeyOf,
 	ValueOf,
 } from '../model/types';
+import type {
+	ModelAtPath,
+	RelationPath,
+	RelationsAtPath,
+} from '../relations/paths';
+import type { EagerConstraint } from '../relations/relation';
 import type { Table } from '../schema/table';
 import type { CompareOperator, Conditions, WhereArgs } from '../sql/conditions';
+import type { ModelQuery } from './model-query';
 import { rawReads, type RawOptions } from './reads';
 
 /** Operators that compare with null, as IS and IS NOT. */
@@ -22,17 +30,22 @@ type Matching = 'LIKE' | 'NOT LIKE';
 
 type Pattern = Matching | Lowercase<Matching>;
 
-export type ModelGroup<M extends Model> = (
-	conditions: ModelConditions<M>,
-) => ModelConditions<M>;
+export type ModelGroup<M extends Model, R = any> = (
+	conditions: ModelConditions<M, R>,
+) => ModelConditions<M, R>;
+
+export type HasConstraint<R, K extends string> = (
+	query: ModelQuery<ModelAtPath<R, K> & Model, RelationsAtPath<R, K>>,
+) => ModelQuery<any, any>;
 
 /** Each value is compared as its column stores it. Immutable: every method returns a new object. */
-export abstract class ModelFilter<M extends Model> {
+export abstract class ModelFilter<M extends Model, R = any> {
+	protected abstract readonly modelClass: ModelClass<M>;
 	protected abstract readonly table: Table;
 	protected abstract get conditions(): Conditions;
 	protected abstract withConditions(conditions: Conditions): this;
 
-	where(group: ModelGroup<M>): this;
+	where(group: ModelGroup<M, R>): this;
 	where<K extends ColumnRef<M>>(column: K, value: ValueOf<M, K>): this;
 	where<K extends ColumnRef<M>>(
 		column: K,
@@ -53,7 +66,7 @@ export abstract class ModelFilter<M extends Model> {
 		return this.withConditions(this.conditions.where(...this.stored(args)));
 	}
 
-	orWhere(group: ModelGroup<M>): this;
+	orWhere(group: ModelGroup<M, R>): this;
 	orWhere<K extends ColumnRef<M>>(column: K, value: ValueOf<M, K>): this;
 	orWhere<K extends ColumnRef<M>>(
 		column: K,
@@ -76,7 +89,7 @@ export abstract class ModelFilter<M extends Model> {
 		);
 	}
 
-	whereNot(group: ModelGroup<M>): this;
+	whereNot(group: ModelGroup<M, R>): this;
 	whereNot<K extends ColumnRef<M>>(column: K, value: ValueOf<M, K>): this;
 	whereNot<K extends ColumnRef<M>>(
 		column: K,
@@ -99,7 +112,7 @@ export abstract class ModelFilter<M extends Model> {
 		);
 	}
 
-	orWhereNot(group: ModelGroup<M>): this;
+	orWhereNot(group: ModelGroup<M, R>): this;
 	orWhereNot<K extends ColumnRef<M>>(column: K, value: ValueOf<M, K>): this;
 	orWhereNot<K extends ColumnRef<M>>(
 		column: K,
@@ -187,6 +200,34 @@ export abstract class ModelFilter<M extends Model> {
 		);
 	}
 
+	whereHas<K extends RelationPath<R>>(
+		relation: K,
+		constraint?: HasConstraint<R, K>,
+	): this {
+		return this.has('and', false, relation, constraint);
+	}
+
+	orWhereHas<K extends RelationPath<R>>(
+		relation: K,
+		constraint?: HasConstraint<R, K>,
+	): this {
+		return this.has('or', false, relation, constraint);
+	}
+
+	whereDoesntHave<K extends RelationPath<R>>(
+		relation: K,
+		constraint?: HasConstraint<R, K>,
+	): this {
+		return this.has('and', true, relation, constraint);
+	}
+
+	orWhereDoesntHave<K extends RelationPath<R>>(
+		relation: K,
+		constraint?: HasConstraint<R, K>,
+	): this {
+		return this.has('or', true, relation, constraint);
+	}
+
 	/** A composite key takes its values in declaration order. */
 	whereKey(primaryKey: PrimaryKeyOf<M>): this {
 		const columns = this.table.primaryKey.columns;
@@ -244,6 +285,38 @@ export abstract class ModelFilter<M extends Model> {
 		);
 	}
 
+	private has(
+		connector: 'and' | 'or',
+		negated: boolean,
+		path: string,
+		constraint: EagerConstraint | undefined,
+	): this {
+		const [name, ...rest] = path.split('.') as [string, ...string[]];
+		const relation = this.modelClass.$relation(name);
+		if (!relation.existence) {
+			throw new OrmError(
+				`[orm] '${name}' is polymorphic, so ${this.modelClass.name} cannot be asked ` +
+					'whether it has one: there is no single related table to look in.',
+			);
+		}
+
+		const beneath = rest.join('.');
+		const inner: EagerConstraint | undefined =
+			rest.length === 0
+				? constraint
+				: query => query.whereHas(beneath, constraint);
+		const { subquery, columns, others } = relation.existence(name, inner);
+		return this.withConditions(
+			this.conditions.exists(
+				connector,
+				negated,
+				subquery,
+				columns,
+				others,
+			),
+		);
+	}
+
 	/** A null in the list is tested for apart; IN alone never matches one. */
 	private inList(
 		connector: 'and' | 'or',
@@ -282,11 +355,12 @@ export abstract class ModelFilter<M extends Model> {
 
 	private stored(args: unknown[]): WhereArgs {
 		if (args.length === 1) {
-			const group = args[0] as ModelGroup<M>;
+			const group = args[0] as ModelGroup<M, R>;
 			return [
 				conditions =>
-					group(new ModelConditions<M>(this.table, conditions))
-						.untyped,
+					group(
+						new ModelConditions<M, R>(this.modelClass, conditions),
+					).untyped,
 			];
 		}
 
@@ -323,12 +397,20 @@ export abstract class ModelFilter<M extends Model> {
 	}
 }
 
-export class ModelConditions<M extends Model> extends ModelFilter<M> {
+export class ModelConditions<M extends Model, R = any> extends ModelFilter<
+	M,
+	R
+> {
+	/** @internal */
 	constructor(
-		protected readonly table: Table,
+		protected readonly modelClass: ModelClass<M>,
 		readonly untyped: Conditions,
 	) {
 		super();
+	}
+
+	protected get table(): Table {
+		return this.modelClass.table;
 	}
 
 	protected get conditions(): Conditions {
@@ -336,6 +418,6 @@ export class ModelConditions<M extends Model> extends ModelFilter<M> {
 	}
 
 	protected withConditions(conditions: Conditions): this {
-		return new ModelConditions<M>(this.table, conditions) as this;
+		return new ModelConditions<M, R>(this.modelClass, conditions) as this;
 	}
 }

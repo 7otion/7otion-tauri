@@ -347,6 +347,18 @@ export async function usage(): Promise<void> {
 	Book.query().whereRaw('lower(title) = ?', ['x'], { reads: ['titel'] });
 	// @ts-expect-error a raw order names columns of the query's own model
 	Book.query().orderByRaw('length(name)', [], { reads: ['name'] });
+	Book.query().where(group =>
+		group
+			.where('in_print', false)
+			.orWhereHas('chapters', chapters => chapters.where('number', 1))
+			.orWhere(inner => inner.whereDoesntHave('author.books')),
+	);
+	// @ts-expect-error a group's relation paths are the model's own
+	Book.query().where(group => group.whereHas('nope'));
+	Book.query().where(group =>
+		// @ts-expect-error a group's related query is typed by the relation
+		group.whereHas('author', a => a.where('title', 'x')),
+	);
 	// @ts-expect-error a query starts from Model.query(), never from a constructor
 	void new ModelQuery();
 

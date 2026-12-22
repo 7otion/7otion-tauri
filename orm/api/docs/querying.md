@@ -119,6 +119,23 @@ query
 // WHERE active = ? AND (role = ? OR age > ?)
 ```
 
+A group takes every condition the query takes, `whereHas`, `orWhereHas`,
+`whereDoesntHave` and `orWhereDoesntHave` among them, and groups nest:
+
+```ts
+User.query()
+	.where('active', true)
+	.where(group =>
+		group
+			.whereHas('posts', posts => posts.where('published', true))
+			.orWhere('role', 'admin'),
+	);
+// WHERE active = ? AND (EXISTS (SELECT 1 FROM posts WHERE …) OR role = ?)
+```
+
+The `EXISTS` is the one the query itself writes, and a live query, count or
+sum follows the related table just as it does there.
+
 ### By a related table
 
 ```ts
@@ -128,7 +145,8 @@ User.query().whereDoesntHave('posts');
 User.query().whereHas('posts.comments');
 ```
 
-`orWhereHas` and `orWhereDoesntHave` exist too. Not supported for `morphTo`.
+`orWhereHas` and `orWhereDoesntHave` exist too, and all four work inside a group
+([Groups](#groups)). Not supported for `morphTo`.
 
 ## Selecting, ordering, joins
 
