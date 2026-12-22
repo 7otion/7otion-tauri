@@ -153,6 +153,8 @@ export class Settlement {
 			const written = this.entries.splice(0);
 			const entries = written.map(shared);
 			entries.push(...this.strays.splice(0));
+			const map = IdentityMap.of(this.database);
+			for (const { model, at } of written) map.settled(model, at);
 
 			for (const entry of entries) {
 				const signals = entry.model.$signals;
@@ -188,31 +190,30 @@ export class Settlement {
 
 	/**
 	 * The shared instance standing for a transaction's own, found by the key the row had before,
-	 * made when nobody holds one; a deleted row nobody held is told by a detached copy.
+	 * made when nobody holds one; a deleted row nobody held is told by a detached copy. The key
+	 * may be another row's by now, so the map is asked for what it held when the write landed.
 	 */
 	private adoptShared(entry: Entry): Entry {
 		const { model } = entry;
 		const modelClass = model.constructor as ModelClass;
 		const map = IdentityMap.of(this.database);
 		const signature = model.$attributes.persistedKeySignature();
+		const heldUnder = (key: string | null): Model | undefined =>
+			key === null ? undefined : map.heldAt(modelClass, key, entry.at);
 
 		if (!model.$scope) {
 			// A read made outside the transaction while it ran may have left another instance for the row.
 			const other =
-				entry.kind === 'deleted' && signature !== null
-					? map.get(modelClass, signature)
-					: undefined;
+				entry.kind === 'deleted' ? heldUnder(signature) : undefined;
 			if (other && other !== model) {
 				Settlement.retire(other, signature);
-				this.strays.push({ ...entry, model: other });
+				this.strays.push({ ...entry, model: other, isStray: true });
 			}
 			return entry;
 		}
 
 		const before = Settlement.signatureBefore(entry);
-		let shared =
-			(before === null ? undefined : map.get(modelClass, before)) ??
-			(signature === null ? undefined : map.get(modelClass, signature));
+		let shared = heldUnder(before) ?? heldUnder(signature);
 
 		if (entry.kind === 'deleted') {
 			if (shared) {
@@ -224,17 +225,18 @@ export class Settlement {
 			return { ...entry, model: copy };
 		}
 
+		const isTaken =
+			signature !== null &&
+			map.get(modelClass, signature) !== heldUnder(signature);
 		if (!shared) {
 			shared = new modelClass();
 			shared.$attributes.accept(model.$attributes.all());
-			shared.$exists = true;
-			map.register(shared);
 		} else {
-			const held = shared.$attributes.persistedKeySignature();
+			map.forget(shared, shared.$attributes.persistedKeySignature());
 			shared.$attributes.refreshed(model.$attributes.all());
-			shared.$exists = true;
-			map.moved(shared, held);
 		}
+		shared.$exists = true;
+		if (!isTaken) map.register(shared);
 		return { ...entry, model: shared };
 	}
 

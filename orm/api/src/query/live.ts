@@ -12,6 +12,10 @@ export interface Entry {
 	model: Model;
 	kind: WriteKind;
 	changes: Changes<any>;
+	/** `Attributes.now()` when the write landed. */
+	at: number;
+	/** A second instance of a deleted row, which another entry tells of already. */
+	isStray?: boolean;
 }
 
 /** A held value put right after each commit that touched rows of `modelClass`. */

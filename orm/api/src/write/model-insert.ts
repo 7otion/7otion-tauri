@@ -172,7 +172,8 @@ export class ModelInsert<M extends Model> {
 			model.$attributes.written(sent[index]!, supplied, tx);
 			model.$exists = true;
 			// Inserted, the model is its row's instance.
-			IdentityMap.holding(model).register(model);
+			const giveBack = IdentityMap.holding(model).take(model);
+			tx?.onRollback(giveBack);
 			model.$edited(model.$attributes.shownChangedSince(before));
 			// What the database filled in, a generated id above all, is written too.
 			return {

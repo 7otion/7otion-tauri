@@ -62,6 +62,7 @@ export class LiveValue<T> implements Live {
 				continue;
 			}
 			if (entry.model.constructor !== source.modelClass) continue;
+			if (entry.isStray) continue;
 			if (entry.kind === 'updated') {
 				if (
 					Object.keys(entry.changes).some(column =>

@@ -140,7 +140,15 @@ export class ModelUpdate<M extends Model> {
 			// Marks as saved what the statement carried. A column the app assigned while it
 			// was running was not carried, so it stays unsaved.
 			model.$attributes.written(sent, supplied, lifecycle.tx);
-			if (rekeyed) IdentityMap.holding(model).moved(model, before);
+			if (
+				rekeyed &&
+				model.$attributes.persistedKeySignature() !== before
+			) {
+				const map = IdentityMap.holding(model);
+				map.forget(model, before);
+				const giveBack = map.take(model);
+				lifecycle.tx?.onRollback(giveBack);
+			}
 			model.$edited(model.$attributes.shownChangedSince(shown));
 			return { model, changes };
 		});

@@ -9,7 +9,7 @@ import {
 	type CommitHandler,
 	type EventVerb,
 } from '../events/events';
-import type { Checkpoint } from '../model/attributes';
+import { Attributes, type Checkpoint } from '../model/attributes';
 import type { Model } from '../model/model';
 import type { Changes, ModelClass, Written } from '../model/types';
 import type { Entry, WriteKind } from '../query/live';
@@ -197,10 +197,12 @@ export class WriteLifecycle<M extends Model> {
 			({ model, changes }) => [model, changes] as const,
 		);
 		const { kind } = this;
+		const at = Attributes.now();
 		const entries: Entry[] = landed.map(({ model, changes }) => ({
 			model,
 			kind,
 			changes,
+			at,
 		}));
 		this.recorded.push(...entries);
 		this.settlement.record(entries);
