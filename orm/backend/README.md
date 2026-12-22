@@ -136,6 +136,20 @@ Changes SQLite can't do in place are done by rebuilding the table.
 To add a required column to a table that already has rows, add it as nullable,
 fill it with `execute`, then `change` it to `required()`.
 
+### Text whatever its case
+
+```rust
+schema.create("files", |table| {
+    table.id();
+    table.text("address").nocase().unique();
+});
+```
+
+`nocase()` makes the column `COLLATE NOCASE`: `=`, `IN`, sorting, its indexes
+and its uniqueness take `A` and `a` as one, for A-Z only. Its model marks the
+column [`nocase()`](../api/docs/models.md#columns) too. The schema check does
+not compare collations.
+
 ### Generated columns
 
 ```rust

@@ -130,6 +130,7 @@ impl Generated {
 pub struct Column {
     pub(crate) name: String,
     pub(crate) kind: Type,
+    pub(crate) nocase: bool,
     pub(crate) nullable: bool,
     pub(crate) default: Option<DefaultValue>,
     pub(crate) unique: bool,
@@ -142,6 +143,7 @@ impl Column {
         Self {
             name: name.to_owned(),
             kind,
+            nocase: false,
             nullable: false,
             default: None,
             unique: false,
@@ -157,6 +159,13 @@ impl Column {
 
     pub fn generated_stored(&mut self, expression: &str) -> &mut Self {
         self.generated = Some(Generated::new(expression, true));
+        self
+    }
+
+    /// `COLLATE NOCASE`: compared, sorted, indexed and kept unique whatever the case of A-Z. Its
+    /// model says `nocase()` too.
+    pub fn nocase(&mut self) -> &mut Self {
+        self.nocase = true;
         self
     }
 
@@ -192,6 +201,7 @@ impl Column {
     pub(crate) fn same_definition(&self, other: &Column) -> bool {
         self.name == other.name
             && self.kind == other.kind
+            && self.nocase == other.nocase
             && self.nullable == other.nullable
             && self.default == other.default
             && self.references == other.references
@@ -201,6 +211,9 @@ impl Column {
     /// `referenced_key` is the key column of the table `references` names.
     pub(crate) fn sql(&self, referenced_key: Option<&str>) -> String {
         let mut sql = format!("{} {}", quote(&self.name), self.kind.sql());
+        if self.nocase {
+            sql.push_str(" COLLATE NOCASE");
+        }
         if !self.nullable {
             sql.push_str(" NOT NULL");
         }
