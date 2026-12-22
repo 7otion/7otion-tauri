@@ -1,5 +1,5 @@
 use super::blueprint::{Blueprint, Step};
-use super::column::{Column, DefaultValue};
+use super::column::{Column, DefaultValue, Type};
 use super::quote;
 use super::table::{Declared, Index, Table, Tables, View, Views};
 
@@ -122,6 +122,14 @@ impl Schema {
         }
         for column in &created.columns {
             self.check_column(&created, column);
+            if column.never_reused
+                && !(created.primary == [column.name.clone()] && column.kind == Type::Integer)
+            {
+                self.fail(format!(
+                    "column {} of {table} is never reused, which only an integer primary key can be",
+                    column.name
+                ));
+            }
         }
 
         self.statements
@@ -384,6 +392,15 @@ impl Schema {
             quote(&temporary),
             quote(name)
         ));
+        if physical.never_reuses_keys() {
+            // The copied rows count up to the highest of them alone.
+            self.push(format!(
+                "DELETE FROM sqlite_sequence WHERE name = '{temporary}'"
+            ));
+            self.push(format!(
+                "INSERT INTO sqlite_sequence (name, seq) SELECT '{temporary}', seq FROM sqlite_sequence WHERE name = '{name}'"
+            ));
+        }
         self.push(format!("DROP TABLE {}", quote(name)));
         self.push(format!(
             "ALTER TABLE {} RENAME TO {}",

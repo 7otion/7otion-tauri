@@ -136,6 +136,19 @@ Changes SQLite can't do in place are done by rebuilding the table.
 To add a required column to a table that already has rows, add it as nullable,
 fill it with `execute`, then `change` it to `required()`.
 
+### Ids given once
+
+```rust
+schema.create("jobs", |table| {
+    table.id().never_reused();
+});
+```
+
+SQLite gives the id of a deleted row to the next new one when it was the
+highest. `never_reused()` makes the key `AUTOINCREMENT`, so an id that is kept
+outside the database never comes to mean another row. The schema check does
+not look for it.
+
 ### Text whatever its case
 
 ```rust

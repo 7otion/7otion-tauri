@@ -124,6 +124,10 @@ impl Table {
         indexes
     }
 
+    pub(crate) fn never_reuses_keys(&self) -> bool {
+        self.columns.iter().any(|column| column.never_reused)
+    }
+
     /// `CREATE TABLE`, under `name` so a rebuild can make the new table beside the old.
     pub(crate) fn create_sql(&self, name: &str, tables: &Tables) -> String {
         let mut lines: Vec<String> = self
@@ -131,8 +135,11 @@ impl Table {
             .iter()
             .map(|column| column.sql(self.referenced_key(column, tables)))
             .collect();
-        let primary: Vec<String> = self.primary.iter().map(|column| quote(column)).collect();
-        lines.push(format!("PRIMARY KEY ({})", primary.join(", ")));
+        // SQLite takes AUTOINCREMENT on the column alone, which is then the key already.
+        if !self.never_reuses_keys() {
+            let primary: Vec<String> = self.primary.iter().map(|column| quote(column)).collect();
+            lines.push(format!("PRIMARY KEY ({})", primary.join(", ")));
+        }
         format!(
             "CREATE TABLE {} (\n    {}\n) STRICT",
             quote(name),

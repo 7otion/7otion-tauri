@@ -136,6 +136,7 @@ pub struct Column {
     pub(crate) unique: bool,
     pub(crate) references: Option<String>,
     pub(crate) generated: Option<Generated>,
+    pub(crate) never_reused: bool,
 }
 
 impl Column {
@@ -149,6 +150,7 @@ impl Column {
             unique: false,
             references: None,
             generated: None,
+            never_reused: false,
         }
     }
 
@@ -166,6 +168,13 @@ impl Column {
     /// model says `nocase()` too.
     pub fn nocase(&mut self) -> &mut Self {
         self.nocase = true;
+        self
+    }
+
+    /// `AUTOINCREMENT`, for `id()`: the number of a deleted row is not given to a new one, which
+    /// it is otherwise when the deleted row had the highest.
+    pub fn never_reused(&mut self) -> &mut Self {
+        self.never_reused = true;
         self
     }
 
@@ -206,6 +215,7 @@ impl Column {
             && self.default == other.default
             && self.references == other.references
             && self.generated == other.generated
+            && self.never_reused == other.never_reused
     }
 
     /// `referenced_key` is the key column of the table `references` names.
@@ -216,6 +226,9 @@ impl Column {
         }
         if !self.nullable {
             sql.push_str(" NOT NULL");
+        }
+        if self.never_reused {
+            sql.push_str(" PRIMARY KEY AUTOINCREMENT");
         }
         if let Some(default) = &self.default {
             sql.push_str(" DEFAULT ");
