@@ -23,6 +23,8 @@ export class LoadedRelations {
 	private readonly related = new Map<string, unknown>();
 	/** The to-one values kept right after each commit, by relation. */
 	private readonly lookups = new Map<string, LiveLookup<any>>();
+	/** For a list read in a transaction, the live one it replaced, which holds its rows once that commits. */
+	private readonly standing = new WeakMap<object, LiveCollection<Model>>();
 
 	/** The loads on their way, by path: a second call for one joins it. */
 	private readonly promises = new Map<string, Promise<unknown>>();
@@ -76,6 +78,24 @@ export class LoadedRelations {
 		const followed: Source<any> | undefined = live
 			? { ...source, complete: rows => this.loadBeneath(name, rows) }
 			: undefined;
+		const before: Held = {
+			had: this.related.has(name),
+			value: this.related.get(name),
+			lookup: this.lookups.get(name),
+		};
+		// A list handed out goes on as the relation's, so what shows it follows every later load.
+		const standing = Array.isArray(value)
+			? this.standingOf(before.value)
+			: undefined;
+		if (standing && followed && !tx) {
+			standing.renew(followed, value as Model[]);
+			if (before.value === standing) return;
+			LoadedRelations.release(before);
+			this.related.set(name, standing);
+			this.model.$signals.pointed(name);
+			return;
+		}
+
 		const held = Array.isArray(value)
 			? followed
 				? new LiveCollection(followed, value)
@@ -88,11 +108,6 @@ export class LoadedRelations {
 					)
 				: undefined;
 
-		const before: Held = {
-			had: this.related.has(name),
-			value: this.related.get(name),
-			lookup: this.lookups.get(name),
-		};
 		this.related.set(name, held);
 		if (lookup) this.lookups.set(name, lookup);
 		else this.lookups.delete(name);
@@ -105,6 +120,7 @@ export class LoadedRelations {
 			LoadedRelations.release(before);
 			return;
 		}
+		if (standing) this.standing.set(held as object, standing);
 		// Put back only while this is still what is held: a newer value is not undone.
 		tx.onRollback(() => {
 			if (this.related.get(name) !== held) return;
@@ -120,13 +136,36 @@ export class LoadedRelations {
 			}
 		});
 		tx.onCommit(`${this.modelClass().name}.${name}`, async () => {
-			if (this.related.get(name) !== before.value)
+			const now = this.related.get(name);
+			if (now === held && standing) {
+				LoadedRelations.release({ had: true, value: held, lookup });
+				if (followed)
+					standing.renew(followed, (held as Collection<Model>).rows);
+				this.related.set(name, standing);
+				this.model.$signals.pointed(name);
+			}
+			if (now === before.value) {
+				if (this.lookups.get(name) !== before.lookup)
+					before.lookup?.release();
+			} else if (
+				before.value !== standing ||
+				(now !== held && this.standingOf(now) !== standing)
+			) {
 				LoadedRelations.release(before);
-			else if (this.lookups.get(name) !== before.lookup)
-				before.lookup?.release();
-			if (!live && this.related.get(name) === held)
-				await this.pointAgain([name]);
+			}
+			if (!live && now === held) await this.pointAgain([name]);
 		});
+	}
+
+	/** The live list `value` is, or stands in for until its transaction commits. */
+	private standingOf(value: unknown): LiveCollection<Model> | undefined {
+		const list =
+			value instanceof Collection
+				? (this.standing.get(value) ?? value)
+				: undefined;
+		return list instanceof LiveCollection && !list.released
+			? list
+			: undefined;
 	}
 
 	/** A load already on its way is from before, so its result is dropped. */

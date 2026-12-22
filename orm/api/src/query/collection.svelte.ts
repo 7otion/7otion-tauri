@@ -223,10 +223,10 @@ export class LiveCollection<M extends Model>
 	released = false;
 	/** @internal */
 	pause: Pause | null = null;
-	private readonly leave: (() => void) | undefined;
+	private leave: (() => void) | undefined;
 
 	constructor(
-		private readonly source: Source<M>,
+		private source: Source<M>,
 		rows: readonly M[],
 	) {
 		super(rows);
@@ -252,6 +252,14 @@ export class LiveCollection<M extends Model>
 		this.leave?.();
 	}
 
+	/** @internal Goes on as the list of `rows`, read again through `source`, for whoever holds it. */
+	renew(source: Source<M>, rows: readonly M[]): void {
+		this.leave?.();
+		this.source = source;
+		if (!Collection.same(rows, this.rows)) this.replace(rows);
+		this.leave = source.follow?.(this, source.seen);
+	}
+
 	/**
 	 * @internal A deleted row leaves at once. A created row, a deciding column changed, or under a
 	 * limit any delete, asks again; another change to a member leaves the list as it is.
@@ -259,14 +267,15 @@ export class LiveCollection<M extends Model>
 	async reconcile(entries: readonly Entry[]): Promise<void> {
 		if (this.released) return;
 
-		const { judge, bounded, shifts } = this.source;
+		const { source } = this;
+		const { judge, bounded, shifts } = source;
 		let ask = false;
 		let rows = this.rows;
 		const deleted = new Set<Model>();
 		const touched = new Set<M>();
 		for (const entry of entries) {
-			if (decidedElsewhere(this.source, entry)) ask = true;
-			if (entry.model.constructor !== this.source.modelClass) continue;
+			if (decidedElsewhere(source, entry)) ask = true;
+			if (entry.model.constructor !== source.modelClass) continue;
 			const row = entry.model as M;
 			if (entry.kind === 'deleted') {
 				deleted.add(row);
@@ -283,7 +292,7 @@ export class LiveCollection<M extends Model>
 			if (
 				entry.kind === 'created' ||
 				Object.keys(entry.changes).some(column =>
-					decidedBy(this.source, column),
+					decidedBy(source, column),
 				)
 			) {
 				if (judge && !(shifts && entry.kind === 'updated'))
@@ -313,13 +322,13 @@ export class LiveCollection<M extends Model>
 
 		if (!ask && joined.length > 0) {
 			await judge!.load(joined);
-			if (this.released) return;
+			if (this.released || this.source !== source) return;
 		}
 
 		if (ask && !this.pause?.holds()) {
-			const fetched = await this.source.fetch();
-			await this.source.complete?.(fetched);
-			if (this.released) return;
+			const fetched = await source.fetch();
+			await source.complete?.(fetched);
+			if (this.released || this.source !== source) return;
 			rows = Collection.same(fetched, this.rows) ? this.rows : fetched;
 		}
 		if (rows !== this.rows) this.replace(rows);
@@ -413,9 +422,10 @@ export class LiveCollection<M extends Model>
 	/** @internal */
 	async refetch(): Promise<void> {
 		if (this.released || this.pause?.holds()) return;
-		const fetched = await this.source.fetch();
-		await this.source.complete?.(fetched);
-		if (this.released || Collection.same(fetched, this.rows)) return;
-		this.replace(fetched);
+		const { source } = this;
+		const fetched = await source.fetch();
+		await source.complete?.(fetched);
+		if (this.released || this.source !== source) return;
+		if (!Collection.same(fetched, this.rows)) this.replace(fetched);
 	}
 }

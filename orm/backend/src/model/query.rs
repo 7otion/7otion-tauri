@@ -14,6 +14,18 @@ enum Condition {
     Null(String, bool),
 }
 
+impl Condition {
+    /// No value equals or differs from NULL in SQL, so a null value is asked about with `IS`.
+    fn compare(column: &str, operator: &'static str, value: SqlValue) -> Self {
+        let column = column.to_owned();
+        match (operator, value) {
+            ("=", SqlValue::Null) => Self::Null(column, true),
+            ("<>", SqlValue::Null) => Self::Null(column, false),
+            (operator, value) => Self::Compare(column, operator, value),
+        }
+    }
+}
+
 pub struct Query<M> {
     conditions: Vec<Condition>,
     order: Vec<(String, &'static str)>,
@@ -118,18 +130,19 @@ impl<M: Model> Query<M> {
         }
     }
 
+    /// Every matching row; refused under a limit or offset, which SQLite's DELETE does not take.
     pub async fn delete(self, db: &impl Executor) -> Result<u64> {
+        if self.limit.is_some() || self.offset.is_some() {
+            return Err(Error::LimitedDelete { table: M::TABLE });
+        }
         let (filter, params) = self.filter()?;
         let sql = format!("DELETE FROM {}{filter}", quote(M::TABLE));
         db.execute(&sql, params).await
     }
 
     fn compare(mut self, column: &str, operator: &'static str, value: impl Field) -> Self {
-        self.conditions.push(Condition::Compare(
-            column.to_owned(),
-            operator,
-            value.to_sql(),
-        ));
+        self.conditions
+            .push(Condition::compare(column, operator, value.to_sql()));
         self
     }
 
@@ -256,11 +269,9 @@ pub async fn update_or_create<M: Model>(
 async fn found_or_created<M: Model>(db: &impl Executor, find: Values, set: Values) -> Result<M> {
     let mut query = Query::<M>::new();
     for (column, value) in &find {
-        let column = (*column).to_owned();
-        query.conditions.push(match value {
-            SqlValue::Null => Condition::Null(column, true),
-            value => Condition::Compare(column, "=", value.clone()),
-        });
+        query
+            .conditions
+            .push(Condition::compare(column, "=", value.clone()));
     }
     if let Some(model) = query.first(db).await? {
         return update(&model, db, set).await;

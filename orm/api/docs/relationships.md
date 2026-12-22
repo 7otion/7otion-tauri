@@ -96,6 +96,9 @@ In a component:
 {/await}
 ```
 
+The list stays the relation's own: it follows every write, and shows what a
+later load of the relation brings.
+
 ## Changing a relation
 
 Relations are read-only. Change the foreign key instead:

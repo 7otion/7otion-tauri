@@ -62,7 +62,8 @@ sqlx::query("DELETE FROM sessions").execute(&mut *writer).await?;
 Keep it short.
 
 `db.back_up("copy.sqlite").await?` writes the database as it stands to a new
-file through SQLite's `VACUUM INTO`, on a reader, so writes go on meanwhile.
+file through SQLite's `VACUUM INTO`, on a reader, so writes go on meanwhile. A
+relative path here is relative to the process's working directory.
 
 If Rust opens a file that JavaScript also uses, pass the same migration set name
 on both sides. Call `app.sqlite().release(db.id())` when Rust is done with it.
@@ -174,8 +175,8 @@ read before the migration commits, and one that cannot be read rolls it back.
 
 - Pending migrations run in a single transaction; if one fails, nothing is
   applied.
-- A file with migrations the app doesn't know about, or that was changed by
-  hand, is refused.
+- A file with migrations the app doesn't know about, that was changed by hand,
+  or that is another app's, is refused, and no migration is applied to it.
 - Invalid migrations (e.g. a foreign key to a missing table) panic at startup.
 
 ## Encryption

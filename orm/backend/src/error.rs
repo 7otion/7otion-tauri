@@ -83,6 +83,12 @@ pub enum Error {
     #[error("{table} has no column {column}")]
     UnknownColumn { table: &'static str, column: String },
 
+    #[error(
+        "a {table} query with a limit or offset cannot delete: read its rows with all, \
+         then give them to delete_many"
+    )]
+    LimitedDelete { table: &'static str },
+
     #[error("{table} no longer has the row this model was read from")]
     RowGone { table: &'static str },
 
@@ -167,8 +173,9 @@ impl Error {
             | Self::NotFinite(_)
             | Self::FieldType { .. }
             | Self::ScriptPlaceholder => Code::Value,
-            Self::UnknownColumn { .. } => Code::Misuse,
-            Self::UnknownHandle(_)
+            Self::UnknownColumn { .. }
+            | Self::LimitedDelete { .. }
+            | Self::UnknownHandle(_)
             | Self::UnknownTransaction(_)
             | Self::Closed(_)
             | Self::LeftOpen

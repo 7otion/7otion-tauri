@@ -10,6 +10,7 @@ import type { Model } from '../model/model';
 import type { ModelClass } from '../model/types';
 import type { ModelQuery } from '../query/model-query';
 import { Column } from '../schema/column';
+import { Chunks } from '../sql/chunks';
 import { BelongsTo } from './belongs-to';
 import { MorphTo } from './morph-to';
 import type { OnDelete } from './on-delete';
@@ -114,14 +115,18 @@ export class DeleteRules {
 		return rules;
 	}
 
-	static rowsOf(
+	static async rowsOf(
 		rule: DeleteRule,
 		parentClass: ModelClass<any>,
 		parents: readonly Model[],
 		tx: Transaction,
 	): Promise<Model[]> {
-		const keys = DeleteRules.keysOf(rule, parentClass, parents);
-		if (keys.length === 0) return Promise.resolve([]);
+		const keys = DeleteRules.keysOf(
+			rule,
+			parentClass,
+			await DeleteRules.pointedAt(rule, parentClass, parents, tx),
+		);
+		if (keys.length === 0) return [];
 		let query: ModelQuery<Model> = rule.childClass.query();
 		if (rule.typeColumn !== null) {
 			query = query.whereAnyOf([rule.typeColumn], [[rule.typeValue]]);
@@ -266,19 +271,50 @@ export class DeleteRules {
 		return [];
 	}
 
-	private static keysOf(
+	/** Each parent's values in the columns the rule points at, read here for a parent selected without them. */
+	private static async pointedAt(
 		rule: DeleteRule,
 		parentClass: ModelClass<any>,
 		parents: readonly Model[],
+		tx: Transaction,
+	): Promise<unknown[][]> {
+		const { table } = parentClass;
+		const primary = table.primaryKey.columns;
+		const held: unknown[][] = [];
+		const unread: unknown[][] = [];
+		for (const { $attributes } of parents) {
+			const values = rule.parentColumns.map(column =>
+				$attributes.get(column),
+			);
+			if (values.includes(undefined))
+				unread.push($attributes.persistedKey());
+			else held.push(values);
+		}
+
+		for (const chunk of Chunks.of(unread, primary.length)) {
+			const rows = await parentClass
+				.query()
+				.select(...([...primary, ...rule.parentColumns] as never[]))
+				.whereAnyOf(primary, chunk)
+				.rows(tx);
+			for (const row of rows) {
+				const read = table.decode(row);
+				held.push(rule.parentColumns.map(column => read[column]));
+			}
+		}
+		return held;
+	}
+
+	private static keysOf(
+		rule: DeleteRule,
+		parentClass: ModelClass<any>,
+		pointedAt: readonly (readonly unknown[])[],
 	): unknown[][] {
 		const parentTable = parentClass.table;
 		const childTable = rule.childClass.table;
 		const seen = new Set<string>();
 		const keys: unknown[][] = [];
-		for (const parent of parents) {
-			const values = rule.parentColumns.map(column =>
-				parent.$attributes.get(column),
-			);
+		for (const values of pointedAt) {
 			if (parentTable.signature(rule.parentColumns, values) === null)
 				continue;
 			const translated = rule.columns.map((column, index) =>

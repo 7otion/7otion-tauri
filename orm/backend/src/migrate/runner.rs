@@ -45,9 +45,13 @@ impl Migrations {
                     .execute(sqlx::raw_sql("PRAGMA foreign_keys = ON"))
                     .await?;
             }
-            ran?;
+            return ran;
         }
+        self.matches(connection, database).await
+    }
 
+    /// Checks that the file holds what the migrations make, and nothing else.
+    async fn matches(&self, connection: &mut SqliteConnection, database: &str) -> Result<()> {
         self.verify(connection, database).await?;
         self.verify_views(connection, database).await
     }
@@ -134,6 +138,8 @@ impl Migrations {
             });
         }
 
+        // Before the commit, so a file that is not the app's is left without its tables.
+        self.matches(connection, database).await?;
         (&mut *connection).execute(sqlx::raw_sql("COMMIT")).await?;
         Ok(())
     }
