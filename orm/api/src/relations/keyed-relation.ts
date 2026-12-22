@@ -96,10 +96,7 @@ export abstract class KeyedRelation<
 		name: string,
 		constraint: EagerConstraint | undefined,
 	): readonly Decider[] {
-		return this.shaped(
-			name,
-			constraint,
-		).builder.conditions.others() as Decider[];
+		return this.shaped(name, constraint).builder.others() as Decider[];
 	}
 
 	version(name: string, constraint?: EagerConstraint): number {

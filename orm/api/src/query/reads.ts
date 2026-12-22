@@ -1,6 +1,7 @@
 import type { Model } from '../model/model';
 import type { ColumnKey, ModelClass, ModelRef } from '../model/types';
 import type { Table } from '../schema/table';
+import type { RawReads } from '../sql/conditions';
 import type { Decider } from './collection.svelte';
 import type { Entry } from './live';
 
@@ -12,6 +13,25 @@ export interface Reading<M extends Model = Model> {
 
 /** One entry of `reads`: a model, every column of it, or a model with the columns that decide. */
 export type Read = (abstract new () => object) | Reading<any>;
+
+/** What a raw fragment of a query on `M` reads: its own columns by name, other models as in `reads`. */
+export interface RawOptions<M extends Model> {
+	reads: readonly (ColumnKey<M> | Read)[];
+}
+
+/** `reads` of a raw fragment, split into the query's own columns and the other tables. */
+export function rawReads(
+	options: RawOptions<any> | undefined,
+): RawReads | undefined {
+	if (!options) return undefined;
+	const columns: string[] = [];
+	const others: Read[] = [];
+	for (const read of options.reads) {
+		if (typeof read === 'string') columns.push(read);
+		else others.push(read);
+	}
+	return { columns, others: deciders(others) };
+}
 
 const expanded = new WeakMap<object, readonly Decider[]>();
 

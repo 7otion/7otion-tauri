@@ -338,6 +338,15 @@ export async function usage(): Promise<void> {
 		query.where('in_print', true);
 	// @ts-expect-error a helper generic over R keeps the relation paths checked
 	cheap(Book.query()).with('nope');
+	Book.query()
+		.whereRaw('lower(title) = ?', ['x'], {
+			reads: ['title', Author.reading('name'), Shelved],
+		})
+		.orderByRaw('length(title)', [], { reads: ['title'] });
+	// @ts-expect-error a raw fragment names columns of the query's own model
+	Book.query().whereRaw('lower(title) = ?', ['x'], { reads: ['titel'] });
+	// @ts-expect-error a raw order names columns of the query's own model
+	Book.query().orderByRaw('length(name)', [], { reads: ['name'] });
 	// @ts-expect-error a query starts from Model.query(), never from a constructor
 	void new ModelQuery();
 

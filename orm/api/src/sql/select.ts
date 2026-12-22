@@ -5,6 +5,7 @@ import {
 	type CellReader,
 	type CompareOperator,
 	type ConditionGroup,
+	type RawReads,
 	type Truth,
 } from './conditions';
 import { Filtered } from './filtered';
@@ -41,7 +42,7 @@ interface Join {
 
 type Order =
 	| { kind: 'column'; column: string; direction: 'asc' | 'desc' }
-	| { kind: 'raw'; sql: string; params: readonly Value[] };
+	| { kind: 'raw'; sql: string; params: readonly Value[]; reads?: RawReads };
 
 interface SelectParts {
 	table: string;
@@ -170,13 +171,16 @@ export class SelectBuilder extends Filtered implements StatementSource {
 		});
 	}
 
-	orderByRaw(sql: string, params: readonly Value[] = []): this {
-		return this.with({
-			orderBy: [
-				...this.parts.orderBy,
-				{ kind: 'raw', sql, params: [...params] },
-			],
-		});
+	/** Without `reads`, a live value cannot tell which columns the fragment reads, and asks again after any write to its table. */
+	orderByRaw(
+		sql: string,
+		params: readonly Value[] = [],
+		reads?: RawReads,
+	): this {
+		const order: Order = reads
+			? { kind: 'raw', sql, params: [...params], reads }
+			: { kind: 'raw', sql, params: [...params] };
+		return this.with({ orderBy: [...this.parts.orderBy, order] });
 	}
 
 	unordered(): this {
@@ -225,17 +229,28 @@ export class SelectBuilder extends Filtered implements StatementSource {
 		return this.parts.limit !== null || this.parts.offset !== null;
 	}
 
-	/** @internal Columns whose change can change which rows match or their order; null when a join, group or raw SQL hides them. */
+	/** @internal Columns whose change can change which rows match or their order; null when a join, a group or raw SQL that names no reads hides them. */
 	decidingColumns(): string[] | null {
 		const where = this.filterColumns();
 		if (where === null) return null;
 
 		const order: string[] = [];
 		for (const entry of this.parts.orderBy) {
-			if (entry.kind === 'raw') return null;
-			order.push(entry.column);
+			if (entry.kind === 'column') order.push(entry.column);
+			else if (entry.reads) order.push(...entry.reads.columns);
+			else return null;
 		}
 		return [...where, ...order];
+	}
+
+	/** @internal The other tables, and their deciding columns, that the conditions and the order read. */
+	others(): object[] {
+		return [
+			...this.parts.where.others(),
+			...this.parts.orderBy.flatMap(entry =>
+				entry.kind === 'raw' ? [...(entry.reads?.others ?? [])] : [],
+			),
+		];
 	}
 
 	filterColumns(): string[] | null {

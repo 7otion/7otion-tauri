@@ -47,6 +47,7 @@ import { Hydrator } from './hydrator';
 import { LiveRegistry } from './live';
 import { LiveValue, type ValueSource } from './live-value';
 import { ModelConditions, ModelFilter, type ModelGroup } from './model-filter';
+import { rawReads, type RawOptions } from './reads';
 
 export type EagerConstraints<R> = {
 	[K in RelationPath<R>]?: (
@@ -260,8 +261,15 @@ export class ModelQuery<M extends Model, R = any>
 		return this.withBuilder(this.builder.orderBy(column, direction));
 	}
 
-	orderByRaw(sql: string, params: readonly Value[] = []): this {
-		return this.withBuilder(this.builder.orderByRaw(sql, params));
+	/** `reads` names what the fragment reads, so a live query asks again only when that changes. */
+	orderByRaw(
+		sql: string,
+		params: readonly Value[] = [],
+		options?: RawOptions<M>,
+	): this {
+		return this.withBuilder(
+			this.builder.orderByRaw(sql, params, rawReads(options)),
+		);
 	}
 
 	limit(limit: number | null): this {
@@ -454,7 +462,7 @@ export class ModelQuery<M extends Model, R = any>
 	}
 
 	private also(): Decider[] {
-		return this.builder.conditions.others() as Decider[];
+		return this.builder.others() as Decider[];
 	}
 
 	private judge(): Judge<M> {

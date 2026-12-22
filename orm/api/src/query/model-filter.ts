@@ -9,6 +9,7 @@ import type {
 } from '../model/types';
 import type { Table } from '../schema/table';
 import type { CompareOperator, Conditions, WhereArgs } from '../sql/conditions';
+import { rawReads, type RawOptions } from './reads';
 
 /** Operators that compare with null, as IS and IS NOT. */
 type Equality = '=' | '!=' | '<>';
@@ -165,12 +166,25 @@ export abstract class ModelFilter<M extends Model> {
 		return this.withConditions(this.conditions.orWhereNotNull(column));
 	}
 
-	whereRaw(sql: string, params: readonly Value[] = []): this {
-		return this.withConditions(this.conditions.whereRaw(sql, params));
+	/** `reads` names what the fragment reads, so a live value asks again only when that changes. */
+	whereRaw(
+		sql: string,
+		params: readonly Value[] = [],
+		options?: RawOptions<M>,
+	): this {
+		return this.withConditions(
+			this.conditions.whereRaw(sql, params, rawReads(options)),
+		);
 	}
 
-	orWhereRaw(sql: string, params: readonly Value[] = []): this {
-		return this.withConditions(this.conditions.orWhereRaw(sql, params));
+	orWhereRaw(
+		sql: string,
+		params: readonly Value[] = [],
+		options?: RawOptions<M>,
+	): this {
+		return this.withConditions(
+			this.conditions.orWhereRaw(sql, params, rawReads(options)),
+		);
 	}
 
 	/** A composite key takes its values in declaration order. */

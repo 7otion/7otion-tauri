@@ -43,7 +43,7 @@ type Condition =
 			tuples: readonly (readonly Value[])[];
 	  }
 	| { kind: 'null'; column: string; negated: boolean }
-	| { kind: 'raw'; sql: string; params: readonly Value[] }
+	| { kind: 'raw'; sql: string; params: readonly Value[]; reads?: RawReads }
 	| {
 			kind: 'exists';
 			subquery: Subquery;
@@ -51,6 +51,12 @@ type Condition =
 			others: readonly object[];
 	  }
 	| { kind: 'group'; conditions: Conditions };
+
+/** What a raw fragment reads: columns of the query's own table, and other tables with theirs. */
+export interface RawReads {
+	columns: readonly string[];
+	others: readonly object[];
+}
 
 export interface Subquery {
 	write(writer: SqlWriter): string;
@@ -81,7 +87,7 @@ export class Conditions {
 		return this.clauses.length === 0;
 	}
 
-	/** @internal Every column these conditions compare; null when raw SQL hides some. */
+	/** @internal Every column these conditions compare; null when raw SQL that names no reads hides some. */
 	columns(): string[] | null {
 		const columns: string[] = [];
 		for (const { condition } of this.clauses) {
@@ -102,7 +108,9 @@ export class Conditions {
 					break;
 				}
 				case 'raw':
-					return null;
+					if (!condition.reads) return null;
+					columns.push(...condition.reads.columns);
+					break;
 			}
 		}
 		return columns;
@@ -111,6 +119,8 @@ export class Conditions {
 	others(): object[] {
 		return this.clauses.flatMap(({ condition }) => {
 			if (condition.kind === 'exists') return [...condition.others];
+			if (condition.kind === 'raw')
+				return [...(condition.reads?.others ?? [])];
 			return condition.kind === 'group'
 				? condition.conditions.others()
 				: [];
@@ -199,16 +209,31 @@ export class Conditions {
 		return this.add('or', false, { kind: 'null', column, negated: true });
 	}
 
-	whereRaw(sql: string, params: readonly Value[] = []): Conditions {
-		return this.add('and', false, {
-			kind: 'raw',
-			sql,
-			params: [...params],
-		});
+	/** Without `reads`, a live value cannot tell which columns the fragment reads, and asks again after any write to its table. */
+	whereRaw(
+		sql: string,
+		params: readonly Value[] = [],
+		reads?: RawReads,
+	): Conditions {
+		return this.add('and', false, Conditions.raw(sql, params, reads));
 	}
 
-	orWhereRaw(sql: string, params: readonly Value[] = []): Conditions {
-		return this.add('or', false, { kind: 'raw', sql, params: [...params] });
+	orWhereRaw(
+		sql: string,
+		params: readonly Value[] = [],
+		reads?: RawReads,
+	): Conditions {
+		return this.add('or', false, Conditions.raw(sql, params, reads));
+	}
+
+	private static raw(
+		sql: string,
+		params: readonly Value[],
+		reads: RawReads | undefined,
+	): Condition {
+		return reads
+			? { kind: 'raw', sql, params: [...params], reads }
+			: { kind: 'raw', sql, params: [...params] };
 	}
 
 	/** '' when nothing restricts, as with only empty groups. */

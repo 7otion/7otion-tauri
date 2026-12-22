@@ -1,5 +1,5 @@
 import type { Value } from '../database/statement';
-import type { Conditions, WhereArgs } from './conditions';
+import type { Conditions, RawReads, WhereArgs } from './conditions';
 
 /** Immutable: each method returns a new builder. */
 export abstract class Filtered {
@@ -72,11 +72,23 @@ export abstract class Filtered {
 	}
 
 	/** SQL passed through untouched. Never build it from user input. */
-	whereRaw(sql: string, params: readonly Value[] = []): this {
-		return this.withConditions(this.conditions.whereRaw(sql, params));
+	whereRaw(
+		sql: string,
+		params: readonly Value[] = [],
+		reads?: RawReads,
+	): this {
+		return this.withConditions(
+			this.conditions.whereRaw(sql, params, reads),
+		);
 	}
 
-	orWhereRaw(sql: string, params: readonly Value[] = []): this {
-		return this.withConditions(this.conditions.orWhereRaw(sql, params));
+	orWhereRaw(
+		sql: string,
+		params: readonly Value[] = [],
+		reads?: RawReads,
+	): this {
+		return this.withConditions(
+			this.conditions.orWhereRaw(sql, params, reads),
+		);
 	}
 }

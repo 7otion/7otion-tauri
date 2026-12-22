@@ -203,6 +203,29 @@ query.orderByRaw('CASE WHEN pinned THEN 0 ELSE 1 END');
 
 Always bind values with `?`; never build raw SQL from user input.
 
+The library cannot read a fragment, so a live query, count or sum holding a
+`whereRaw` or an `orderByRaw` asks again after every write to its table, and
+does not follow another table the fragment reads at all. Name what the fragment
+reads, and it follows exactly that: the query's own columns by name, other
+models as `reads` takes them, alone or with their columns
+([State](state.md#loaded-values)):
+
+```ts
+query.whereRaw('lower(name) = ?', ['ann'], { reads: ['name'] });
+query.orderByRaw('length(title) DESC', [], { reads: ['title'] });
+User.query().whereRaw(
+	'EXISTS (SELECT 1 FROM posts WHERE posts.user_id = users.id AND posts.published)',
+	[],
+	{ reads: ['id', Post.reading('user_id', 'published')] },
+);
+```
+
+An update that changes none of the columns named is passed over; created and
+deleted rows are followed as before, since the fragment cannot be judged in
+memory. The column names are checked against the model. `selectRaw` decides no
+row of a live query, and `havingRaw` belongs to a grouped query, read with
+`rows()`, so neither takes `reads`.
+
 ## Inside a transaction
 
 Pass the handle to the final call:
