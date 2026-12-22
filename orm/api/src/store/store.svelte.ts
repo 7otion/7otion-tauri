@@ -3,6 +3,7 @@ import type { ColumnKey, ColumnsOf, NumericKey } from '../model/types';
 import type { ModelQuery } from '../query/model-query';
 import { StoreError } from '../errors';
 import { Aggregate, Count } from './count.svelte';
+import { Loaded, type LoadedOptions } from './loaded.svelte';
 import { Query } from './query.svelte';
 import { Stored, type StoredOptions } from './stored.svelte';
 
@@ -160,6 +161,16 @@ export abstract class Store {
 			query => query.liveMax(column),
 			null,
 		);
+	}
+
+	/** What `load` answers, run again when the state it read before its first `await` changes, and after writes to the models of `options.reads`. */
+	protected loaded<T>(
+		load: () => Promise<T>,
+		initial: T,
+		options?: LoadedOptions,
+	): Loaded<T> {
+		this.assertLives();
+		return new Loaded(load, initial, options);
 	}
 
 	/** A value kept in `Stored.backend`, `localStorage` unless the app set another. */

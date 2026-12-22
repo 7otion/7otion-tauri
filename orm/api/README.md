@@ -20,8 +20,9 @@ It is built for that one setup and is not database-agnostic.
   never wait for writes.
 - **Svelte reactivity.** `{post.title}` updates when that column changes,
   `bind:value={draft.title}` edits it.
-- **Stores.** Classes using `$state` and `$derived`, with live queries and
-  persisted values, scoped to the app, the open database, or a tab.
+- **Stores.** Classes using `$state` and `$derived`, with live queries, async
+  values that run again after writes to the models they name, and persisted
+  values, scoped to the app, the open database, or a tab.
 - **No dependencies** besides Svelte and `@tauri-apps/api`.
 
 ## Install

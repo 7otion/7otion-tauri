@@ -129,3 +129,38 @@ export class TabBreaks extends TabStore {
 		});
 	}
 }
+
+/** Counts the users of one name, as an async value that follows the name. */
+export class Named extends ConnectionStore {
+	name = $state('Ann');
+	readonly count = this.loaded(async () => {
+		const name = this.name;
+		return User.query().where('name', name).count();
+	}, 0);
+}
+
+/** Counts the users, run again after every write to users. */
+export class Census extends ConnectionStore {
+	runs = 0;
+	readonly users = this.loaded(
+		async () => {
+			this.runs++;
+			return User.query().count();
+		},
+		0,
+		{ reads: () => [User] },
+	);
+}
+
+/** Counts the users for one tab, run again after every write to users. */
+export class TabCensus extends TabStore {
+	runs = 0;
+	readonly users = this.loaded(
+		async () => {
+			this.runs++;
+			return User.query().count();
+		},
+		0,
+		{ reads: () => [User] },
+	);
+}

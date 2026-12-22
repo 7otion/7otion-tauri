@@ -79,6 +79,15 @@ export class LiveRegistry {
 		this.collected.register(live, { refs, ref });
 	}
 
+	/** Stops putting `live` right, under every class it was added for. */
+	remove(live: Live): void {
+		for (const refs of this.held.values()) {
+			for (const ref of refs) {
+				if (ref.deref() === live) refs.delete(ref);
+			}
+		}
+	}
+
 	/** Puts every value the classes of `entries` decide right; one that fails keeps none of the others from it. Returns the failures. */
 	async reconcile(entries: readonly Entry[]): Promise<unknown[]> {
 		const failures: unknown[] = [];

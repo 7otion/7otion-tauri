@@ -40,17 +40,18 @@ Stores are never created with `new`. `Library.get()` creates one on first call
 and returns the same one afterwards. Actions are plain methods. A store can use
 another one with `Other.get()`.
 
-| field                                | what it is                     |
-| ------------------------------------ | ------------------------------ |
-| `$state(initial)`                    | a value you write              |
-| `$derived(expression)`               | a value computed from others   |
-| `this.stored(key, initial)`          | a value kept across runs       |
-| `this.query(() => Model.query()…)`   | a live query                   |
-| `this.counted(() => Model.query()…)` | a live row count               |
-| `this.summed(() => …, 'column')`     | a live sum                     |
-| `this.averaged(() => …, 'column')`   | a live average, null when none |
-| `this.minimum(() => …, 'column')`    | a live smallest value or null  |
-| `this.maximum(() => …, 'column')`    | a live largest value or null   |
+| field                                 | what it is                     |
+| ------------------------------------- | ------------------------------ |
+| `$state(initial)`                     | a value you write              |
+| `$derived(expression)`                | a value computed from others   |
+| `this.stored(key, initial)`           | a value kept across runs       |
+| `this.query(() => Model.query()…)`    | a live query                   |
+| `this.counted(() => Model.query()…)`  | a live row count               |
+| `this.summed(() => …, 'column')`      | a live sum                     |
+| `this.averaged(() => …, 'column')`    | a live average, null when none |
+| `this.minimum(() => …, 'column')`     | a live smallest value or null  |
+| `this.maximum(() => …, 'column')`     | a live largest value or null   |
+| `this.loaded(async () => …, initial)` | what an async function answers |
 
 ### Two stores that use each other
 
@@ -136,6 +137,61 @@ class Library extends ConnectionStore {
 	readonly pages = $derived(Math.ceil(this.total.current / this.#perPage));
 }
 ```
+
+## Loaded values
+
+`this.loaded(load, initial)` holds what an async function answers, for what a
+query cannot give: rows read with `rows()`, a file the app measures, several
+reads put together. It runs when the store is made, and again when state it read
+**before its first `await`** changes; what it reads after that is not followed.
+A run that a later one overtook never lands, whichever answers first.
+
+```ts
+class Report extends ConnectionStore {
+	folder = $state<number | null>(null);
+
+	readonly sizes = this.loaded(async () => {
+		const folder = this.folder; // followed
+		if (folder === null) return [];
+		return File.query()
+			.where('folder_id', folder)
+			.select('kind')
+			.selectRaw('SUM(size) AS bytes')
+			.groupBy('kind')
+			.rows<{ kind: string; bytes: number }>();
+	}, []);
+}
+```
+
+```ts
+report.sizes.current; // [] until the first run answers
+report.sizes.loading; // true while the latest run is out
+report.sizes.error; // what the latest run rejected with, or null
+await report.sizes.settled();
+```
+
+To follow more state, read it before the first `await`. To run again after
+writes, name the models in `reads`: every commit that inserted, updated or
+deleted rows of one of them runs it once more, however many rows it wrote and
+whichever way it wrote them. A rolled-back transaction runs nothing. A model
+over a view stands for the tables its own `reads` names.
+
+```ts
+readonly counts = this.loaded(
+	async () =>
+		Entry.query()
+			.select('type_id')
+			.selectRaw('COUNT(*) AS entries')
+			.groupBy('type_id')
+			.rows<{ type_id: number; entries: number }>(),
+	[],
+	{ reads: () => [Entry] },
+);
+```
+
+Both work together: the value runs again for the state it read and for the
+writes. A component can own one with `new Loaded(load, initial, options)`; it
+ends with the component, and a store's ends with the store.
 
 ## Persistence
 

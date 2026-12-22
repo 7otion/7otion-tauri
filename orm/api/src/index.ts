@@ -62,6 +62,7 @@ export type { RelationMember } from './write/relation-writer';
 export { StoreError } from './errors';
 export { Query } from './store/query.svelte';
 export { Aggregate, Count } from './store/count.svelte';
+export { Loaded, type LoadedOptions } from './store/loaded.svelte';
 export { ConnectionStore } from './store/connection-store';
 export { TabScope } from './store/tab-scope';
 export { TabStore } from './store/tab-store';

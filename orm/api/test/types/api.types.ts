@@ -337,6 +337,13 @@ import {
 class Shelf extends ConnectionStore {
 	readonly books = this.query(() => Book.query().orderBy('title'));
 	readonly view = this.stored<'grid' | 'list'>('view', 'grid');
+	readonly sizes = this.loaded(async () => Book.query().count(), 0, {
+		reads: () => [Book, Author],
+	});
+	readonly wrong = this.loaded(async () => 0, 0, {
+		// @ts-expect-error reads names models, nothing else
+		reads: () => [Money],
+	});
 	rename(title: string): Promise<void> {
 		return Promise.resolve(void title);
 	}
