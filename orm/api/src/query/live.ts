@@ -35,6 +35,10 @@ export class LiveRegistry {
 	}>(({ refs, ref }) => void refs.delete(ref));
 	/** The last turn taken, which the next waits for. */
 	private last: Promise<unknown> = Promise.resolve();
+	/** The shared reads not yet over, which the next turn waits for. */
+	private readonly reads = new Set<Promise<void>>();
+	/** The values the next catch-up asks again for. */
+	private readonly behind = new Set<Live>();
 	/** Per class, how many commits touching its rows have been put right. */
 	private readonly commits = new Map<object, number>();
 	/** How many writes have begun; a write's number is the count when it began. */
@@ -61,24 +65,48 @@ export class LiveRegistry {
 		if (this.version(live.modelClass) !== seen) this.catchUp(live);
 	}
 
-	/** Asks again for `live` in a turn; nobody awaits it, so a failure goes to `Unawaited`. */
+	/** Asks again for `live` in the next turn, with every other behind by then; nobody awaits it, so a failure goes to `Unawaited`. */
 	catchUp(live: Live): void {
-		this.turn(() => live.refetch()).catch(error => {
-			if (!live.released) Unawaited.report(error);
+		this.behind.add(live);
+		if (this.behind.size > 1) return;
+		void this.turn(async () => {
+			const behind = [...this.behind];
+			this.behind.clear();
+			const failures = await LiveRegistry.settled(
+				behind.map(live => [live, () => live.refetch()]),
+			);
+			for (const failure of failures) Unawaited.report(failure);
 		});
 	}
 
 	/**
-	 * Runs `work` after every turn taken before it: commits are put right one at a time, and a
-	 * new live value is read and registered between two. `work` runs no code of the app's.
+	 * Runs `work` alone, after every turn and shared read asked for before it: commits are put
+	 * right one at a time. `work` runs no code of the app's.
 	 */
 	turn<T>(work: () => Promise<T>): Promise<T> {
+		const mine = Promise.all([this.last, ...this.reads]).then(work);
+		this.last = LiveRegistry.over(mine);
+		return mine;
+	}
+
+	/**
+	 * Runs `work`, which reads a new live value and registers it, between two turns and beside
+	 * other shared reads. `work` runs no code of the app's.
+	 */
+	shared<T>(work: () => Promise<T>): Promise<T> {
 		const mine = this.last.then(work);
-		this.last = mine.then(
+		const over = LiveRegistry.over(mine);
+		this.reads.add(over);
+		void over.then(() => this.reads.delete(over));
+		return mine;
+	}
+
+	/** Resolves when `work` has answered or failed. */
+	private static over(work: Promise<unknown>): Promise<void> {
+		return work.then(
 			() => {},
 			() => {},
 		);
-		return mine;
 	}
 
 	static of(database: Database): LiveRegistry {
@@ -110,15 +138,44 @@ export class LiveRegistry {
 		}
 	}
 
+	/** The values registered under `modelClass` that something still holds. */
+	private under(modelClass: object): Live[] {
+		const refs = this.held.get(modelClass) ?? new Set();
+		const lives: Live[] = [];
+		for (const ref of refs) {
+			const live = ref.deref();
+			if (live) lives.push(live);
+			else refs.delete(ref);
+		}
+		return lives;
+	}
+
+	/** Runs every one of `work` together; the failures, but for values released before they failed. */
+	private static async settled(
+		work: readonly (readonly [Live, () => Promise<void>])[],
+	): Promise<unknown[]> {
+		const failures: unknown[] = [];
+		await Promise.all(
+			work.map(async ([live, run]) => {
+				try {
+					await run();
+				} catch (error) {
+					if (!live.released) failures.push(error);
+				}
+			}),
+		);
+		return failures;
+	}
+
 	/**
-	 * Puts every value the classes of `entries` decide right; one that fails keeps none of the others from it.
-	 * Returns the failures, but for values released before they failed.
+	 * Puts every value the classes of `entries` decide right, all of them together; one that
+	 * fails keeps none of the others from it. Returns the failures, but for values released
+	 * before they failed.
 	 */
 	async reconcile(
 		entries: readonly Entry[],
 		write: number,
 	): Promise<unknown[]> {
-		const failures: unknown[] = [];
 		const byClass = new Map<object, Entry[]>();
 		for (const entry of entries) {
 			const modelClass = entry.model.constructor;
@@ -127,46 +184,35 @@ export class LiveRegistry {
 			else byClass.set(modelClass, [entry]);
 		}
 
-		for (const [modelClass, mine] of byClass) {
-			this.commits.set(modelClass, this.version(modelClass) + 1);
-			const refs = this.held.get(modelClass);
-			if (!refs) continue;
-			for (const ref of refs) {
-				const live = ref.deref();
-				if (!live) {
-					refs.delete(ref);
-					continue;
-				}
-				try {
-					await live.reconcile(mine, write);
-				} catch (error) {
-					if (!live.released) failures.push(error);
-				}
-			}
-		}
-
-		const asked = new Set<Live>();
-		for (const [viewClass, refs] of this.held) {
+		const views = [...this.held.keys()].filter(viewClass => {
 			const { table } = viewClass as { table?: Table };
-			if (!table?.isView) continue;
+			if (!table?.isView) return false;
 			const read = viewDeciders(viewClass);
-			if (!entries.some(entry => decides(read, entry))) continue;
-			this.commits.set(viewClass, this.version(viewClass) + 1);
-			for (const ref of refs) {
-				const live = ref.deref();
-				if (!live) {
-					refs.delete(ref);
-					continue;
-				}
-				if (asked.has(live)) continue;
-				asked.add(live);
-				try {
-					await live.refetch();
-				} catch (error) {
-					if (!live.released) failures.push(error);
-				}
+			return entries.some(entry => decides(read, entry));
+		});
+		// Before anything is asked, so what is read from here on counts as having seen this commit.
+		for (const modelClass of [...byClass.keys(), ...views])
+			this.commits.set(modelClass, this.version(modelClass) + 1);
+
+		const work = new Map<Live, () => Promise<void>>();
+		for (const live of views.flatMap(viewClass => this.under(viewClass)))
+			work.set(live, () => live.refetch());
+
+		// One registered under several classes takes their entries in turn, never at once.
+		const concerned = new Map<Live, Entry[][]>();
+		for (const [modelClass, mine] of byClass) {
+			for (const live of this.under(modelClass)) {
+				if (work.has(live)) continue;
+				const parts = concerned.get(live);
+				if (parts) parts.push(mine);
+				else concerned.set(live, [mine]);
 			}
 		}
-		return failures;
+		for (const [live, parts] of concerned) {
+			work.set(live, async () => {
+				for (const mine of parts) await live.reconcile(mine, write);
+			});
+		}
+		return LiveRegistry.settled([...work]);
 	}
 }

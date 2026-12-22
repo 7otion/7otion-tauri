@@ -325,7 +325,7 @@ export class ModelQuery<M extends Model, R = any>
 		if (tx) return new Collection(await this.getArray(tx));
 
 		// Read and registered between two commits, so none lands unseen in between.
-		return LiveRegistry.of(this.modelClass.database).turn(
+		return LiveRegistry.of(this.modelClass.database).shared(
 			async () =>
 				new LiveCollection<M>(
 					{
@@ -379,7 +379,7 @@ export class ModelQuery<M extends Model, R = any>
 	): Promise<LiveValue<T>> {
 		const filter = this.builder.filterColumns();
 		const { builder } = this;
-		return LiveRegistry.of(this.modelClass.database).turn(
+		return LiveRegistry.of(this.modelClass.database).shared(
 			async () =>
 				new LiveValue<T>(
 					{
