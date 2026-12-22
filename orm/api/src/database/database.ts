@@ -286,11 +286,11 @@ export class Database {
 	}
 
 	private bridge(): Promise<Bridge> {
-		const loaded = this.loaded();
 		const { check } = this;
-		if (!check) return loaded;
+		if (!check || this.closed) return this.loaded();
 
 		if (!this.checking) {
+			const loaded = this.loaded();
 			const checking = loaded.then(bridge =>
 				check(statement =>
 					this.attempt(statement, null, () =>
@@ -311,7 +311,8 @@ export class Database {
 				() => {},
 			);
 		}
-		return this.checking.then(() => loaded);
+		// Made after the check: made before, its rejection on a closed database would wait unheld, for ever if the check failed.
+		return this.checking.then(() => this.loaded());
 	}
 
 	private loaded(): Promise<Bridge> {

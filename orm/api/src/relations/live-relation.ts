@@ -151,27 +151,45 @@ export class LiveRelation<R extends Model> implements Live {
 			}
 		}
 
-		const work = [...asked].map(live => live.refetch());
+		const work = [...asked].map(live =>
+			LiveRelation.kept(live, live.refetch()),
+		);
 		for (const [live, mine] of reached) {
-			if (!asked.has(live)) work.push(live.reconcile(mine));
+			if (!asked.has(live))
+				work.push(LiveRelation.kept(live, live.reconcile(mine)));
 		}
-		LiveRelation.raise(await Promise.allSettled(work));
+		LiveRelation.raise(await Promise.all(work));
 	}
 
 	async refetch(): Promise<void> {
 		LiveRelation.raise(
-			await Promise.allSettled(
-				this.everyone().map(live => live.refetch()),
+			await Promise.all(
+				this.everyone().map(live =>
+					LiveRelation.kept(live, live.refetch()),
+				),
 			),
 		);
 	}
 
+	/** What `work` failed with, unless `live` was released by then; null when it answered. */
+	private static async kept(
+		live: Live,
+		work: Promise<void>,
+	): Promise<{ reason: unknown } | null> {
+		try {
+			await work;
+			return null;
+		} catch (reason) {
+			return live.released ? null : { reason };
+		}
+	}
+
 	private static raise(
-		settled: readonly PromiseSettledResult<unknown>[],
+		settled: readonly ({ reason: unknown } | null)[],
 	): void {
 		const reasons = settled
-			.filter(result => result.status === 'rejected')
-			.map(result => result.reason as unknown);
+			.filter(result => result !== null)
+			.map(result => result.reason);
 		if (reasons.length === 1) throw reasons[0];
 		if (reasons.length > 1) throw new AggregateError(reasons);
 	}

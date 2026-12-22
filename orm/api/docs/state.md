@@ -240,7 +240,16 @@ reports nothing: its answer would never be shown. A live value asking again
 by itself, for a commit it was read too early to see, reports the same way.
 One put right after a commit does not: its failure rejects the write that
 committed, as an `AfterCommitError` whose failures name `collections`, so it
-reaches the caller of the write.
+reaches the caller of the write. If its owner ended before it failed, the
+write is not failed for it.
+
+Closing a database ends its connection and tab stores before anything else,
+so what they still had out reports nothing, whether it was queued, sent, or
+waiting for the check that runs before first use. A value that outlives its
+database, one a component made or a store for the whole app holds, reports
+the failure once: it can no longer be kept right. A statement already sent
+when the database closed is still answered, by its rows or by the crate's
+refusal of the closed handle; none is left waiting.
 
 In tests, `reported()` from the test kit collects what was handed over in
 place of the default ([Testing](testing.md#4-writing-tests)).

@@ -98,7 +98,10 @@ export class LiveRegistry {
 		}
 	}
 
-	/** Puts every value the classes of `entries` decide right; one that fails keeps none of the others from it. Returns the failures. */
+	/**
+	 * Puts every value the classes of `entries` decide right; one that fails keeps none of the others from it.
+	 * Returns the failures, but for values released before they failed.
+	 */
 	async reconcile(entries: readonly Entry[]): Promise<unknown[]> {
 		const failures: unknown[] = [];
 		const byClass = new Map<object, Entry[]>();
@@ -122,7 +125,7 @@ export class LiveRegistry {
 				try {
 					await live.reconcile(mine);
 				} catch (error) {
-					failures.push(error);
+					if (!live.released) failures.push(error);
 				}
 			}
 		}
@@ -145,7 +148,7 @@ export class LiveRegistry {
 				try {
 					await live.refetch();
 				} catch (error) {
-					failures.push(error);
+					if (!live.released) failures.push(error);
 				}
 			}
 		}
