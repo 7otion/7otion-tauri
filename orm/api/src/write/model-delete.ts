@@ -132,23 +132,24 @@ export class ModelDelete<M extends Model> {
 		if (rules.length > 0 && lifecycle.tx) {
 			await this.follow(rules, mine, lifecycle.tx);
 		}
-		for (const model of models) {
-			if (!mine.includes(model)) model.$exists = false;
-		}
-
 		try {
 			lifecycle.sending(mine);
 			const removed = await this.send(mine, lifecycle.tx);
+			lifecycle.answered();
+			for (const model of models) {
+				if (!mine.includes(model)) model.$exists = false;
+			}
 			// A row that was already missing counts as deleted: the caller wanted it gone, and it is.
 			// Its pending edits go with it: nothing is left to save them on.
 			for (const model of mine) {
 				model.$exists = false;
 				const before = model.$attributes.shownSnapshot();
 				model.$attributes.discard();
-				IdentityMap.holding(model).forget(
+				const giveBack = IdentityMap.holding(model).leave(
 					model,
 					model.$attributes.persistedKeySignature(),
 				);
+				lifecycle.tx?.onRollback(giveBack);
 				model.$edited(model.$attributes.shownChangedSince(before));
 			}
 			// A row found already gone is in no commit to tell of it.

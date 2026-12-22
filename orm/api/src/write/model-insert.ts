@@ -91,7 +91,7 @@ export class ModelInsert<M extends Model> {
 		// columns a model's row carries, and so the INSERT it can share.
 		const byModel = new Map<M, Landed<M>>();
 		for (const chunk of this.chunks(models, stamp)) {
-			for (const landed of await this.insertChunk(chunk, lifecycle.tx)) {
+			for (const landed of await this.insertChunk(chunk, lifecycle)) {
 				byModel.set(landed.model, landed);
 			}
 		}
@@ -128,8 +128,9 @@ export class ModelInsert<M extends Model> {
 	 */
 	private async insertChunk(
 		{ models, rows, sent }: InsertChunk<M>,
-		tx: Transaction | undefined,
+		lifecycle: WriteLifecycle<M>,
 	): Promise<Landed<M>[]> {
+		const { tx } = lifecycle;
 		const { table } = this.modelClass;
 		const keyColumns = table.primaryKey.columns;
 		const unsent = [...table.columns.keys()].filter(
@@ -151,6 +152,7 @@ export class ModelInsert<M extends Model> {
 			),
 			tx,
 		);
+		lifecycle.answered();
 
 		if (
 			!this.ignoring &&
@@ -250,6 +252,8 @@ export class ModelInsert<M extends Model> {
 			// A model without an id leaves it out, for the database to generate.
 			const generated = table.primaryKey.generatedIn(values);
 			if (generated) delete values[generated];
+			// A deleted row saved again still shows what the database computed for it.
+			for (const column of table.computed) delete values[column];
 
 			// Taken now: a value the app assigns or edits while the INSERT runs belongs to the
 			// next save, not this one.

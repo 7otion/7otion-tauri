@@ -74,6 +74,11 @@ export abstract class KeyedRelation<
 		return this.shaped(name, constraint).builder.hasLimitOrOffset;
 	}
 
+	/** Whether the rows are the shared instances, which `constraint` may select too few columns for. */
+	keyed(name: string, constraint: EagerConstraint | undefined): boolean {
+		return this.shaped(name, constraint).selectsKey();
+	}
+
 	protected shaped(
 		name: string,
 		constraint: EagerConstraint | undefined,

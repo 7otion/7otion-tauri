@@ -58,6 +58,9 @@ export class Transaction {
 		return this.savepointsOpened;
 	}
 
+	/** @internal On `Clock`, when its COMMIT or ROLLBACK had answered; null until then, though `isOpen` is false from the moment it is sent. */
+	settledAt: number | null = null;
+
 	/** @internal */
 	get wasEndedByDatabase(): boolean {
 		return this.ended;

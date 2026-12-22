@@ -60,6 +60,11 @@ pub trait Executor: Sync {
 
     fn execute(&self, sql: &str, params: Vec<SqlValue>)
     -> impl Future<Output = Result<u64>> + Send;
+
+    /// A transaction for work of several statements; none when these already run in one.
+    fn begin(&self) -> impl Future<Output = Result<Option<Transaction<'_>>>> + Send {
+        async { Ok(None) }
+    }
 }
 
 async fn fetch(
@@ -107,6 +112,10 @@ impl Executor for Database {
         let mut writer = self.acquire_writer().await?;
         run(writer.open(self.id())?, sql, params).await
     }
+
+    async fn begin(&self) -> Result<Option<Transaction<'_>>> {
+        self.transaction().await.map(Some)
+    }
 }
 
 pub struct Transaction<'a> {
@@ -116,14 +125,13 @@ pub struct Transaction<'a> {
 
 impl Database {
     pub async fn transaction(&self) -> Result<Transaction<'_>> {
-        let mut writer = self.acquire_writer().await?;
-        sqlx::query("BEGIN IMMEDIATE")
-            .execute(&mut *writer.open(self.id())?)
-            .await?;
-        Ok(Transaction {
+        // Made before BEGIN is sent, so a call dropped while it waits is rolled back.
+        let transaction = Transaction {
             database: self,
-            writer: Mutex::new(Some(writer)),
-        })
+            writer: Mutex::new(Some(self.acquire_writer().await?)),
+        };
+        transaction.execute("BEGIN IMMEDIATE", Vec::new()).await?;
+        Ok(transaction)
     }
 }
 

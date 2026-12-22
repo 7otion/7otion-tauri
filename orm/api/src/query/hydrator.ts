@@ -14,7 +14,7 @@ export class Hydrator<M extends Model> {
 
 	/**
 	 * `generation` is the query's: rows answered after `Model.connect()` switched files belong to
-	 * the old one. `began` is `Attributes.now()` from before the query was sent.
+	 * the old one. `began` is `Clock.now()` from before the query was sent.
 	 */
 	constructor(
 		private readonly modelClass: ModelClass<M>,

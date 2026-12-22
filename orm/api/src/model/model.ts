@@ -302,10 +302,12 @@ abstract class BaseModel {
 		options: InsertOrIgnoreOptions<ColumnKey<M>> = {},
 		tx?: Transaction,
 	): Promise<M[]> {
-		return new ModelInsert(this, options).write(
-			rows.map(row => new this().fill(row)),
-			tx,
-		);
+		const models = rows.map(row => new this().fill(row));
+		return new ModelInsert(this, options).write(models, tx, inserted => {
+			// A row left out has no model anyone holds, so its values are no unsaved edits.
+			for (const model of models) if (!model.$exists) model.$discard();
+			return inserted;
+		});
 	}
 
 	static updateMany<M extends Model>(
@@ -536,11 +538,11 @@ abstract class BaseModel {
 	}
 
 	/**
-	 * @internal The model as it is now, to put back if a write fails or rolls back: its values
-	 * and pending edits, whether it exists, and the key the identity map holds it under.
+	 * @internal The model as it is now, to put back if `tx` rolls back: its values and pending
+	 * edits, whether it exists, and the key the identity map holds it under.
 	 */
-	$checkpoint(): Checkpoint {
-		const values = this.$attributes.checkpoint();
+	$checkpoint(tx: Transaction): Checkpoint {
+		const values = this.$attributes.checkpoint(tx);
 		const existed = this.$exists;
 		return {
 			sending: () => values.sending(),
@@ -642,11 +644,12 @@ abstract class BaseModel {
 
 		const staged = Drafts.staged(this, patch);
 		const values = Object.fromEntries(
-			Object.entries(staged).filter(
-				([column, value]) =>
-					!modelClass.table
-						.column(column)
-						.storesAs(value, this.$attributes.get(column)),
+			Object.entries(staged).filter(([column, value]) =>
+				tx
+					? !modelClass.table
+							.column(column)
+							.storesAs(value, this.$attributes.get(column))
+					: this.$attributes.changes(column, value),
 			),
 		);
 		if (Object.keys(values).length > 0) {
@@ -773,10 +776,10 @@ abstract class BaseModel {
 
 		// Read as itself, the shared instance already holds the fresh values.
 		if (fresh !== this) {
-			const checkpoint = this.$checkpoint();
+			const checkpoint = tx && this.$checkpoint(tx);
 			this.$refreshed(fresh.$attributes.all(), tx);
 			// What was read inside a transaction that rolls back was never committed.
-			tx?.onRollback(() => checkpoint.restore());
+			tx?.onRollback(() => checkpoint!.restore());
 		}
 		await this.$relations.replay(this.$relations.recorded(paths), tx);
 	}

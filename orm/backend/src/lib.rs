@@ -25,7 +25,7 @@ pub use error::{Code, Error, Failure, Result};
 
 use tauri::plugin::TauriPlugin;
 use tauri::webview::PageLoadEvent;
-use tauri::{Listener, Manager, Runtime};
+use tauri::{AppHandle, Listener, Manager, RunEvent, Runtime, WindowEvent};
 
 use std::collections::HashMap;
 
@@ -93,16 +93,31 @@ impl Builder {
                     return;
                 }
 
-                let app = webview.app_handle().clone();
-                let webview = webview.label().to_owned();
-                tauri::async_runtime::spawn(async move {
-                    if let Err(error) = app.sqlite().release_owner(&webview).await {
-                        tracing::error!(%error, webview, "releasing a replaced page's database handles failed");
-                    }
-                });
+                release_page(webview.app_handle(), webview.label());
+            })
+            .on_event(|app, event| {
+                if let RunEvent::WindowEvent {
+                    label,
+                    event: WindowEvent::Destroyed,
+                    ..
+                } = event
+                {
+                    release_page(app, label);
+                }
             })
             .build()
     }
+}
+
+/// Lets go of what a page that was replaced, or whose window closed, can no longer release.
+fn release_page<R: Runtime>(app: &AppHandle<R>, webview: &str) {
+    let app = app.clone();
+    let webview = webview.to_owned();
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = app.sqlite().release_owner(&webview).await {
+            tracing::error!(%error, webview, "releasing a gone page's database handles failed");
+        }
+    });
 }
 
 /// `app.sqlite()`, from anything that can reach the app's managed state.

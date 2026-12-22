@@ -1,5 +1,5 @@
 import type { Transaction } from '../database/transaction';
-import { OrmError } from '../errors';
+import { OrmError, Unawaited } from '../errors';
 import type { Model } from '../model/model';
 import type { ModelClass } from '../model/types';
 import type { AnyRelation, EagerConstraint } from '../relations/relation';
@@ -64,32 +64,10 @@ export class EagerLoader {
 			for (const parent of parents) parent.$assertCurrent();
 			EagerLoader.assertKeysRead(parents, owner, relation, here);
 
-			const tokens = new Map(
-				parents.map(parent => [parent, this.tokenOf(parent, name)]),
-			);
-			const constraint = this.constraintFor(here, relation);
-			// Taken before the read: a commit put right before the rows are delivered is asked again for.
-			const seen = relation.version?.(name, constraint);
-			await relation.eagerLoad(
-				parents,
-				name,
-				(parent, value) => {
-					const source = relation.sourceFor?.(
-						parent,
-						name,
-						constraint,
-					);
-					parent.$relations.deliver(
-						name,
-						value,
-						tokens.get(parent)!,
-						this.tx,
-						source && { ...source, seen },
-					);
-				},
-				constraint,
-				this.tx,
-			);
+			let waiting: readonly Model[] = parents;
+			while (waiting.length > 0) {
+				waiting = await this.loadOnto(waiting, relation, name, here);
+			}
 		}
 
 		// Recorded on each model the path reached, so a reload of any of them replays it, constraint included.
@@ -114,6 +92,79 @@ export class EagerLoader {
 			relation.relatedClass!(),
 			rest.join('.'),
 			`${here}.`,
+		);
+	}
+
+	/** Loads `name` on `parents`; returns those it is to be loaded on again: given another key while it was read, or cleared of it. */
+	private async loadOnto(
+		parents: readonly Model[],
+		relation: AnyRelation,
+		name: string,
+		here: string,
+	): Promise<Model[]> {
+		const tokens = new Map(
+			parents.map(parent => [parent, this.tokenOf(parent, name)]),
+		);
+		const keys = new Map(
+			parents.map(parent => [
+				parent,
+				EagerLoader.keyOf(parent, relation),
+			]),
+		);
+		const again: Model[] = [];
+		const constraint = this.constraintFor(here, relation);
+		// Taken before the read: a commit put right before the rows are delivered is asked again for.
+		const seen = relation.version?.(name, constraint);
+		await relation.eagerLoad(
+			parents,
+			name,
+			(parent, value) => {
+				if (EagerLoader.keyOf(parent, relation) !== keys.get(parent)) {
+					again.push(parent);
+					return;
+				}
+				const source = relation.sourceFor?.(parent, name, constraint);
+				parent.$relations.deliver(
+					name,
+					value,
+					tokens.get(parent)!,
+					this.tx,
+					source && { ...source, seen },
+				);
+				this.pointBack(parent, relation);
+				if (!parent.$relations.has(name)) {
+					this.taken.get(parent)!.delete(name);
+					again.push(parent);
+				}
+			},
+			constraint,
+			this.tx,
+		);
+		return again;
+	}
+
+	/** A relation read by a key another transaction may yet roll back is pointed at the restored one if it does; nobody awaits that, so a failure goes to `Unawaited`. */
+	private pointBack(parent: Model, relation: AnyRelation): void {
+		const columns = relation.ownerColumns();
+		const writer = parent.$attributes.openWriterOf(columns);
+		if (!writer || writer === this.tx) return;
+		writer.onRollback(() => {
+			// Once every other undoing has run, the key included.
+			queueMicrotask(() => {
+				const { database } = parent.constructor as ModelClass;
+				if (!database.isOpen) return;
+				parent.$relations.followKeys(columns).catch(Unawaited.report);
+			});
+		});
+	}
+
+	/** The committed values `relation` finds `parent`'s rows by, as text to compare. */
+	private static keyOf(parent: Model, relation: AnyRelation): string | null {
+		const { table } = parent.constructor as ModelClass;
+		const columns = relation.ownerColumns();
+		return table.signature(
+			columns,
+			columns.map(column => parent.$attributes.get(column)),
 		);
 	}
 

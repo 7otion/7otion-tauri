@@ -3,8 +3,8 @@ use sqlx::sqlite::SqliteConnection;
 
 use crate::error::{Error, Result};
 
+use super::Migrations;
 use super::table::{Index, Table};
-use super::{Migrations, Planned};
 
 const LEDGER: &str = "CREATE TABLE \"migrations\" (
     \"name\" TEXT NOT NULL,
@@ -23,22 +23,10 @@ impl Migrations {
         connection: &mut SqliteConnection,
         database: &str,
     ) -> Result<()> {
-        let recorded: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'migrations')",
-        )
-        .fetch_one(&mut *connection)
-        .await?;
-        let applied: Vec<String> = if recorded {
-            sqlx::query_scalar("SELECT name FROM migrations ORDER BY rowid")
-                .fetch_all(&mut *connection)
-                .await?
-        } else {
-            Vec::new()
-        };
+        let applied = Self::applied(connection).await?.unwrap_or_default();
         self.check_applied(&applied, database)?;
 
-        let pending = &self.planned[applied.len()..];
-        if !pending.is_empty() {
+        if applied.len() < self.planned.len() {
             // A rebuild drops a table others reference; the keys are checked before commit.
             let enforced: bool = sqlx::query_scalar("PRAGMA foreign_keys")
                 .fetch_one(&mut *connection)
@@ -48,7 +36,7 @@ impl Migrations {
                     .execute(sqlx::raw_sql("PRAGMA foreign_keys = OFF"))
                     .await?;
             }
-            let ran = self.run(connection, database, pending, recorded).await;
+            let ran = self.run(connection, database).await;
             if ran.is_err() {
                 let _ = (&mut *connection).execute(sqlx::raw_sql("ROLLBACK")).await;
             }
@@ -62,6 +50,22 @@ impl Migrations {
 
         self.verify(connection, database).await?;
         self.verify_views(connection, database).await
+    }
+
+    /// The migrations the file has run, in order; None for a file that keeps no record of any.
+    async fn applied(connection: &mut SqliteConnection) -> Result<Option<Vec<String>>> {
+        let recorded: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'migrations')",
+        )
+        .fetch_one(&mut *connection)
+        .await?;
+        if !recorded {
+            return Ok(None);
+        }
+        let applied = sqlx::query_scalar("SELECT name FROM migrations ORDER BY rowid")
+            .fetch_all(&mut *connection)
+            .await?;
+        Ok(Some(applied))
     }
 
     fn check_applied(&self, applied: &[String], database: &str) -> Result<()> {
@@ -86,21 +90,19 @@ impl Migrations {
         Ok(())
     }
 
-    async fn run(
-        &self,
-        connection: &mut SqliteConnection,
-        database: &str,
-        pending: &[Planned],
-        recorded: bool,
-    ) -> Result<()> {
+    async fn run(&self, connection: &mut SqliteConnection, database: &str) -> Result<()> {
         (&mut *connection)
             .execute(sqlx::raw_sql("BEGIN IMMEDIATE"))
             .await?;
-        if !recorded {
+        // Read again under the lock: another process may have migrated the file while this waited.
+        let recorded = Self::applied(connection).await?;
+        if recorded.is_none() {
             (&mut *connection).execute(sqlx::raw_sql(LEDGER)).await?;
         }
+        let applied = recorded.unwrap_or_default();
+        self.check_applied(&applied, database)?;
 
-        for migration in pending {
+        for migration in &self.planned[applied.len()..] {
             for statement in &migration.statements {
                 (&mut *connection)
                     .execute(sqlx::raw_sql(statement))

@@ -6,6 +6,7 @@ import {
 } from '../errors';
 import { DraftReaders } from '../model/draft-readers';
 import { Bridge, type BridgeOptions } from './bridge';
+import { Clock } from './clock';
 import {
 	Statement,
 	type StatementResult,
@@ -181,11 +182,13 @@ export class Database {
 			await this.attempt(new Statement('COMMIT'), id, () =>
 				bridge.commit(id),
 			);
+			tx.settledAt = Clock.tick();
 		} catch (error) {
 			// A failed COMMIT, and a transaction SQLite ended, are already rolled back.
 			if (!committing && !tx.wasEndedByDatabase) {
 				await this.rollback(bridge, tx);
 			}
+			tx.settledAt = Clock.tick();
 			tx.undo();
 			throw error;
 		} finally {

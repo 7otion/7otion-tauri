@@ -56,11 +56,23 @@ export class Drafts {
 		const draft = model.draft();
 		const { table, mutators } = model.constructor as ModelRef<any>;
 		const staged: Record<string, unknown> = {};
+		/** Objects a mutator was shown, which it may edit in place. */
+		const copies = new Map<string, unknown>();
 		const stand = new Proxy(draft, {
-			get: (target, key) =>
-				typeof key === 'string' && key in staged
-					? staged[key]
-					: Reflect.get(target, key, target),
+			get: (target, key) => {
+				if (typeof key !== 'string')
+					return Reflect.get(target, key, target);
+				if (key in staged) return staged[key];
+				if (table.has(key) && table.column(key).copiedByDraft) {
+					const shown = model.$attributes.draftValue(key);
+					if (shown !== null && typeof shown === 'object') {
+						staged[key] = table.column(key).snapshot(shown);
+						copies.set(key, staged[key]);
+						return staged[key];
+					}
+				}
+				return Reflect.get(target, key, target);
+			},
 			set: (target, key, value) => {
 				if (typeof key !== 'string' || !table.has(key))
 					return Reflect.set(target, key, value, target);
@@ -78,6 +90,14 @@ export class Drafts {
 				((value: unknown, draft: Model) => unknown) | undefined;
 			const mutated = mutator ? mutator(value, stand) : value;
 			staged[column] = model.$attributes.assignable(column, mutated);
+		}
+		for (const [column, copy] of copies) {
+			const unchanged =
+				staged[column] === copy &&
+				table
+					.column(column)
+					.storesAs(copy, model.$attributes.draftValue(column));
+			if (unchanged) delete staged[column];
 		}
 		return staged;
 	}
@@ -116,10 +136,9 @@ export class Drafts {
 					)
 						return value;
 					const copy = owner.$attributes.pendingCopy(column);
-					// A date or a byte array is not a proxy's to wrap; anything else edited in place is announced.
-					return copy instanceof Date || ArrayBuffer.isView(copy)
-						? copy
-						: Drafts.json(owner, copy, column);
+					return Drafts.wraps(copy)
+						? Drafts.json(owner, copy, column)
+						: copy;
 				},
 				set(this: DraftWithOwner, given: unknown) {
 					const owner = this.$owner;
@@ -224,6 +243,12 @@ export class Drafts {
 	/** Owners whose mutator is running: a column assigned on the draft inside it is set as given. */
 	private static readonly mutating = new WeakSet<object>();
 
+	/** Whether a proxy can stand for `value`, to announce its edits in place; a built-in, as a date, bytes or a `Map`, refuses its methods on one. */
+	private static wraps(value: object): boolean {
+		const tag = Object.prototype.toString.call(value);
+		return tag === '[object Object]' || tag === '[object Array]';
+	}
+
 	/** The draft's pending copy of an object value, so a write however deep (`draft.settings.tags.push('x')`) is seen and announced as the column's. */
 	private static json(owner: Model, target: object, column: string): object {
 		const noted = (): true => {
@@ -235,7 +260,7 @@ export class Drafts {
 				const value = Reflect.get(inner, key, receiver);
 				return value !== null &&
 					typeof value === 'object' &&
-					!(value instanceof Date)
+					Drafts.wraps(value)
 					? Drafts.json(owner, value, column)
 					: value;
 			},

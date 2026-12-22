@@ -1,8 +1,10 @@
 import type { Row, Value } from '../database/statement';
 import type { Transaction } from '../database/transaction';
 import { OrmError } from '../errors';
+import { UPDATE_VERBS } from '../events/events';
 import { Drafts } from '../model/draft';
 import { DraftReaders } from '../model/draft-readers';
+import type { Flight } from '../model/flights';
 import { IdentityMap } from '../model/identity-map';
 import type { Model } from '../model/model';
 import type { Changes, ModelClass } from '../model/types';
@@ -39,6 +41,11 @@ export class ModelUpdate<M extends Model> {
 	 */
 	private static readonly ROWS_PER_STATEMENT = 500;
 
+	/** What each model has on its way in this write. */
+	private readonly flights = new Map<M, Flight>();
+	/** Whether another write of the same models may be under way. */
+	private mayOverlap = false;
+
 	/**
 	 * `only`: just those pending edits. `values`: these, past the draft, even if unchanged.
 	 * `matching`: selects exactly the models' rows, for one UPDATE. `:before` edits always go too.
@@ -71,20 +78,35 @@ export class ModelUpdate<M extends Model> {
 			model.$assertStored('update');
 		}
 
+		// In the caller's transaction the writes before this one were awaited.
+		this.mayOverlap = tx === undefined;
 		const changed = this.withChanges(models);
 		if (changed.length === 0) return result([]);
 
-		return DraftReaders.writing(() =>
-			WriteLifecycle.around(
-				this.modelClass,
-				'updated',
-				// One row, not one statement: an UPDATE of two rows may write one and find the other
-				// missing, and the written one must then be rolled back, which needs a transaction.
-				{ tx, oneStatement: changed.length === 1 },
-				async lifecycle =>
-					result(await this.within(lifecycle, changed)),
-			),
-		);
+		for (const model of changed) {
+			const values = this.columnsOf(model).map(
+				column => [column, this.valueOf(model, column)] as const,
+			);
+			const flight = model.$attributes.flights.begin();
+			this.flights.set(model, flight);
+			model.$attributes.carry(flight, Object.fromEntries(values));
+		}
+		try {
+			return await DraftReaders.writing(() =>
+				WriteLifecycle.around(
+					this.modelClass,
+					'updated',
+					// One row, not one statement: an UPDATE of two rows may write one and find the other
+					// missing, and the written one must then be rolled back, which needs a transaction.
+					{ tx, oneStatement: changed.length === 1 },
+					async lifecycle =>
+						result(await this.within(lifecycle, changed)),
+				),
+			);
+		} finally {
+			for (const [model, flight] of this.flights)
+				model.$attributes.flights.end(flight);
+		}
 	}
 
 	private async within(
@@ -118,12 +140,15 @@ export class ModelUpdate<M extends Model> {
 			table.timestamps.updateStamp(new Date()),
 		);
 		lifecycle.sending(rows.map(({ model }) => model));
+		for (const { model, sent } of rows)
+			model.$attributes.carry(this.flights.get(model)!, sent);
 
 		const { missing, computed } = await this.send(
 			rows,
 			stamp,
 			lifecycle.tx,
 		);
+		lifecycle.answered();
 		if (missing.length > 0) throw this.missingError(missing, rows.length);
 
 		const landed: Landed<M>[] = rows.map(({ model, sent, rekeyed }) => {
@@ -140,14 +165,14 @@ export class ModelUpdate<M extends Model> {
 			// Marks as saved what the statement carried. A column the app assigned while it
 			// was running was not carried, so it stays unsaved.
 			model.$attributes.written(sent, supplied, lifecycle.tx);
+			model.$attributes.flights.end(this.flights.get(model)!);
 			if (
 				rekeyed &&
 				model.$attributes.persistedKeySignature() !== before
 			) {
 				const map = IdentityMap.holding(model);
-				map.forget(model, before);
-				const giveBack = map.take(model);
-				lifecycle.tx?.onRollback(giveBack);
+				lifecycle.tx?.onRollback(map.leave(model, before));
+				lifecycle.tx?.onRollback(map.take(model));
 			}
 			model.$edited(model.$attributes.shownChangedSince(shown));
 			return { model, changes };
@@ -228,7 +253,9 @@ export class ModelUpdate<M extends Model> {
 		const { only, values } = this.options;
 		if (values) return Object.keys(values(model));
 		const dirty = this.modelClass.table.timestamps.without(
-			model.$attributes.dirty(),
+			this.mayOverlap
+				? model.$attributes.unsent(this.flights.get(model))
+				: model.$attributes.dirty(),
 		);
 		return only ? dirty.filter(column => only.includes(column)) : dirty;
 	}
@@ -343,8 +370,10 @@ export class ModelUpdate<M extends Model> {
 		};
 
 		const { matching } = this.options;
+		// Past a `:before` handler, which may have changed what it matches, the rows go by their keys.
 		if (
 			matching &&
+			!this.modelClass.$events.has(UPDATE_VERBS, ['before']) &&
 			rows.every(({ rekeyed, edited }) => !rekeyed && !edited)
 		) {
 			const answer = await database.run(

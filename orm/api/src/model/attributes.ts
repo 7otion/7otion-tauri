@@ -1,7 +1,9 @@
+import { Clock } from '../database/clock';
 import type { Transaction } from '../database/transaction';
 import { OrmError } from '../errors';
 import type { Table } from '../schema/table';
 import type { Cell } from '../sql/conditions';
+import { Flights, type Flight } from './flights';
 
 /**
  * A row's values as the database holds them (`committed`), and the edits made on its draft
@@ -12,20 +14,16 @@ export class Attributes {
 	private pending: Record<string, unknown> = {};
 	/** False until the row was read or inserted: a never-saved row has no committed values to show. */
 	private loaded = false;
-	/** Pending copies the draft made on a read, which are no edit while they equal what they were copied from. */
-	private readonly copiedOnRead = new Set<string>();
+	/** Pending values equal to the committed one when made, a copy for a read or an assignment that changed nothing: no edit while they stay so. */
+	private readonly unedited = new Set<string>();
 	/** Columns written through a transaction: while it is open, a read made outside it does not overwrite them. */
 	private readonly writtenIn = new Map<string, Transaction>();
-	/** When each column was last written, on `Attributes.clock`. */
+	/** When each column was last written, on `Clock`. */
 	private readonly writtenAt = new Map<string, number>();
-
-	/** Counts the writes that landed, on any model. */
-	private static clock = 0;
-
-	/** @internal The moment a read begins: what is written after it is newer than what the read answers. */
-	static now(): number {
-		return Attributes.clock;
-	}
+	/** The transaction each committed value was written or read in, which its rollback takes back; none for a value from outside one. */
+	private readonly committedIn = new Map<string, Transaction>();
+	/** @internal */
+	readonly flights = new Flights();
 
 	constructor(
 		private readonly table: Table,
@@ -37,8 +35,11 @@ export class Attributes {
 		return this.committed[column];
 	}
 
+	/** The committed value as SQLite compares it; undefined when it is not known. */
 	cell(column: string): Cell | undefined {
 		if (!this.loaded || !(column in this.committed)) return undefined;
+		// Written in a transaction that may yet roll back.
+		if (this.writtenIn.get(column)?.settledAt === null) return undefined;
 		const declared = this.table.column(column);
 		const value = declared.storedForm(this.committed[column]);
 		return value === undefined
@@ -72,7 +73,8 @@ export class Attributes {
 
 	/** Bytes cannot be frozen, so a committed blob goes out as a copy. */
 	private static handedOut(value: unknown): unknown {
-		return value instanceof Uint8Array ? value.slice() : value;
+		if (value instanceof Uint8Array) return value.slice();
+		return ArrayBuffer.isView(value) ? structuredClone(value) : value;
 	}
 
 	/** Copies of every column the draft shows, pending over committed. */
@@ -89,8 +91,16 @@ export class Attributes {
 
 	/** Records a pending edit. A frozen value, as read from another model, is stored as a copy the draft can edit. */
 	assign(column: string, value: unknown): void {
-		this.pending[column] = this.assignable(column, value);
-		this.copiedOnRead.delete(column);
+		const pending = this.assignable(column, value);
+		this.pending[column] = pending;
+		// With a write of the column under way, it may be there to undo that write.
+		const changesNothing =
+			this.loaded &&
+			column in this.committed &&
+			!this.flights.last(column) &&
+			this.table.column(column).storesAs(pending, this.committed[column]);
+		if (changesNothing) this.unedited.add(column);
+		else this.unedited.delete(column);
 	}
 
 	/** @internal `value` as a pending edit of `column` stores it; refuses what no edit may set. */
@@ -133,7 +143,7 @@ export class Attributes {
 	discard(columns?: readonly string[]): void {
 		for (const column of columns ?? Object.keys(this.pending)) {
 			delete this.pending[column];
-			this.copiedOnRead.delete(column);
+			this.unedited.delete(column);
 		}
 	}
 
@@ -142,7 +152,7 @@ export class Attributes {
 		return Object.fromEntries(
 			Object.entries(this.pending).map(([column, value]) => [
 				column,
-				this.table.column(column).copy(value),
+				this.table.column(column).snapshot(value),
 			]),
 		);
 	}
@@ -153,7 +163,7 @@ export class Attributes {
 		for (const [name, column] of this.table.columns) {
 			shown[name] =
 				name in this.pending
-					? column.copy(this.pending[name])
+					? column.snapshot(this.pending[name])
 					: this.committed[name];
 		}
 		return shown;
@@ -161,12 +171,13 @@ export class Attributes {
 
 	/** @internal The columns the draft shows differently than when `shownSnapshot()` took `before`. */
 	shownChangedSince(before: Readonly<Record<string, unknown>>): string[] {
-		return [...this.table.columns.keys()].filter(
-			name =>
-				!this.table
-					.column(name)
-					.storesAs(this.draftValue(name), before[name]),
-		);
+		return [...this.table.columns.keys()].filter(name => {
+			const shown = this.draftValue(name);
+			return (
+				shown !== before[name] &&
+				!this.table.column(name).storesAs(shown, before[name])
+			);
+		});
 	}
 
 	/** @internal The pending columns set or edited in place since `pendingSnapshot()` took `before`. */
@@ -174,9 +185,10 @@ export class Attributes {
 		return Object.keys(this.pending).filter(
 			column =>
 				!(column in before) ||
-				!this.table
-					.column(column)
-					.storesAs(this.pending[column], before[column]),
+				(this.pending[column] !== before[column] &&
+					!this.table
+						.column(column)
+						.storesAs(this.pending[column], before[column])),
 		);
 	}
 
@@ -210,25 +222,30 @@ export class Attributes {
 		for (const [column, value] of Object.entries(values)) {
 			this.committed[column] = this.table.column(column).frozen(value);
 			delete this.pending[column];
-			this.copiedOnRead.delete(column);
+			this.unedited.delete(column);
 		}
 		this.loaded = true;
 	}
 
 	/**
-	 * @internal A fresh read, made in `readIn`. Pending edits stay; a column another open
-	 * transaction wrote keeps its value, and so does one written since the read `began`.
+	 * @internal A fresh read, made in `readIn`. Pending edits stay; a column written in another
+	 * transaction not over when the read `began` keeps its value, and so does one written since.
 	 * Returns the columns that hold another value now.
 	 */
 	refreshed(
 		values: Readonly<Record<string, unknown>>,
 		readIn?: Transaction,
-		began = Attributes.clock,
+		began = Clock.now(),
 	): string[] {
 		const changed: string[] = [];
 		for (const [name, value] of Object.entries(values)) {
 			const writer = this.writtenIn.get(name);
-			if (writer?.isOpen && writer !== readIn) continue;
+			if (
+				writer &&
+				writer !== readIn &&
+				(writer.settledAt === null || writer.settledAt > began)
+			)
+				continue;
 			if ((this.writtenAt.get(name) ?? 0) > began) continue;
 			const column = this.table.column(name);
 			if (
@@ -238,10 +255,29 @@ export class Attributes {
 			) {
 				changed.push(name);
 			}
-			this.commit(name, column.frozen(value));
+			this.commit(name, column.frozen(value), readIn);
 		}
 		this.loaded = true;
 		return changed;
+	}
+
+	/**
+	 * @internal What `own`, `from`'s own instance of the row, held once `from` had committed, its
+	 * last write at `at`. A column written since keeps its value, by `from` through this instance
+	 * included, and so does one another transaction still open wrote.
+	 */
+	adopt(own: Attributes, at: number, from: Transaction): void {
+		for (const [name, value] of Object.entries(own.committed)) {
+			const writer = this.writtenIn.get(name);
+			if (writer?.settledAt === null) continue;
+			const theirs = own.writtenAt.get(name);
+			// Only read there, it is what this instance wrote in the same transaction, or older.
+			if (theirs === undefined && writer === from) continue;
+			if ((this.writtenAt.get(name) ?? 0) > (theirs ?? at)) continue;
+			this.writtenIn.set(name, from);
+			this.commit(name, this.table.column(name).frozen(value), from);
+		}
+		this.loaded = true;
 	}
 
 	/**
@@ -253,15 +289,15 @@ export class Attributes {
 			this.pending[column] = this.table
 				.column(column)
 				.copy(this.committed[column]);
-			this.copiedOnRead.add(column);
+			this.unedited.add(column);
 		}
 		return this.pending[column] as object;
 	}
 
-	/** Sets a committed value. A copy made on a read and never edited follows it rather than stay as an edit of the old value. */
-	private commit(column: string, value: unknown): void {
-		if (this.copiedOnRead.has(column)) {
-			this.copiedOnRead.delete(column);
+	/** Sets a committed value, known in `tx`. A pending value never edited follows it rather than stay as an edit of the old one. */
+	private commit(column: string, value: unknown, tx?: Transaction): void {
+		if (this.unedited.has(column)) {
+			this.unedited.delete(column);
 			if (
 				this.table
 					.column(column)
@@ -271,6 +307,55 @@ export class Attributes {
 			}
 		}
 		this.committed[column] = value;
+		if (tx) this.committedIn.set(column, tx);
+		else this.committedIn.delete(column);
+	}
+
+	/** @internal `flight` sends `values`: told as the write begins, and again once its `:before` handlers, which may change them, have run. */
+	carry(flight: Flight, values: Readonly<Record<string, unknown>>): void {
+		const sent: Record<string, unknown> = {};
+		for (const [name, value] of Object.entries(values)) {
+			const column = this.table.column(name);
+			try {
+				sent[name] = column.readBack(value);
+			} catch {
+				// Refused by the codec, it is never sent.
+				continue;
+			}
+			// An edit being saved is one still when put back to what it was.
+			if (
+				name in this.pending &&
+				!column.storesAs(this.pending[name], this.committed[name])
+			)
+				this.unedited.delete(name);
+		}
+		flight.values = sent;
+	}
+
+	/** @internal The transaction still open that wrote one of `columns`, which a rollback may put back. */
+	openWriterOf(columns: readonly string[]): Transaction | undefined {
+		return columns
+			.map(column => this.writtenIn.get(column))
+			.find(writer => writer?.settledAt === null);
+	}
+
+	/** @internal Whether writing `value` would change `column`, as it is or as a write under way will leave it. */
+	changes(column: string, value: unknown, own?: Flight): boolean {
+		const type = this.table.column(column);
+		if (!type.storesAs(value, this.committed[column])) return true;
+		const last = this.flights.last(column, own);
+		return last !== undefined && !type.storesAs(value, last.values[column]);
+	}
+
+	/** @internal The pending columns to write: every edit, and what puts back a value a write other than `own` is changing. */
+	unsent(own?: Flight): string[] {
+		const dirty = this.dirty();
+		return Object.keys(this.pending).filter(
+			column =>
+				dirty.includes(column) ||
+				(!this.unedited.has(column) &&
+					this.changes(column, this.pending[column], own)),
+		);
 	}
 
 	/**
@@ -287,8 +372,8 @@ export class Attributes {
 				const column = this.table.column(name);
 				if (tx) this.writtenIn.set(name, tx);
 				else this.writtenIn.delete(name);
-				this.writtenAt.set(name, ++Attributes.clock);
-				this.commit(name, column.frozen(column.copy(value)));
+				this.writtenAt.set(name, Clock.tick());
+				this.commit(name, column.frozen(column.copy(value)), tx);
 				if (
 					name in this.pending &&
 					column.storesAs(this.pending[name], value)
@@ -321,12 +406,27 @@ export class Attributes {
 		return changes;
 	}
 
-	/** @internal The values as they are now, for a write that may fail or roll back. */
-	checkpoint(): Checkpoint {
+	private static putBack<T>(
+		name: string,
+		now: Map<string, T>,
+		before: ReadonlyMap<string, T>,
+	): void {
+		const value = before.get(name);
+		if (value === undefined) now.delete(name);
+		else now.set(name, value);
+	}
+
+	/** @internal The values as they are now, for `tx` to put back if it rolls back. */
+	checkpoint(tx: Transaction): Checkpoint {
 		const committed = { ...this.committed };
+		const known = {
+			committedIn: new Map(this.committedIn),
+			writtenIn: new Map(this.writtenIn),
+			writtenAt: new Map(this.writtenAt),
+		};
 		const pending = { ...this.pending };
 		const loaded = this.loaded;
-		const copiedOnRead = new Set(this.copiedOnRead);
+		const unedited = new Set(this.unedited);
 		let sent: Record<string, unknown> = {};
 
 		return {
@@ -334,14 +434,28 @@ export class Attributes {
 				sent = { ...this.pending };
 			},
 			restore: () => {
-				this.committed = committed;
+				// Only what `tx` put there: a value from outside it was not rolled back.
+				for (const [name, setIn] of [...this.committedIn]) {
+					if (setIn !== tx) continue;
+					if (name in committed)
+						this.committed[name] = committed[name];
+					else delete this.committed[name];
+
+					Attributes.putBack(
+						name,
+						this.committedIn,
+						known.committedIn,
+					);
+					Attributes.putBack(name, this.writtenIn, known.writtenIn);
+					Attributes.putBack(name, this.writtenAt, known.writtenAt);
+				}
 				this.loaded = loaded;
-				for (const column of copiedOnRead) {
+				for (const column of unedited) {
 					if (
 						!(column in this.pending) ||
 						this.pending[column] === pending[column]
 					) {
-						this.copiedOnRead.add(column);
+						this.unedited.add(column);
 					}
 				}
 				const names = new Set([
@@ -370,10 +484,10 @@ export class Attributes {
 	}
 }
 
-/** @internal Taken on a model when a write begins. */
+/** @internal Taken on a model when a write in a transaction begins. */
 export interface Checkpoint {
 	/** Records the pending values the write is about to send. */
 	sending(): void;
-	/** Puts the committed values back, and the pending edits the write had cleared, but for edits made since. */
+	/** Puts back the committed values the transaction changed, and the pending edits the write had cleared, but for edits made since. */
 	restore(): void;
 }

@@ -31,6 +31,11 @@ export class FrozenDate extends Date {
 	override setUTCMonth = FrozenDate.refuse;
 	override setFullYear = FrozenDate.refuse;
 	override setUTCFullYear = FrozenDate.refuse;
+
+	static {
+		// A library copies a date with `new date.constructor(…)`, and moves the copy.
+		FrozenDate.prototype.constructor = Date;
+	}
 }
 
 interface ColumnFlags {
@@ -242,7 +247,7 @@ export class Column<T = unknown, P extends boolean = boolean, W = T> {
 			this.copiedByDraft &&
 			value !== null &&
 			typeof value === 'object' &&
-			!(value instanceof Uint8Array)
+			!ArrayBuffer.isView(value)
 		) {
 			return Object.freeze(value);
 		}
@@ -268,6 +273,15 @@ export class Column<T = unknown, P extends boolean = boolean, W = T> {
 		return this.codec.clone
 			? this.codec.clone(value)
 			: this.readBack(value);
+	}
+
+	/** @internal `copy`, or the value itself where the codec refuses it, as it may an edit not yet saved. */
+	snapshot(value: unknown): unknown {
+		try {
+			return this.copy(value);
+		} catch {
+			return value;
+		}
 	}
 
 	/** @internal The value as it reads back once stored: a date cut to the second, an empty string become null. */
@@ -296,14 +310,12 @@ export class Column<T = unknown, P extends boolean = boolean, W = T> {
 	 * null, or a time within the second a `unix` column keeps, is no change.
 	 */
 	storesAs(value: unknown, stored: unknown): boolean {
-		let form: unknown;
 		try {
-			form = this.readBack(value);
+			return this.same(this.readBack(value), stored);
 		} catch {
 			// A value the codec refuses is a change; saving it reports the refusal.
 			return false;
 		}
-		return this.same(form, stored);
 	}
 
 	/** @internal A bound value as SQLite hands it back: a boolean comes back as 1 or 0. */

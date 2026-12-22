@@ -122,6 +122,8 @@ export class LoadedRelations {
 		tx.onCommit(`${this.modelClass().name}.${name}`, async () => {
 			if (this.related.get(name) !== before.value)
 				LoadedRelations.release(before);
+			else if (this.lookups.get(name) !== before.lookup)
+				before.lookup?.release();
 			if (!live && this.related.get(name) === held)
 				await this.pointAgain([name]);
 		});

@@ -165,6 +165,7 @@ export class RelationWriter<R extends Model> {
 			const stored = match.map(column =>
 				probe.$attributes.draftValue(column),
 			);
+			probe.$discard();
 
 			// A member needs a value in every match column. Checked as stored, so '' in a column
 			// that stores empty strings as NULL counts as no value too.

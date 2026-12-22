@@ -1,6 +1,7 @@
+import { Clock } from '../database/clock';
 import type { Database } from '../database/database';
 import type { Transaction } from '../database/transaction';
-import { AfterCommitError, OrmError } from '../errors';
+import { AfterCommitError, OrmError, Unawaited } from '../errors';
 import {
 	DELETE_VERBS,
 	IN_WRITE,
@@ -9,7 +10,7 @@ import {
 	type CommitHandler,
 	type EventVerb,
 } from '../events/events';
-import { Attributes, type Checkpoint } from '../model/attributes';
+import type { Checkpoint } from '../model/attributes';
 import type { Model } from '../model/model';
 import type { Changes, ModelClass, Written } from '../model/types';
 import type { Entry, WriteKind } from '../query/live';
@@ -47,6 +48,7 @@ export class WriteLifecycle<M extends Model> {
 	private readonly verbs: readonly EventVerb[];
 	/** Handed to every handler of this write, and to no other write's. */
 	private readonly shared: object = {};
+	private isHolding = false;
 
 	private constructor(
 		private readonly modelClass: ModelClass<M>,
@@ -106,12 +108,9 @@ export class WriteLifecycle<M extends Model> {
 			try {
 				return await work(lifecycle);
 			} catch (error) {
-				// No savepoint of its own to roll back.
-				lifecycle.settlement.withdraw(
-					lifecycle.queued,
-					lifecycle.recorded,
-				);
-				lifecycle.restoreUnwritten();
+				// No savepoint of its own to roll back; what landed stays, and is settled with the rest.
+				if (lifecycle.recorded.length === 0)
+					lifecycle.settlement.withdraw(lifecycle.queued);
 				throw error;
 			} finally {
 				// A savepoint opened meanwhile may hold this write's statements: two writes ran unawaited.
@@ -125,17 +124,22 @@ export class WriteLifecycle<M extends Model> {
 			undefined,
 			Settlement.immediate(database),
 		);
-		// Held from here: what the write tells as it lands goes out with what its settlement tells.
-		Notices.hold();
 		let result: T;
 		try {
 			result = await work(lifecycle);
 		} catch (error) {
-			lifecycle.restoreUnwritten();
-			Notices.release();
+			// Failed after its row landed, as by a relation it could not load again: still settled.
+			if (lifecycle.recorded.length > 0) {
+				for (const failure of await lifecycle.settlement.run())
+					Unawaited.report(failure.error);
+				throw error;
+			}
+			lifecycle.settlement.drop();
+			if (lifecycle.isHolding) Notices.release();
 			throw error;
 		}
 
+		lifecycle.answered();
 		// No transaction to settle after: the write's own statement was its commit.
 		const failures = await lifecycle.settlement.run();
 		if (failures.length > 0) throw new AfterCommitError(result, failures);
@@ -182,6 +186,16 @@ export class WriteLifecycle<M extends Model> {
 			await this.fire(verb, 'before', announced);
 	}
 
+	/**
+	 * The statement has answered. Without a transaction, what the write tells is held from here,
+	 * to go out with what its settlement tells; not before, since it may wait long for its turn.
+	 */
+	answered(): void {
+		if (this.tx || this.isHolding) return;
+		this.isHolding = true;
+		Notices.hold();
+	}
+
 	/** Right before the statements go out: the values each model is about to send are noted, so a failure keeps what the app assigned since. */
 	sending(models: readonly M[]): void {
 		for (const model of models) this.tracked.get(model)?.sending();
@@ -197,11 +211,12 @@ export class WriteLifecycle<M extends Model> {
 			({ model, changes }) => [model, changes] as const,
 		);
 		const { kind } = this;
-		const at = Attributes.now();
+		const at = Clock.now();
 		const entries: Entry[] = landed.map(({ model, changes }) => ({
 			model,
 			kind,
 			changes,
+			key: WriteLifecycle.keyBefore(model, changes),
 			at,
 		}));
 		this.recorded.push(...entries);
@@ -217,6 +232,26 @@ export class WriteLifecycle<M extends Model> {
 				this.tx,
 			);
 		}
+	}
+
+	/** The signature of the key `model`'s row had before `changes`; a created row's own. */
+	private static keyBefore<M extends Model>(
+		model: M,
+		changes: Changes<M>,
+	): string | null {
+		const { table } = model.constructor as ModelClass;
+		const { columns } = table.primaryKey;
+		const written = changes as Record<
+			string,
+			{ from: unknown } | undefined
+		>;
+		return table.signature(
+			columns,
+			columns.map(
+				column =>
+					written[column]?.from ?? model.$attributes.get(column),
+			),
+		);
 	}
 
 	/** Runs the `:before` or `:after` handlers, inside the write's transaction. */
@@ -237,17 +272,17 @@ export class WriteLifecycle<M extends Model> {
 		}
 	}
 
-	/** If the write fails or its transaction rolls back, each model goes back to what it was when it began. */
+	/**
+	 * If the transaction rolls back, each model goes back to what it was when the write began.
+	 * Without one there is nothing to put back: a statement that failed changed no model.
+	 */
 	private track(models: readonly M[]): void {
+		const { tx } = this;
+		if (!tx) return;
 		for (const model of models) {
-			const checkpoint = model.$checkpoint();
+			const checkpoint = model.$checkpoint(tx);
 			this.tracked.set(model, checkpoint);
-			this.tx?.onRollback(() => checkpoint.restore());
+			tx.onRollback(() => checkpoint.restore());
 		}
-	}
-
-	/** For a failed write no rollback covers, which is one statement that did not land: its models go back. */
-	private restoreUnwritten(): void {
-		for (const checkpoint of this.tracked.values()) checkpoint.restore();
 	}
 }

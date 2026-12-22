@@ -12,7 +12,9 @@ export interface Entry {
 	model: Model;
 	kind: WriteKind;
 	changes: Changes<any>;
-	/** `Attributes.now()` when the write landed. */
+	/** The signature of the key the row had before the write, or of the one it was created with. */
+	key: string | null;
+	/** `Clock.now()` when the write landed. */
 	at: number;
 	/** A second instance of a deleted row, which another entry tells of already. */
 	isStray?: boolean;

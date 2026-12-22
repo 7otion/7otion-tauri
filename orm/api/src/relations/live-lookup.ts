@@ -50,6 +50,7 @@ export class LiveLookup<M extends Model> implements Live {
 			const row = entry.model as M;
 			if (entry.kind === 'deleted') {
 				if (row === held) heldGone = true;
+				else if (this.source.bounded) ask = true;
 				continue;
 			}
 			if (

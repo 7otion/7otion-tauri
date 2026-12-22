@@ -45,6 +45,8 @@ export class LiveRelation<R extends Model> implements Live {
 	readonly also: readonly Decider[];
 	private readonly classes: readonly object[];
 	private readonly bounded: boolean;
+	/** False for rows that are copies, which no write reaches: any write to one asks for them again. */
+	private readonly keyed: boolean;
 	private asking: Map<Model, Waiting<R>[]> | null = null;
 
 	private constructor(
@@ -56,6 +58,7 @@ export class LiveRelation<R extends Model> implements Live {
 		this.decidingColumns = relation.decidingColumns(name, constraint);
 		this.also = relation.others(name, constraint);
 		this.bounded = relation.bounded(name, constraint);
+		this.keyed = relation.keyed(name, constraint);
 		this.classes = [
 			...new Set<object>([
 				...relation.classes(),
@@ -110,8 +113,8 @@ export class LiveRelation<R extends Model> implements Live {
 		return {
 			...own,
 			modelClass: this.modelClass,
-			decidingColumns: this.decidingColumns,
-			bounded: this.bounded,
+			decidingColumns: this.keyed ? this.decidingColumns : null,
+			bounded: this.bounded || !this.keyed,
 			fetch: () => this.ask(parent),
 			follow: (live, seen) => this.join(live, key, seen),
 		};
@@ -196,6 +199,7 @@ export class LiveRelation<R extends Model> implements Live {
 
 	private unmoved(entry: Entry): boolean {
 		return (
+			this.keyed &&
 			entry.kind === 'updated' &&
 			!Object.keys(entry.changes).some(column => decidedBy(this, column))
 		);

@@ -161,8 +161,10 @@ export interface Source<M extends Model> extends Decided {
 	fetch(): Promise<readonly M[]>;
 	/** Columns of the model's table; null when any change may matter. */
 	decidingColumns: readonly string[] | null;
-	/** Under a limit or offset: a row that leaves may let another in. */
+	/** Any delete may matter: under a limit or offset a row that leaves may let another in, and a row read without its key is a copy the delete does not name. */
 	bounded: boolean;
+	/** Under an offset: a row before the first that stops matching moves every row up. */
+	shifts?: boolean;
 	/** At most one row can match, found by its primary key. */
 	unique?: boolean;
 	/** Whether `row` is one this source would fetch, when that is known without a query. */
@@ -257,7 +259,7 @@ export class LiveCollection<M extends Model>
 	async reconcile(entries: readonly Entry[]): Promise<void> {
 		if (this.released) return;
 
-		const { judge, bounded } = this.source;
+		const { judge, bounded, shifts } = this.source;
 		let ask = false;
 		let rows = this.rows;
 		const deleted = new Set<Model>();
@@ -284,7 +286,8 @@ export class LiveCollection<M extends Model>
 					decidedBy(this.source, column),
 				)
 			) {
-				if (judge) touched.add(row);
+				if (judge && !(shifts && entry.kind === 'updated'))
+					touched.add(row);
 				else ask = true;
 			}
 		}

@@ -25,7 +25,8 @@ export class SqlWriter {
 		) {
 			return `(${values.map(value => this.bind(value)).join(', ')})`;
 		}
-		return `(SELECT value FROM json_each(${this.bind(JSON.stringify(values))}))`;
+		// `+` drops the column's affinity, under which 5 would not match '5' in a TEXT column.
+		return `(SELECT +value FROM json_each(${this.bind(JSON.stringify(values))}))`;
 	}
 
 	/** The right side of a row-value IN, one tuple per row, read the way `list` reads a long one. */

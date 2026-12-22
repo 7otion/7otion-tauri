@@ -95,7 +95,10 @@ export class RowFinder<M extends Model> {
 					.query()
 					.whereAttributes(lookup as Partial<ColumnsOf<M>>)
 					.first(inner);
-				if (found) return whenFound(found, patch, inner);
+				if (found) {
+					created.$discard();
+					return whenFound(found, patch, inner);
+				}
 
 				created.fill(patch);
 				await created.save(inner);

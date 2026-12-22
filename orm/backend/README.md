@@ -30,8 +30,10 @@ connections, in WAL mode.
 - Waiting for the writer times out after 10 seconds with the code `busy`.
 
 Relative paths resolve against the app data directory. Loading the same file
-twice shares its connections. Handles left open by a reloaded page are closed
-and their transactions rolled back. A handle belongs to the webview that
+twice shares its connections. Handles left open by a reloaded page or a closed
+window are closed and their transactions rolled back. Closing the last one waits
+up to a second for the reads under way, then moves the `-wal` file's contents into the file, so
+it can be copied or replaced. A handle belongs to the webview that
 loaded it, or to the client named in an `x-7otion-client` header, which the
 IPC plugin sets for each browser connection; a client's handles are released
 when the event `7otion-ipc://client-closed` names it.
@@ -190,6 +192,9 @@ use tauri_plugin_7otion_sqlite::{DatabaseConfig, SqliteExt};
 
 app.sqlite().load("app.sqlite", None, Some(DatabaseConfig::new().key(key))).await?;
 ```
+
+sqlx logs none of an encrypted database's statements, since the first one holds
+the key.
 
 ## License
 

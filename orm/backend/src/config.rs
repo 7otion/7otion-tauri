@@ -3,6 +3,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use serde::Deserialize;
+#[cfg(feature = "encryption")]
+use sqlx::ConnectOptions;
 use sqlx::sqlite::SqliteConnectOptions;
 
 use crate::error::{Error, Result};
@@ -15,7 +17,12 @@ const DEFAULT_PRAGMAS: &[(&str, &str)] = &[
 ];
 
 /// Pragmas that change the file, which a read-only connection cannot.
-const WRITER_ONLY_PRAGMAS: &[&str] = &["journal_mode"];
+const WRITER_ONLY_PRAGMAS: &[&str] = &[
+    "journal_mode",
+    "auto_vacuum",
+    "user_version",
+    "application_id",
+];
 
 const DEFAULT_BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const DEFAULT_WRITER_WAIT: Duration = Duration::from_secs(10);
@@ -147,8 +154,10 @@ impl DatabaseConfig {
 
     #[cfg(feature = "encryption")]
     fn with_key(options: SqliteConnectOptions, key: &str) -> Result<SqliteConnectOptions> {
-        // sqlx runs `key` before every other PRAGMA, as SQLCipher requires.
-        Ok(options.pragma("key", format!("'{}'", key.replace('\'', "''"))))
+        // sqlx runs `key` before every other PRAGMA, as SQLCipher requires, and logs what it runs.
+        Ok(options
+            .pragma("key", format!("'{}'", key.replace('\'', "''")))
+            .disable_statement_logging())
     }
 
     #[cfg(not(feature = "encryption"))]

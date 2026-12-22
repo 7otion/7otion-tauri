@@ -1,14 +1,15 @@
 import { tick } from 'svelte';
 
+import { Clock } from '../database/clock';
 import type { Database } from '../database/database';
 import type { AfterCommitTask, Transaction } from '../database/transaction';
 import type { AfterCommitFailure } from '../errors';
 import type { CommitHandler } from '../events/events';
 import { IdentityMap } from '../model/identity-map';
-import type { Model } from '../model/model';
 import type { ModelClass } from '../model/types';
 import { LiveRegistry, type Entry } from '../query/live';
 import { Notices } from '../reactivity/notices';
+import { Adoption } from './adoption';
 
 /** A `:committed` handler, queued when its write began; `entries` are filled in once the write landed. */
 export interface QueuedHandler {
@@ -30,12 +31,14 @@ export class Settlement {
 		Transaction,
 		Settlement
 	>();
+	/** Those not yet done, per database. They may finish in another order than their writes landed. */
+	private static readonly underWay = new WeakMap<Database, Set<Settlement>>();
 
 	private task: AfterCommitTask | null = null;
 	/** This write's number, taken before its first statement. */
 	private readonly write: number;
-	/** Deleted rows a read made while their delete ran left a second instance for. */
-	private readonly strays: Entry[] = [];
+	/** On `Clock`, a moment before its first write landed. */
+	private since = 0;
 
 	private constructor(
 		private readonly database: Database,
@@ -60,13 +63,34 @@ export class Settlement {
 		if (!settlement.task || !tx.queued(settlement.task)) {
 			const queued = settlement;
 			settlement.task = tx.onCommit('settle', () => queued.settle());
+			settlement.begin();
+			tx.onRollback(() => queued.drop());
 		}
 		return settlement;
 	}
 
 	/** For a write with no transaction: `run` right after its statement. */
 	static immediate(database: Database): Settlement {
-		return new Settlement(database, [], []);
+		const settlement = new Settlement(database, [], []);
+		settlement.begin();
+		return settlement;
+	}
+
+	private begin(): void {
+		const others = Settlement.underWay.get(this.database) ?? new Set();
+		Settlement.underWay.set(this.database, others);
+		others.add(this);
+		this.since = Clock.now();
+	}
+
+	/** Nothing is left to settle: who held which key is kept only for the writes of the others. */
+	drop(): void {
+		const others = Settlement.underWay.get(this.database);
+		others?.delete(this);
+		const oldest = Math.min(
+			...[...(others ?? [])].map(({ since }) => since),
+		);
+		IdentityMap.of(this.database).settled(oldest);
 	}
 
 	record(entries: readonly Entry[]): void {
@@ -83,20 +107,15 @@ export class Settlement {
 		return queued;
 	}
 
-	/** Takes back what a write that failed had queued, when no savepoint rollback will. */
-	withdraw(
-		handlers: readonly QueuedHandler[],
-		entries: readonly Entry[],
-	): void {
-		for (const list of [this.handlers, this.entries] as unknown[][]) {
-			for (const item of list === this.handlers ? handlers : entries) {
-				const index = list.indexOf(item);
-				if (index !== -1) list.splice(index, 1);
-			}
+	/** Takes back the handlers a write that failed had queued, when no savepoint rollback will. */
+	withdraw(handlers: readonly QueuedHandler[]): void {
+		for (const handler of handlers) {
+			const index = this.handlers.indexOf(handler);
+			if (index !== -1) this.handlers.splice(index, 1);
 		}
 	}
 
-	/** Settles a write with no transaction, whose lifecycle held the notices when it began. */
+	/** Settles a write with no transaction, whose lifecycle held the notices once it had landed. */
 	async run(): Promise<AfterCommitFailure[]> {
 		let handle: () => Promise<AfterCommitFailure[]>;
 		try {
@@ -113,7 +132,9 @@ export class Settlement {
 	async settle(): Promise<() => Promise<AfterCommitFailure[]>> {
 		const failures: AfterCommitFailure[] = [];
 		const handlers = this.handlers.splice(0);
-		const { shared } = await this.madeTrue(failures);
+		const { shared } = await this.madeTrue(failures).finally(() =>
+			this.drop(),
+		);
 
 		return async () => {
 			for (const queued of handlers) {
@@ -141,20 +162,10 @@ export class Settlement {
 	): Promise<{ shared: (entry: Entry) => Entry }> {
 		const registry = LiveRegistry.of(this.database);
 		return registry.turn(async () => {
-			const resolved = new Map<Entry, Entry>();
-			const shared = (entry: Entry): Entry => {
-				let found = resolved.get(entry);
-				if (!found) {
-					found = this.adoptShared(entry);
-					resolved.set(entry, found);
-				}
-				return found;
-			};
 			const written = this.entries.splice(0);
-			const entries = written.map(shared);
-			entries.push(...this.strays.splice(0));
-			const map = IdentityMap.of(this.database);
-			for (const { model, at } of written) map.settled(model, at);
+			const adoption = new Adoption(this.database, written);
+			const shared = (entry: Entry) => adoption.shared(entry);
+			const entries = [...written.map(shared), ...adoption.strays];
 
 			for (const entry of entries) {
 				const signals = entry.model.$signals;
@@ -170,6 +181,7 @@ export class Settlement {
 			for (const [index, entry] of entries.entries()) {
 				if (
 					entry.kind === 'deleted' ||
+					!entry.model.$exists ||
 					entry.model === written[index]!.model
 				)
 					continue;
@@ -186,88 +198,5 @@ export class Settlement {
 			}
 			return { shared };
 		});
-	}
-
-	/**
-	 * The shared instance standing for a transaction's own, found by the key the row had before,
-	 * made when nobody holds one; a deleted row nobody held is told by a detached copy. The key
-	 * may be another row's by now, so the map is asked for what it held when the write landed.
-	 */
-	private adoptShared(entry: Entry): Entry {
-		const { model } = entry;
-		const modelClass = model.constructor as ModelClass;
-		const map = IdentityMap.of(this.database);
-		const signature = model.$attributes.persistedKeySignature();
-		const heldUnder = (key: string | null): Model | undefined =>
-			key === null ? undefined : map.heldAt(modelClass, key, entry.at);
-
-		if (!model.$scope) {
-			// A read made outside the transaction while it ran may have left another instance for the row.
-			const other =
-				entry.kind === 'deleted' ? heldUnder(signature) : undefined;
-			if (other && other !== model) {
-				Settlement.retire(other, signature);
-				this.strays.push({ ...entry, model: other, isStray: true });
-			}
-			return entry;
-		}
-
-		const before = Settlement.signatureBefore(entry);
-		let shared = heldUnder(before) ?? heldUnder(signature);
-
-		if (entry.kind === 'deleted') {
-			if (shared) {
-				Settlement.retire(shared, before ?? signature);
-				return { ...entry, model: shared };
-			}
-			const copy = new modelClass();
-			copy.$attributes.accept(model.$attributes.all());
-			return { ...entry, model: copy };
-		}
-
-		const isTaken =
-			signature !== null &&
-			map.get(modelClass, signature) !== heldUnder(signature);
-		if (!shared) {
-			shared = new modelClass();
-			shared.$attributes.accept(model.$attributes.all());
-		} else {
-			map.forget(shared, shared.$attributes.persistedKeySignature());
-			shared.$attributes.refreshed(model.$attributes.all());
-		}
-		shared.$exists = true;
-		if (!isTaken) map.register(shared);
-		return { ...entry, model: shared };
-	}
-
-	/** The key signature the row had before the write `entry` stands for. */
-	private static signatureBefore(entry: Entry): string | null {
-		const { table } = entry.model.constructor as ModelClass;
-		const columns = table.primaryKey.columns;
-		const changes = entry.changes as Record<
-			string,
-			{ from: unknown } | undefined
-		>;
-		return table.signature(
-			columns,
-			columns.map(column =>
-				changes[column] && entry.kind !== 'created'
-					? changes[column]!.from
-					: entry.model.$attributes.get(column),
-			),
-		);
-	}
-
-	/** A shared instance whose row is gone: it says so, keeps no edits, and leaves the map. */
-	private static retire(model: Model, signature: string | null): void {
-		model.$exists = false;
-		model.$signals.gone([]);
-		const before = model.$attributes.shownSnapshot();
-		model.$attributes.discard();
-		IdentityMap.of((model.constructor as ModelClass).database).forget(
-			model,
-			signature,
-		);
-		model.$edited(model.$attributes.shownChangedSince(before));
 	}
 }

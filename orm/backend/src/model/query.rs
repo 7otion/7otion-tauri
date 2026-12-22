@@ -95,7 +95,7 @@ impl<M: Model> Query<M> {
     }
 
     pub async fn all(self, db: &impl Executor) -> Result<Vec<M>> {
-        let (sql, params) = self.select("*")?;
+        let (sql, params) = self.select()?;
         let rows = db.rows(M::TABLE, &sql, params).await?;
         rows.into_iter().map(M::from_row).collect()
     }
@@ -104,8 +104,13 @@ impl<M: Model> Query<M> {
         Ok(self.limit(1).all(db).await?.into_iter().next())
     }
 
+    /// Every matching row, whatever the limit and offset, so a page and its total share a query.
     pub async fn count(self, db: &impl Executor) -> Result<i64> {
-        let (sql, params) = self.select("COUNT(*) AS \"count\"")?;
+        let (filter, params) = self.filter()?;
+        let sql = format!(
+            "SELECT COUNT(*) AS \"count\" FROM {}{filter}",
+            quote(M::TABLE)
+        );
         let mut rows = db.rows(M::TABLE, &sql, params).await?;
         match rows.first_mut() {
             Some(row) => row.field("count"),
@@ -128,9 +133,9 @@ impl<M: Model> Query<M> {
         self
     }
 
-    fn select(&self, what: &str) -> Result<(String, Vec<SqlValue>)> {
+    fn select(&self) -> Result<(String, Vec<SqlValue>)> {
         let (filter, mut params) = self.filter()?;
-        let mut sql = format!("SELECT {what} FROM {}{filter}", quote(M::TABLE));
+        let mut sql = format!("SELECT * FROM {}{filter}", quote(M::TABLE));
         if !self.order.is_empty() {
             let order = self
                 .order
@@ -191,12 +196,13 @@ pub async fn create<M: Model>(db: &impl Executor, values: Values) -> Result<M> {
         .iter()
         .map(|(column, _)| known::<M>(column))
         .collect::<Result<Vec<_>>>()?;
-    let marks = vec!["?"; values.len()].join(", ");
-    let sql = format!(
-        "INSERT INTO {} ({}) VALUES ({marks}) RETURNING *",
-        quote(M::TABLE),
-        columns.join(", ")
-    );
+    let row = if values.is_empty() {
+        "DEFAULT VALUES".to_owned()
+    } else {
+        let marks = vec!["?"; values.len()].join(", ");
+        format!("({}) VALUES ({marks})", columns.join(", "))
+    };
+    let sql = format!("INSERT INTO {} {row} RETURNING *", quote(M::TABLE));
     let params = values.into_iter().map(|(_, value)| value).collect();
     let row = db.rows(M::TABLE, &sql, params).await?.into_iter().next();
     M::from_row(row.ok_or(Error::RowGone { table: M::TABLE })?)
@@ -212,6 +218,10 @@ pub async fn create_many<M: Model>(db: &impl Executor, rows: Vec<Values>) -> Res
 
 pub async fn update<M: Model>(model: &M, db: &impl Executor, values: Values) -> Result<M> {
     let values = stamped::<M>(values, &[UPDATED_AT]);
+    if values.is_empty() {
+        let row = find::<M>(db, Raw(model.primary_value())).await?;
+        return row.ok_or(Error::RowGone { table: M::TABLE });
+    }
     let assignments = values
         .iter()
         .map(|(column, _)| Ok(format!("{} = ?", known::<M>(column)?)))
@@ -228,21 +238,41 @@ pub async fn update<M: Model>(model: &M, db: &impl Executor, values: Values) -> 
     M::from_row(row.ok_or(Error::RowGone { table: M::TABLE })?)
 }
 
+/// The lookup and the write share one transaction, so two calls racing for one row cannot both
+/// miss it and both create it.
 pub async fn update_or_create<M: Model>(
     db: &impl Executor,
     find: Values,
     set: Values,
 ) -> Result<M> {
+    let Some(transaction) = db.begin().await? else {
+        return found_or_created(db, find, set).await;
+    };
+    let model = found_or_created(&transaction, find, set).await?;
+    transaction.commit().await?;
+    Ok(model)
+}
+
+async fn found_or_created<M: Model>(db: &impl Executor, find: Values, set: Values) -> Result<M> {
     let mut query = Query::<M>::new();
     for (column, value) in &find {
-        query
-            .conditions
-            .push(Condition::Compare((*column).to_owned(), "=", value.clone()));
+        let column = (*column).to_owned();
+        query.conditions.push(match value {
+            SqlValue::Null => Condition::Null(column, true),
+            value => Condition::Compare(column, "=", value.clone()),
+        });
     }
-    match query.first(db).await? {
-        Some(model) => update(&model, db, set).await,
-        None => create(db, find.into_iter().chain(set).collect()).await,
+    if let Some(model) = query.first(db).await? {
+        return update(&model, db, set).await;
     }
+
+    let mut values = find;
+    values.retain(|(column, _)| {
+        !set.iter()
+            .any(|(given, _)| column_name(given) == column_name(column))
+    });
+    values.extend(set);
+    create(db, values).await
 }
 
 pub async fn delete<M: Model>(model: &M, db: &impl Executor) -> Result<()> {

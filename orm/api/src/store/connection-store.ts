@@ -28,7 +28,11 @@ export abstract class ConnectionStore extends Store {
 		if (!stores) {
 			const made = new Map<StoreClass<Store>, Held>();
 			ConnectionStore.ofDatabase.set(database, (stores = made));
-			database.onLeave(() => Store.endAll(made));
+			database.onLeave(() => {
+				// Forgotten, so connected again the database gets stores that end when it is left again.
+				ConnectionStore.ofDatabase.delete(database);
+				Store.endAll(made);
+			});
 		}
 		return Store.held(stores, this);
 	}

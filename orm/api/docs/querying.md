@@ -52,8 +52,13 @@ the relations the query loads, without reading the list again. The query is
 read again when the row's fate depends on something the judge does not decide:
 `LIKE`, raw SQL, `whereHas`, a join, `distinct`, a group, raw ordering, a JSON
 or custom column, or values of different types. A query with a limit or offset
-is read again when a written row matches it. Declare `nocase()` on every
+is read again when a written row matches it, one with an offset also when a
+column it filters or sorts by changed on any row, and one with a `selectRaw`
+when a row is created or such a column changed. Declare `nocase()` on every
 `COLLATE NOCASE` column, since the judge compares as the declaration says.
+
+Rows selected without their primary key are copies no write reaches, so such a
+query is read again after every write to its table.
 
 ```ts
 open.length;
@@ -104,7 +109,7 @@ await Post.query().whereIn('id', selection).delete(); // 40,000 ids is fine
 ```
 
 Up to 1,000 values bind one by one, as `IN (?, ?, …)`. A longer list binds as
-one JSON array, read back with `IN (SELECT value FROM json_each(?))`. It stays
+one JSON array, read back with `IN (SELECT +value FROM json_each(?))`. It stays
 one statement, so ordering, limits, counts, `update()`, `delete()`, `whereHas`
 and live queries need no splitting, and a key or indexed column is still looked
 up by its index. A null in the list means the same in both forms.
@@ -230,6 +235,8 @@ const perUser = await Post.query()
 ```
 
 Grouped rows aren't models, so read them with `rows()`, `pluck()` or `value()`.
+Where a raw selection is named as a column is, as in `SUM(amount) AS amount`,
+`pluck('amount')` and `value('amount')` read the raw selection.
 
 ## Raw fragments
 

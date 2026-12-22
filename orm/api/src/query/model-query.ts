@@ -1,3 +1,4 @@
+import { Clock } from '../database/clock';
 import type {
 	Row,
 	Statement,
@@ -7,7 +8,6 @@ import type {
 } from '../database/statement';
 import type { Transaction } from '../database/transaction';
 import { ModelNotFoundError, OrmError, QueryError } from '../errors';
-import { Attributes } from '../model/attributes';
 import type { Model } from '../model/model';
 import type {
 	ColumnKey,
@@ -66,7 +66,8 @@ export class ModelQuery<M extends Model, R = any>
 		readonly modelClass: ModelClass<M>,
 		/** @internal */
 		readonly builder: SelectBuilder,
-		private readonly eager: EagerPaths,
+		/** @internal */
+		readonly eager: EagerPaths,
 		/** @internal Inherited by every query derived from this one, never read afresh. */
 		readonly generation: number,
 	) {
@@ -114,78 +115,6 @@ export class ModelQuery<M extends Model, R = any>
 	/** The model whose rows this query reads; its table is `model.table.name`. */
 	get model(): ModelClass<M> {
 		return this.modelClass;
-	}
-
-	/**
-	 * @internal Whether `other` reads the same rows the same way: the same statement, and the same
-	 * relations to load, a constraint compared by the statement it builds.
-	 */
-	sameAs(other: ModelQuery<any, any>): boolean {
-		if (
-			other.modelClass !== this.modelClass ||
-			other.generation !== this.generation ||
-			!ModelQuery.sameStatement(this.toStatement(), other.toStatement())
-		) {
-			return false;
-		}
-		const paths = [...this.eager.keys()];
-		const others = [...other.eager.keys()];
-		if (paths.length !== others.length) return false;
-		return paths.every(
-			(path, index) =>
-				path === others[index] &&
-				this.sameConstraint(
-					path,
-					this.eager.get(path),
-					other.eager.get(path),
-				),
-		);
-	}
-
-	private sameConstraint(
-		path: string,
-		mine: EagerConstraint | undefined,
-		theirs: EagerConstraint | undefined,
-	): boolean {
-		if (mine === theirs) return true;
-		if (!mine || !theirs) return false;
-		let related: ModelClass<any> | undefined = this.modelClass;
-		for (const name of path.split('.')) {
-			related = related?.relations[name]?.relatedClass?.();
-		}
-		if (!related) return false;
-		try {
-			const base = related.query();
-			const built: unknown = mine(base);
-			const given: unknown = theirs(base);
-			return (
-				built instanceof ModelQuery &&
-				given instanceof ModelQuery &&
-				built.sameAs(given)
-			);
-		} catch {
-			return false;
-		}
-	}
-
-	private static sameStatement(a: Statement, b: Statement): boolean {
-		return (
-			a.sql === b.sql &&
-			a.params.length === b.params.length &&
-			a.params.every((value, index) => {
-				const other = b.params[index]!;
-				if (
-					value instanceof Uint8Array &&
-					other instanceof Uint8Array
-				) {
-					return (
-						value.length === other.length &&
-						value.every((byte, at) => byte === other[at])
-					);
-				}
-				return Object.is(value, other);
-			})
-		);
 	}
 
 	// shape
@@ -324,6 +253,9 @@ export class ModelQuery<M extends Model, R = any>
 	async get(tx?: Transaction): Promise<Collection<M>> {
 		if (tx) return new Collection(await this.getArray(tx));
 
+		const { builder } = this;
+		// Read without its key, a row is a copy no write reaches: every write asks for them again.
+		const keyed = this.selectsKey();
 		// Read and registered between two commits, so none lands unseen in between.
 		return LiveRegistry.of(this.modelClass.database).shared(
 			async () =>
@@ -331,10 +263,17 @@ export class ModelQuery<M extends Model, R = any>
 					{
 						modelClass: this.modelClass,
 						fetch: () => this.getArray(undefined, true),
-						decidingColumns: this.builder.decidingColumns(),
+						decidingColumns: keyed
+							? builder.decidingColumns()
+							: null,
 						also: this.also(),
-						bounded: this.builder.hasLimitOrOffset,
-						judge: this.judge(),
+						bounded: builder.hasLimitOrOffset || !keyed,
+						shifts: builder.skipsRows,
+						// A row that joins without a query lacks what a raw selection computes.
+						judge:
+							keyed && builder.selectedColumns()
+								? this.judge()
+								: undefined,
 					},
 					await this.getArray(),
 				),
@@ -437,7 +376,7 @@ export class ModelQuery<M extends Model, R = any>
 	async getArray(tx?: Transaction, keepLoaded = false): Promise<M[]> {
 		this.assertUngrouped('get');
 
-		const began = Attributes.now();
+		const began = Clock.now();
 		const rows = await this.run(this.rowsOfModel(), tx);
 		const hydrator = new Hydrator(
 			this.modelClass,
@@ -481,9 +420,11 @@ export class ModelQuery<M extends Model, R = any>
 
 	async exists(tx?: Transaction): Promise<boolean> {
 		// The selection stays: a HAVING may name one of its aliases.
-		const selected = this.builder.hasSelection
-			? this.builder
-			: this.builder.selectRaw('1');
+		// So does a distinct query's own, since `1` makes one row of them all, which an offset skips.
+		const selected =
+			this.builder.hasSelection || this.builder.isDistinct
+				? this.rowsOfModel()
+				: this.builder.selectRaw('1');
 		const rows = await this.run(selected.unordered().atMost(1), tx);
 		return rows.length > 0;
 	}
@@ -527,11 +468,15 @@ export class ModelQuery<M extends Model, R = any>
 		column: K,
 		tx?: Transaction,
 	): Promise<ColumnsOf<M>[K][]> {
-		// Added to the selection, which an ORDER BY or HAVING may name, rather than replacing it.
+		// Added to the selection, which an ORDER BY or HAVING may name, rather than replacing it,
+		// unless the selection computes a value under that name, which is then the one asked for.
+		const { builder } = this;
 		const rows = await this.run(
-			this.builder.hasSelection
-				? this.including([column]).builder
-				: this.builder.select(this.ofThisTable(column)),
+			!builder.hasSelection
+				? builder.select(this.ofThisTable(column))
+				: builder.computes(column)
+					? builder
+					: this.including([column]).builder,
 			tx,
 		);
 		return rows.map(
@@ -674,6 +619,19 @@ export class ModelQuery<M extends Model, R = any>
 	/** Written with the table's name, so a join, added before or after, cannot make it ambiguous. */
 	private ofThisTable(column: string): string {
 		return this.table.qualified(column);
+	}
+
+	/** @internal Whether each row read is the shared instance of its row. */
+	selectsKey(): boolean {
+		const { builder } = this;
+		return (
+			!builder.hasSelection ||
+			builder.selects('*') ||
+			builder.selects(`${this.table.name}.*`) ||
+			this.table.primaryKey.columns.every(column =>
+				builder.selects(this.ofThisTable(column)),
+			)
+		);
 	}
 
 	/** With a join and no chosen columns, only this table's columns make a model. */

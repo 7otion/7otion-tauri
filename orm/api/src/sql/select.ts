@@ -213,6 +213,21 @@ export class SelectBuilder extends Filtered implements StatementSource {
 		);
 	}
 
+	/** Whether a raw or aggregate selection is given the name `alias`, as in `SUM(amount) AS amount`. */
+	computes(alias: string): boolean {
+		const escaped = alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+		// Not `CAST(… AS text)`, which names a type.
+		const named = new RegExp(
+			`\\bAS\\s+["\`[]?${escaped}(?!\\w|["\`\\]]?\\s*\\))`,
+			'i',
+		);
+		return this.parts.columns.some(
+			selection =>
+				(selection.kind === 'aggregate' && selection.alias === alias) ||
+				(selection.kind === 'raw' && named.test(selection.sql)),
+		);
+	}
+
 	/** @internal How many values each row holds; 0 when every column is selected. */
 	get selectionWidth(): number {
 		return this.parts.columns.length;
@@ -242,6 +257,11 @@ export class SelectBuilder extends Filtered implements StatementSource {
 
 	get hasLimitOrOffset(): boolean {
 		return this.parts.limit !== null || this.parts.offset !== null;
+	}
+
+	/** Whether rows come before the first one read. */
+	get skipsRows(): boolean {
+		return (this.parts.offset ?? 0) > 0;
 	}
 
 	/** @internal Columns whose change can change which rows match or their order; null when a join, a group or raw SQL that names no reads hides them. */

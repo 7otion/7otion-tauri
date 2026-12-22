@@ -2,6 +2,8 @@ import { tick, untrack } from 'svelte';
 
 import { Unawaited } from '../errors';
 import { LiveRegistry, type Live } from '../query/live';
+import type { ModelClass } from '../model/types';
+import { Asked } from '../query/asked';
 import type { ModelQuery } from '../query/model-query';
 import { Pause } from '../reactivity/pause.svelte';
 
@@ -18,7 +20,7 @@ export abstract class Followed<H extends Releasable> {
 	#settling: Promise<H>;
 	#loading: Promise<unknown> = Promise.resolve();
 	/** The query asked for last; one built again the same is not asked for twice. */
-	#asked: ModelQuery<any, any> | null = null;
+	#asked: Asked | null = null;
 	readonly #pause: Pause | null;
 
 	constructor(build: () => ModelQuery<any, any>, initial: H) {
@@ -28,8 +30,9 @@ export abstract class Followed<H extends Releasable> {
 		$effect(() => {
 			const query = build();
 			untrack(() => {
-				if (this.#asked?.sameAs(query)) return;
-				this.#asked = query;
+				const asked = Asked.of(query);
+				if (asked && this.#asked?.sameAs(asked)) return;
+				this.#asked = asked;
 				this.#settling = this.load(query);
 			});
 		});
@@ -67,10 +70,9 @@ export abstract class Followed<H extends Releasable> {
 	private catchUp(): void {
 		const held: Releasable & Partial<Live> = this.#held;
 		// What is held before the first load lands follows nothing.
-		if (this.#asked && held.refetch) {
-			const { database } = this.#asked.modelClass;
-			LiveRegistry.of(database).catchUp(held as Live);
-		}
+		if (!held.refetch) return;
+		const { database } = held.modelClass as ModelClass;
+		LiveRegistry.of(database).catchUp(held as Live);
 	}
 
 	/** A result from a load begun earlier than the latest is dropped; the latest wins whatever order they land in. */

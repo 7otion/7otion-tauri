@@ -106,7 +106,9 @@ readonly covers = this.query(() =>
 );
 ```
 
-A constraint on a relation to load is compared by the statement it builds.
+A constraint on a relation to load is compared by the statement it built when
+the query was asked for, so one that reads state is asked again once that
+changes and the query is built again.
 
 A component can also own a query with `new Query(() => …)`; it ends with the
 component.

@@ -22,6 +22,9 @@ use crate::value;
 /// Identifies one open transaction. Never reused within a process.
 pub(crate) type TxId = u64;
 
+/// Short, since every database's commands wait while one closes.
+const CLOSING_READS_WAIT: Duration = Duration::from_secs(1);
+
 static NEXT_TRANSACTION: AtomicU64 = AtomicU64::new(1);
 
 /// One open database file: a writer connection, and read-only connections for everything else.
@@ -313,10 +316,11 @@ impl Database {
             }
         }
 
+        // The writer last: only a writing connection closed alone moves the WAL into the file.
+        self.readers.close().await;
         if let Some(connection) = self.writer.lock().await.connection.take() {
             connection.close().await?;
         }
-        self.readers.close().await;
         Ok(())
     }
 
@@ -703,6 +707,7 @@ impl Writer {
 
 /// The read-only connections, lent to one statement at a time each.
 struct Readers {
+    count: u32,
     idle: std::sync::Mutex<Vec<SqliteConnection>>,
     permits: Semaphore,
 }
@@ -710,6 +715,7 @@ struct Readers {
 impl Readers {
     fn new(connections: Vec<SqliteConnection>) -> Self {
         Self {
+            count: u32::try_from(connections.len()).expect("the config counts readers in a u32"),
             permits: Semaphore::new(connections.len()),
             idle: std::sync::Mutex::new(connections),
         }
@@ -736,8 +742,9 @@ impl Readers {
         })
     }
 
-    /// A reader still out is dropped when it comes back.
+    /// Waits a moment for the readers still out; one out longer is dropped when it comes back.
     async fn close(&self) {
+        let _all = timeout(CLOSING_READS_WAIT, self.permits.acquire_many(self.count)).await;
         self.permits.close();
         let idle: Vec<SqliteConnection> = self
             .idle

@@ -42,6 +42,8 @@ impl Schema {
     }
 
     pub fn view(&mut self, name: &str, select: &str) {
+        // SQLite keeps the text without these, and a file is checked against what it keeps.
+        let select = select.trim_end_matches(|end: char| end.is_whitespace() || end == ';');
         self.assert_name(name);
         if self.tables.contains_key(name) {
             self.fail(format!("{name} names a table, so it cannot name a view"));
@@ -151,6 +153,11 @@ impl Schema {
         let mut held: Vec<Index> = before.indexes();
 
         for step in &blueprint.steps {
+            if meets_deferred(step, &blueprint, &physical, &target) {
+                self.rebuild(&physical, &target);
+                physical = target.clone();
+                held = target.indexes();
+            }
             match step {
                 Step::Add(at) => {
                     let column = blueprint.columns[*at].clone();
@@ -167,15 +174,7 @@ impl Schema {
                     }
                     self.check_column(&target, &column);
 
-                    // SQLite adds a column in place unless its default is an expression, or it
-                    // is a foreign key whose default is not null.
-                    let in_place = column.default != Some(DefaultValue::Now)
-                        && !(column.references.is_some() && column.default.is_some())
-                        && !column
-                            .generated
-                            .as_ref()
-                            .is_some_and(|generated| generated.stored);
-                    if in_place {
+                    if adds_in_place(&column) {
                         let sql = column.sql(target.referenced_key(&column, &self.tables));
                         self.push(format!("ALTER TABLE {} ADD COLUMN {sql}", quote(table)));
                         physical.columns.push(column.clone());
@@ -506,6 +505,46 @@ impl Schema {
 
     fn fail(&self, message: String) -> ! {
         panic!("migration {}: {message}", self.migration);
+    }
+}
+
+/// SQLite adds a column in place unless its default is an expression, or it is a foreign key
+/// whose default is not null.
+fn adds_in_place(column: &Column) -> bool {
+    column.default != Some(DefaultValue::Now)
+        && !(column.references.is_some() && column.default.is_some())
+        && !column
+            .generated
+            .as_ref()
+            .is_some_and(|generated| generated.stored)
+}
+
+/// Whether `step`, run on the file as it is, would meet what an earlier step left to the rebuild:
+/// a column still there, one not there yet, or an expression not yet replaced.
+fn meets_deferred(step: &Step, blueprint: &Blueprint, physical: &Table, target: &Table) -> bool {
+    match step {
+        Step::Add(at) => {
+            let column = &blueprint.columns[*at];
+            let computed_from = |name: &str| {
+                column
+                    .generated
+                    .as_ref()
+                    .is_some_and(|generated| generated.expression.contains(name))
+            };
+            adds_in_place(column)
+                && (physical.column(&column.name).is_some()
+                    || target.columns.iter().any(|wanted| {
+                        physical.column(&wanted.name).is_none() && computed_from(&wanted.name)
+                    }))
+        }
+        Step::Rename(_, to) => physical.column(to).is_some(),
+        Step::Drop(_) => physical.columns.iter().any(|held| {
+            held.generated.is_some()
+                && target
+                    .column(&held.name)
+                    .is_some_and(|wanted| !wanted.same_definition(held))
+        }),
+        Step::Change(..) | Step::Index(..) | Step::DropIndex(..) => false,
     }
 }
 

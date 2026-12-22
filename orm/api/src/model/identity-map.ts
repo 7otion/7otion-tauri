@@ -1,6 +1,6 @@
+import { Clock } from '../database/clock';
 import type { Database } from '../database/database';
 import type { Transaction } from '../database/transaction';
-import { Attributes } from './attributes';
 import type { Model } from './model';
 import type { ModelClass } from './types';
 
@@ -9,9 +9,9 @@ interface Slot {
 	signature: string;
 }
 
-/** A key a write gave a model, until the write is settled. */
-interface Taken {
-	/** On `Attributes.now()`. */
+/** A write that gave a key to another instance, or to none. */
+interface Passed {
+	/** On `Clock`. */
 	at: number;
 	/** The instance held for the key until then. */
 	from: Model | undefined;
@@ -31,7 +31,8 @@ export class IdentityMap {
 	/** Per class, not per table: two classes over one table are two shared instances. */
 	private readonly held = new Map<object, Map<string, WeakRef<Model>>>();
 	private readonly pinned = new Set<Model>();
-	private readonly taken = new WeakMap<Model, Taken>();
+	/** Per class and key, the writes not yet settled that passed it on, in order. */
+	private readonly passed = new Map<object, Map<string, Passed[]>>();
 
 	/** Drops a slot once its instance was collected, so a stale key is never handed out. */
 	private readonly collected = new FinalizationRegistry<Slot>(slot => {
@@ -73,43 +74,72 @@ export class IdentityMap {
 			M | undefined;
 	}
 
-	/** The instance held for `signature` at `moment`, on `Attributes.now()`: a model given the key since is passed over. */
+	/** The instance held for `signature` at `moment`, on `Clock`, whichever writes gave the key to since. */
 	heldAt<M extends Model>(
 		modelClass: ModelClass<M>,
 		signature: string,
 		moment: number,
 	): M | undefined {
-		let held: Model | undefined = this.get(modelClass, signature);
-		let until = Infinity;
-		while (held) {
-			const taken = this.taken.get(held);
-			// One given a key again since it was replaced ends the walk, which so only goes back.
-			if (!taken || taken.at <= moment || taken.at >= until) break;
-			until = taken.at;
-			held = taken.from;
-		}
-		return held as M | undefined;
+		const next = this.passed
+			.get(modelClass)
+			?.get(signature)
+			?.find(({ at }) => at > moment);
+		return next
+			? (next.from as M | undefined)
+			: this.get(modelClass, signature);
 	}
 
 	/** Registers `model` under the key a write just gave it. Returns what undoes it, for a rollback. */
 	take(model: Model): () => void {
-		const known = this.taken.get(model);
+		const signature = model.$attributes.persistedKeySignature();
+		if (signature === null) return () => {};
 		const from = this.register(model);
-		this.taken.set(model, {
-			at: Attributes.now(),
-			from: from ?? known?.from,
-		});
+		const undo = this.pass(model.constructor, signature, from);
 		return () => {
-			if (known) this.taken.set(model, known);
-			else this.taken.delete(model);
+			undo();
 			if (from) this.register(from);
 		};
 	}
 
-	/** The write that landed at `moment` is settled, so what `model` took its key from is let go. */
-	settled(model: Model, moment: number): void {
-		const taken = this.taken.get(model);
-		if (taken && taken.at <= moment) this.taken.delete(model);
+	/** Forgets `model` under `signature`, which a write just took its row from. Returns what undoes the note of it, for a rollback. */
+	leave(model: Model, signature: string | null): () => void {
+		const { constructor } = model;
+		if (
+			signature === null ||
+			this.get(constructor as ModelClass, signature) !== model
+		)
+			return () => {};
+		this.forget(model, signature);
+		return this.pass(constructor, signature, model);
+	}
+
+	private pass(
+		modelClass: object,
+		signature: string,
+		from: Model | undefined,
+	): () => void {
+		const keys = this.passed.get(modelClass) ?? new Map<string, Passed[]>();
+		this.passed.set(modelClass, keys);
+		const passed = { at: Clock.tick(), from };
+		keys.set(signature, [...(keys.get(signature) ?? []), passed]);
+		return () => {
+			const others = (keys.get(signature) ?? []).filter(
+				other => other !== passed,
+			);
+			if (others.length > 0) keys.set(signature, others);
+			else keys.delete(signature);
+		};
+	}
+
+	/** The writes up to `moment` are settled, so nobody asks who held a key before then. */
+	settled(moment: number): void {
+		for (const keys of this.passed.values()) {
+			for (const [signature, passed] of keys) {
+				const later = passed.filter(({ at }) => at > moment);
+				if (later.length > 0) keys.set(signature, later);
+				else keys.delete(signature);
+			}
+		}
 	}
 
 	/** `model` becomes the shared instance for its row. Returns the other one it replaced, if any was held. */
