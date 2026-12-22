@@ -115,6 +115,24 @@ impl Database {
         Ok(WriterGuard(self.acquire_writer().await?))
     }
 
+    /// Writes the database as it stands to `into`, a file that must not exist yet, through
+    /// SQLite's `VACUUM INTO` on a reader, so writes go on meanwhile.
+    pub async fn back_up(&self, into: impl AsRef<Path>) -> Result<()> {
+        let into = into.as_ref();
+        let target = into.to_str().ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("{} is not valid text", into.display()),
+            )
+        })?;
+        let mut reader = self.readers.acquire(&self.id).await?;
+        sqlx::query("VACUUM INTO ?")
+            .bind(target)
+            .execute(&mut *reader)
+            .await?;
+        Ok(())
+    }
+
     pub(crate) fn config(&self) -> &DatabaseConfig {
         &self.config
     }

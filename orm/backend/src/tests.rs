@@ -915,6 +915,32 @@ fn rust_shares_the_writer_with_javascript() {
 }
 
 #[test]
+fn a_backup_is_the_database_as_it_stands_while_a_write_holds_the_writer() {
+    let directory = TempDirectory::new("backup");
+    run(async {
+        let databases = directory.databases();
+        let (handle, database) = open(&databases, None).await;
+        exec(&database, handle, "CREATE TABLE t (a)", None).await;
+        exec(&database, handle, "INSERT INTO t VALUES (1), (2)", None).await;
+        let copy = directory.0.join("copy.sqlite");
+
+        let writer = database.lock().await.unwrap();
+        database.back_up(&copy).await.unwrap();
+        drop(writer);
+
+        let (other, backup) = databases
+            .load_handle(copy.to_str().unwrap(), None, None, "main")
+            .await
+            .unwrap();
+        assert_eq!(
+            scalar(&backup, other, "SELECT count(*) FROM t", None).await,
+            json!(2)
+        );
+        assert!(database.back_up(&copy).await.is_err());
+    });
+}
+
+#[test]
 fn a_relative_path_needs_the_data_directory() {
     run(async {
         let databases = Databases::new(None, HashMap::new());

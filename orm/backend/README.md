@@ -59,6 +59,9 @@ sqlx::query("DELETE FROM sessions").execute(&mut *writer).await?;
 `lock()` takes the writer, so JavaScript writes wait until the guard is dropped.
 Keep it short.
 
+`db.back_up("copy.sqlite").await?` writes the database as it stands to a new
+file through SQLite's `VACUUM INTO`, on a reader, so writes go on meanwhile.
+
 If Rust opens a file that JavaScript also uses, pass the same migration set name
 on both sides. Call `app.sqlite().release(db.id())` when Rust is done with it.
 
