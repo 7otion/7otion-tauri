@@ -15,6 +15,19 @@ interface Passed {
 	at: number;
 	/** The instance held for the key until then. */
 	from: Model | undefined;
+	/** Its row left the key, rather than another taking it. */
+	isLeft: boolean;
+	/** The transaction it was written in, unseen outside it until that commits. */
+	tx: Transaction | undefined;
+}
+
+const NONE: readonly Passed[] = [];
+
+/** The instance a read finds a row on. */
+export interface Found<M extends Model> {
+	model: M | undefined;
+	/** The row has left the key since the read began. */
+	hasLeft: boolean;
 }
 
 /**
@@ -31,8 +44,11 @@ export class IdentityMap {
 	/** Per class, not per table: two classes over one table are two shared instances. */
 	private readonly held = new Map<object, Map<string, WeakRef<Model>>>();
 	private readonly pinned = new Set<Model>();
-	/** Per class and key, the writes not yet settled that passed it on, in order. */
+	/** Per class and key, the writes that passed it on, in order, while a moment of `asking` is before them. */
 	private readonly passed = new Map<object, Map<string, Passed[]>>();
+	/** The moments the reads and settlements under way may ask about: who held a key from then on. */
+	private readonly asking = new Set<{ since: number }>();
+	private prunedTo = 0;
 
 	/** The instances whose rows were deleted, for a row that comes back to be the same object. */
 	private readonly departed = new Map<object, Map<string, WeakRef<Model>>>();
@@ -70,10 +86,10 @@ export class IdentityMap {
 		);
 	}
 
-	/** `model` was held under `before`, and is now held under its key if its row exists. */
-	moved(model: Model, before: string | null): void {
+	/** `model` was held under `before`, and is now held under its key if its row exists. Returns the other instance held for that. */
+	moved(model: Model, before: string | null): Model | undefined {
 		this.forget(model, before);
-		if (model.$exists) this.register(model);
+		return model.$exists ? this.register(model) : undefined;
 	}
 
 	/** The shared instance for `modelClass`'s row `signature`, while one is held. */
@@ -100,20 +116,109 @@ export class IdentityMap {
 			: this.get(modelClass, signature);
 	}
 
-	/** Registers `model` under the key a write just gave it. Returns what undoes it, for a rollback. */
-	take(model: Model): () => void {
+	/**
+	 * The instance a read made in `readIn` that `began` then finds the row `signature` on: the one
+	 * held, or the one the row has left the key with since. What a transaction still open passed on
+	 * is as it was to a read outside it.
+	 */
+	seenBy<M extends Model>(
+		modelClass: ModelClass<M>,
+		signature: string,
+		began: number,
+		readIn?: Transaction,
+	): Found<M> {
+		const unseen = this.unseen(modelClass, signature, began, readIn);
+		const left = unseen.find(({ isLeft }) => isLeft);
+		const isAsItWas =
+			!left ||
+			(IdentityMap.isOpen(left.tx) &&
+				unseen.every(({ isLeft }) => isLeft));
+		return isAsItWas
+			? { model: this.get(modelClass, signature), hasLeft: false }
+			: { model: left.from as M | undefined, hasLeft: true };
+	}
+
+	private static isOpen(tx: Transaction | undefined): boolean {
+		return tx?.settledAt === null;
+	}
+
+	/** Whether a write passed `signature` on that a read outside every transaction did not see, having `began` before it. */
+	isPassedSince(
+		modelClass: object,
+		signature: string,
+		began: number,
+	): boolean {
+		return this.unseen(modelClass, signature, began).length > 0;
+	}
+
+	/** Whether the last write to pass `signature` on by `moment` gave it to another row. */
+	isTakenBy(modelClass: object, signature: string, moment: number): boolean {
+		const passed = this.passed.get(modelClass)?.get(signature) ?? [];
+		const before = passed.filter(({ at }) => at <= moment);
+		return before.at(-1)?.isLeft === false;
+	}
+
+	/** Whether a write passed `signature` on after `since`, up to `until`. */
+	isPassedBetween(
+		modelClass: object,
+		signature: string,
+		since: number,
+		until: number,
+	): boolean {
+		const passed = this.passed.get(modelClass)?.get(signature) ?? [];
+		return passed.some(({ at }) => at > since && at <= until);
+	}
+
+	private unseen(
+		modelClass: object,
+		signature: string,
+		began: number,
+		readIn?: Transaction,
+	): readonly Passed[] {
+		const passed = this.passed.get(modelClass)?.get(signature);
+		if (!passed) return NONE;
+		return passed.filter(
+			({ at, tx }) =>
+				at > began ||
+				(tx !== undefined &&
+					tx !== readIn &&
+					(tx.settledAt === null || tx.settledAt > began)),
+		);
+	}
+
+	/** Registers `model` under the key a write in `tx` just gave it. Returns the other instance held for it, and what undoes it, for a rollback. */
+	take(
+		model: Model,
+		tx?: Transaction,
+	): { replaced: Model | undefined; undo: () => void } {
 		const signature = model.$attributes.persistedKeySignature();
-		if (signature === null) return () => {};
-		const from = this.register(model);
-		const undo = this.pass(model.constructor, signature, from);
-		return () => {
-			undo();
-			if (from) this.register(from);
+		if (signature === null) return { replaced: undefined, undo: () => {} };
+		// The row made now is another than the one deleted under the key before.
+		const departed = this.departed.get(model.constructor);
+		const before = departed?.get(signature);
+		departed?.delete(signature);
+		const replaced = this.register(model);
+		const unpass = this.pass(model.constructor, signature, {
+			from: replaced,
+			isLeft: false,
+			tx,
+		});
+		return {
+			replaced,
+			undo: () => {
+				unpass();
+				if (before) departed!.set(signature, before);
+				if (replaced) this.register(replaced);
+			},
 		};
 	}
 
-	/** Forgets `model` under `signature`, which a write just took its row from. Returns what undoes the note of it, for a rollback. */
-	leave(model: Model, signature: string | null): () => void {
+	/** Forgets `model` under `signature`, which a write in `tx` just took its row from. Returns what undoes the note of it, for a rollback. */
+	leave(
+		model: Model,
+		signature: string | null,
+		tx?: Transaction,
+	): () => void {
 		const { constructor } = model;
 		if (
 			signature === null ||
@@ -122,22 +227,33 @@ export class IdentityMap {
 			return () => {};
 		this.forget(model, signature);
 		this.depart(model, signature);
-		return this.pass(constructor, signature, model);
+		return this.pass(constructor, signature, {
+			from: model,
+			isLeft: true,
+			tx,
+		});
 	}
 
 	/** Its row is gone, by no write of its own: it says so, keeps no edits, and is held no more. */
 	retire(model: Model): void {
-		model.$exists = false;
+		model.$stands(false);
 		model.$signals.gone([]);
 		const before = model.$attributes.shownSnapshot();
 		model.$attributes.discard();
-		const signature = model.$attributes.persistedKeySignature();
-		this.forget(model, signature);
-		if (signature !== null) this.depart(model, signature);
+		this.leave(model, model.$attributes.persistedKeySignature());
 		model.$edited(model.$attributes.shownChangedSince(before));
 	}
 
-	/** The instance the row `signature` had when it was deleted, held for it again; none once it was collected. */
+	/** The row `signature` is gone, and no instance was held for it. */
+	gone(modelClass: object, signature: string): void {
+		this.pass(modelClass, signature, {
+			from: undefined,
+			isLeft: true,
+			tx: undefined,
+		});
+	}
+
+	/** The instance the row `signature` had when it was deleted, to be held for it again; none once it was collected. */
 	revive<M extends Model>(
 		modelClass: ModelClass<M>,
 		signature: string,
@@ -146,9 +262,7 @@ export class IdentityMap {
 		const model = rows?.get(signature)?.deref() as M | undefined;
 		rows?.delete(signature);
 		// A write that was rolled back, or that gave the row another key, left it with a row.
-		if (!model || model.$exists) return undefined;
-		this.register(model);
-		return model;
+		return model?.$exists ? undefined : model;
 	}
 
 	private depart(model: Model, signature: string): void {
@@ -178,11 +292,11 @@ export class IdentityMap {
 	private pass(
 		modelClass: object,
 		signature: string,
-		from: Model | undefined,
+		how: Omit<Passed, 'at'>,
 	): () => void {
 		const keys = this.passed.get(modelClass) ?? new Map<string, Passed[]>();
 		this.passed.set(modelClass, keys);
-		const passed = { at: Clock.tick(), from };
+		const passed = { at: Clock.tick(), ...how };
 		keys.set(signature, [...(keys.get(signature) ?? []), passed]);
 		return () => {
 			const others = (keys.get(signature) ?? []).filter(
@@ -193,11 +307,28 @@ export class IdentityMap {
 		};
 	}
 
-	/** The writes up to `moment` are settled, so nobody asks who held a key before then. */
-	settled(moment: number): void {
+	/** Keeps who held which key from now on, until what it returns is called. */
+	keep(): () => void {
+		const asked = { since: Clock.now() };
+		this.asking.add(asked);
+		return () => {
+			this.asking.delete(asked);
+			this.prune();
+		};
+	}
+
+	private prune(): void {
+		if (this.passed.size === 0) return;
+		const oldest = Math.min(...[...this.asking].map(({ since }) => since));
+		if (oldest === Infinity) {
+			this.passed.clear();
+			return;
+		}
+		if (oldest === this.prunedTo) return;
+		this.prunedTo = oldest;
 		for (const keys of this.passed.values()) {
 			for (const [signature, passed] of keys) {
-				const later = passed.filter(({ at }) => at > moment);
+				const later = passed.filter(({ at }) => at > oldest);
 				if (later.length > 0) keys.set(signature, later);
 				else keys.delete(signature);
 			}

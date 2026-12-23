@@ -172,10 +172,13 @@ export class ModelInsert<M extends Model> {
 			const supplied = this.supplied(unsent, returned[index]);
 			const before = model.$attributes.shownSnapshot();
 			model.$attributes.written(sent[index]!, supplied, tx);
-			model.$exists = true;
+			model.$stands(true, tx);
 			// Inserted, the model is its row's instance.
-			const giveBack = IdentityMap.holding(model).take(model);
-			tx?.onRollback(giveBack);
+			const { replaced, undo } = IdentityMap.holding(model).take(
+				model,
+				tx,
+			);
+			tx?.onRollback(undo);
 			model.$edited(model.$attributes.shownChangedSince(before));
 			// What the database filled in, a generated id above all, is written too.
 			return {
@@ -184,6 +187,7 @@ export class ModelInsert<M extends Model> {
 					...sent[index]!,
 					...supplied,
 				}),
+				replaced,
 			};
 		});
 	}

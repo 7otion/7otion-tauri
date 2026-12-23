@@ -25,6 +25,8 @@ import { Settlement } from './settlement';
 export interface Landed<M> {
 	model: M;
 	changes: Changes<M>;
+	/** See `Entry.replaced`. */
+	replaced?: Model;
 }
 
 /**
@@ -136,6 +138,7 @@ export class WriteLifecycle<M extends Model> {
 			}
 			lifecycle.settlement.drop();
 			if (lifecycle.isHolding) Notices.release();
+			await lifecycle.settlement.rolledBack();
 			throw error;
 		}
 
@@ -167,6 +170,7 @@ export class WriteLifecycle<M extends Model> {
 	 */
 	async start(models: readonly M[], announced: Written<M>): Promise<void> {
 		this.track(models);
+		this.settlement.concerns(models);
 		// Queued before any `:before` handler runs: a write a handler makes queues its own
 		// `:committed` handlers after this write's, in the order the writes began.
 		for (const verb of [...this.verbs].reverse()) {
@@ -212,12 +216,13 @@ export class WriteLifecycle<M extends Model> {
 		);
 		const { kind } = this;
 		const at = Clock.now();
-		const entries: Entry[] = landed.map(({ model, changes }) => ({
+		const entries: Entry[] = landed.map(({ model, changes, replaced }) => ({
 			model,
 			kind,
 			changes,
 			key: WriteLifecycle.keyBefore(model, changes),
 			at,
+			replaced,
 		}));
 		this.recorded.push(...entries);
 		this.settlement.record(entries);

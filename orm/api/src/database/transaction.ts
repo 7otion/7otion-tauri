@@ -17,6 +17,9 @@ export interface AfterCommitTask {
 	run: () => unknown;
 }
 
+/** Puts back what a write changed; a function it returns runs once every other has. */
+type Restorer = () => unknown;
+
 /** What the transaction did that a reader is told of only once it commits. */
 const NOTICES = { journal: 'notices' };
 
@@ -41,7 +44,7 @@ export class Transaction {
 	private queue: Promise<void> = Promise.resolve();
 
 	private readonly journals = new Map<object, unknown[]>();
-	private readonly restorers: (() => void)[] = [];
+	private readonly restorers: Restorer[] = [];
 
 	/** @internal Created by `Database.transaction()` only. */
 	constructor(
@@ -141,20 +144,40 @@ export class Transaction {
 	}
 
 	/** @internal Runs if what is written from here on is rolled back, by the transaction or an enclosing savepoint. */
-	onRollback(restore: () => void): void {
+	onRollback(restore: Restorer): void {
 		this.restorers.push(restore);
 	}
 
-	/** @internal Runs the `onRollback` work, newest first; `from` keeps what a savepoint found already there. */
-	undo(from = 0): void {
+	/**
+	 * @internal Runs the `onRollback` work, newest first; `from` keeps what a savepoint found already
+	 * there. Everything is put back by the time this returns, but for what the work left to do after.
+	 */
+	async undo(from = 0): Promise<void> {
+		const failed = (error: unknown) =>
+			console.error(
+				'[orm] Undoing a write after a rollback failed.',
+				error,
+			);
+		const afterwards: (() => unknown)[] = [];
 		for (const restore of this.restorers.splice(from).reverse()) {
 			try {
-				restore();
+				const after = restore();
+				if (typeof after === 'function')
+					afterwards.push(after as () => unknown);
 			} catch (error) {
-				console.error(
-					'[orm] Undoing a write after a rollback failed.',
-					error,
-				);
+				failed(error);
+			}
+		}
+		for (const after of afterwards) {
+			// The handle takes no more work, and rolls back whole.
+			if (this.open && this.broken) {
+				this.restorers.push(() => after);
+				continue;
+			}
+			try {
+				await after();
+			} catch (error) {
+				failed(error);
 			}
 		}
 	}
@@ -296,10 +319,11 @@ export class Transaction {
 			}
 		}
 
-		this.undo(restoreFrom);
+		const undone = this.undo(restoreFrom);
 		for (const [owner, entries] of this.journals) {
 			entries.length = marks.get(owner) ?? 0;
 		}
+		await undone;
 	}
 
 	private assertOpen(action: string): void {

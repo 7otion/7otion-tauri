@@ -19,6 +19,17 @@ export class Flights {
 		if (index !== -1) this.underWay.splice(index, 1);
 	}
 
+	get areUnderWay(): boolean {
+		return this.underWay.length > 0;
+	}
+
+	/** Whether `picks` picks what a write under way sends. */
+	some(
+		picks: (values: Readonly<Record<string, unknown>>) => boolean,
+	): boolean {
+		return this.underWay.some(({ values }) => picks(values));
+	}
+
 	/** The write begun last that sends `column`, `own` aside. */
 	last(column: string, own?: Flight): Flight | undefined {
 		return this.underWay

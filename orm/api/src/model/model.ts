@@ -3,6 +3,7 @@ import { Transaction } from '../database/transaction';
 import { ModelNotFoundError, OrmError } from '../errors';
 import { DraftReaders } from './draft-readers';
 import { ModelSignals } from './signals';
+import { StandIns } from './stand-ins';
 import {
 	EventRegistry,
 	IN_WRITE,
@@ -44,6 +45,7 @@ import {
 	type SyncResult,
 } from '../write/relation-writer';
 import { RowFinder } from '../write/row-finder';
+import { SecondInstances } from '../write/second-instances';
 import { WriteLifecycle } from '../write/write-lifecycle';
 import { Accessors } from './accessors';
 import { Attributes, type Checkpoint } from './attributes';
@@ -428,6 +430,9 @@ abstract class BaseModel {
 	/** @internal */
 	declare $exists: boolean;
 
+	/** @internal The transaction that made `$exists` what it is, whose rollback takes it back. */
+	declare $standsBy: Transaction | null;
+
 	/** @internal The `Model.connect()` count this instance belongs to; a read sets its query's. */
 	declare $generation: number;
 
@@ -443,17 +448,26 @@ abstract class BaseModel {
 	constructor() {
 		const modelClass = new.target as unknown as ModelClass;
 
-		// Not enumerable, so an instance shows no own keys.
+		// Not enumerable, so an instance shows no own keys; configurable for `StandIns`.
 		Object.defineProperties(this, {
 			$attributes: {
 				value: new Attributes(modelClass.table, modelClass.name),
+				configurable: true,
 			},
-			$relations: { value: new LoadedRelations(this) },
-			$exists: { value: false, writable: true },
-			$generation: { value: BaseModel.$generation, writable: true },
-			$scope: { value: null, writable: true },
-			$draft: { value: null, writable: true },
-			$signals: { value: new ModelSignals() },
+			$relations: {
+				value: new LoadedRelations(this),
+				configurable: true,
+			},
+			$exists: { value: false, writable: true, configurable: true },
+			$standsBy: { value: null, writable: true, configurable: true },
+			$generation: {
+				value: BaseModel.$generation,
+				writable: true,
+				configurable: true,
+			},
+			$scope: { value: null, writable: true, configurable: true },
+			$draft: { value: null, writable: true, configurable: true },
+			$signals: { value: new ModelSignals(), configurable: true },
 		});
 
 		Accessors.prepare(modelClass, BaseModel.prototype);
@@ -501,17 +515,38 @@ abstract class BaseModel {
 		if (columns.length > 0) this.$signals.edited(columns);
 	}
 
-	/** @internal A read found the row with other values than the model showed: `columns`, and the row itself when it was taken for gone. */
+	/**
+	 * @internal A read that `began` then, in `tx`, found the row, which `isThere` still unless it
+	 * left since; `isTold` for one written elsewhere. Whether the model shows something it did not.
+	 */
 	$refreshed(
 		values: Readonly<Record<string, unknown>>,
-		tx?: Transaction,
-		began?: number,
-	): void {
-		const columns = this.$attributes.refreshed(values, tx, began);
-		const found = !this.$exists;
-		this.$exists = true;
-		if (found) this.$signals.created();
+		{
+			tx,
+			began,
+			isThere = true,
+			isTold,
+		}: {
+			tx?: Transaction;
+			began?: number;
+			isThere?: boolean;
+			isTold?: boolean;
+		} = {},
+	): boolean {
+		const columns = this.$attributes.refreshed(values, tx, began, isTold);
+		const found = isThere && !this.$exists;
+		if (found) {
+			this.$stands(true, tx);
+			this.$signals.created();
+		}
 		if (columns.length > 0) this.$signals.committed(columns);
+		return found || columns.length > 0;
+	}
+
+	/** @internal The row is in the database, or is not, as `tx` left it when given. */
+	$stands(exists: boolean, tx?: Transaction): void {
+		this.$exists = exists;
+		this.$standsBy = tx ?? null;
 	}
 
 	/** @internal */
@@ -544,19 +579,28 @@ abstract class BaseModel {
 	 */
 	$checkpoint(tx: Transaction): Checkpoint {
 		const values = this.$attributes.checkpoint(tx);
-		const existed = this.$exists;
+		const [existed, by] = [this.$exists, this.$standsBy];
+		// Taken now: by the rollback the models may read another database, or none.
+		const map = IdentityMap.holding(this);
 		return {
 			sending: () => values.sending(),
 			restore: () => {
 				const signature = this.$attributes.persistedKeySignature();
 				const before = this.$attributes.shownSnapshot();
 				values.restore();
-				this.$exists = existed;
-				IdentityMap.holding(this).moved(this, signature);
+				if (this.$standsBy === tx)
+					this.$stands(existed, by ?? undefined);
+				// Gone meanwhile by another write, it has no row to save its edits on.
+				else if (existed && !this.$exists) this.$attributes.discard();
+				const second = map.moved(this, signature);
 				this.$edited(this.$attributes.shownChangedSince(before));
 				// The committed values a handle showed at once are back, with no commit to say so.
 				const { table } = this.constructor as unknown as ModelClass;
 				this.$signals.gone(table.columns.keys());
+				// Read while the write had the row gone, or under another key.
+				if (!second || this.$generation !== BaseModel.$generation)
+					return;
+				return () => SecondInstances.settle(this, second);
 			},
 		};
 	}
@@ -589,6 +633,11 @@ abstract class BaseModel {
 			);
 		}
 		Accessors.assertUnshadowed(this);
+	}
+
+	/** @internal From here on this instance answers for `model`, the one of the same row. */
+	$standFor(model: Model): void {
+		StandIns.make(this, model, BaseModel.prototype);
 	}
 
 	/** @internal Refuses a model that is not in the database, or was read without its key, which `action` needs to find its row. */
@@ -758,12 +807,15 @@ abstract class BaseModel {
 		const modelClass = this.constructor as unknown as ModelClass<this>;
 		const key = this.$attributes.persistedKey();
 
-		if (this.$attributes.persistedKeySignature() === null) {
+		const signature = this.$attributes.persistedKeySignature();
+		if (signature === null) {
 			throw new OrmError(
 				`[orm] Cannot refresh a ${modelClass.name} without its primary key.`,
 			);
 		}
 
+		const map = IdentityMap.holding(this);
+		const held = map.get(modelClass, signature);
 		const fresh = await modelClass
 			.query()
 			.whereKey(key as PrimaryKeyOf<this>)
@@ -778,9 +830,18 @@ abstract class BaseModel {
 		// Read as itself, the shared instance already holds the fresh values.
 		if (fresh !== this) {
 			const checkpoint = tx && this.$checkpoint(tx);
-			this.$refreshed(fresh.$attributes.all(), tx);
+			this.$refreshed(fresh.$attributes.all(), { tx });
 			// What was read inside a transaction that rolls back was never committed.
 			tx?.onRollback(() => checkpoint!.restore());
+			// Deleted, its row was made again: one instance is held for it.
+			if (!fresh.$scope && !this.$scope) {
+				if (held) {
+					this.$standFor(held);
+				} else {
+					map.register(this);
+					fresh.$standFor(this);
+				}
+			}
 		}
 		await this.$relations.replay(this.$relations.recorded(paths), tx);
 	}
