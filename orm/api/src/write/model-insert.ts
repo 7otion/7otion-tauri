@@ -252,8 +252,12 @@ export class ModelInsert<M extends Model> {
 			// A model without an id leaves it out, for the database to generate.
 			const generated = table.primaryKey.generatedIn(values);
 			if (generated) delete values[generated];
-			// A deleted row saved again still shows what the database computed for it.
-			for (const column of table.computed) delete values[column];
+			// A deleted row saved again still shows what the database computed for it, and what a
+			// join or a raw selection read beside it.
+			for (const column of Object.keys(values)) {
+				if (!table.has(column) || table.computed.includes(column))
+					delete values[column];
+			}
 
 			// Taken now: a value the app assigns or edits while the INSERT runs belongs to the
 			// next save, not this one.
