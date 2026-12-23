@@ -245,16 +245,13 @@ export class BelongsToMany<R extends Model, RC = unknown> extends KeyedRelation<
 		const links: Row[] = [];
 
 		for (const chunk of Chunks.of([...new Set(parentKeys)], 1)) {
-			links.push(
-				...(
-					await this.parentClass.database.run(
-						SelectBuilder.from(pivot)
-							.select(foreignPivotKey, relatedPivotKey)
-							.whereIn(foreignPivotKey, chunk),
-						tx,
-					)
-				).rows,
+			const { rows } = await this.parentClass.database.run(
+				SelectBuilder.from(pivot)
+					.select(foreignPivotKey, relatedPivotKey)
+					.whereIn(foreignPivotKey, chunk),
+				tx,
 			);
+			for (const row of rows) links.push(row);
 		}
 		return links;
 	}
