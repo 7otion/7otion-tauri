@@ -287,6 +287,22 @@ describe('a loaded relation follows the database', () => {
 		expect(post.author).toBeNull();
 	});
 
+	test('a to-one does not take a row moved to it and deleted, each through another instance', async () => {
+		const db = await open();
+		const cy = (await User.query().with('profile').where('id', 3).first())!;
+		const first = (await Profile.find(1))!;
+		const second = await Profile.create({ user_id: 2, bio: 'second' });
+
+		await db.transaction(async tx => {
+			await Profile.query()
+				.where('id', '>', 0)
+				.update({ user_id: 3 }, tx);
+			await first.delete(tx);
+		});
+
+		expect(cy.profile).toBe(second);
+	});
+
 	test('a to-one pointed at a row held without some of its columns holds it whole', async () => {
 		const db = await open();
 		const post = (await Post.query()

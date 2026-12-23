@@ -207,9 +207,11 @@ export abstract class KeyedRelation<
 		entry: Reaching,
 		columns: readonly string[],
 	): { now: unknown[]; before: unknown[] } {
-		const values = entry.was ?? entry.model.$attributes.all();
-		const now = columns.map(column => values[column]);
-		if (entry.kind !== 'updated') return { now, before: now };
+		const now = KeyedRelation.valuesOf(entry.model, columns);
+		if (entry.kind !== 'updated') {
+			const { was } = entry;
+			return { now, before: was ? columns.map(name => was[name]) : now };
+		}
 		const changes = entry.changes as Record<
 			string,
 			{ from: unknown } | undefined
