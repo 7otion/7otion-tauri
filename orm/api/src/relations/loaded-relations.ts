@@ -17,6 +17,8 @@ interface Held {
 	had: boolean;
 	value: unknown;
 	lookup: LiveLookup<any> | undefined;
+	/** The app's transaction it was read in, which left nothing following it. */
+	readIn: Transaction | undefined;
 }
 
 /** The one load of a relation whose result is still wanted. */
@@ -30,6 +32,8 @@ export class LoadedRelations {
 	private readonly related = new Map<string, unknown>();
 	/** The to-one values kept right after each commit, by relation. */
 	private readonly lookups = new Map<string, LiveLookup<any>>();
+	/** For a value no source follows, the app's transaction it was read in. */
+	private readonly readIn = new Map<string, Transaction>();
 	/** For a list read in a transaction, the live one it replaced, which holds its rows once that commits. */
 	private readonly standing = new WeakMap<object, LiveCollection<Model>>();
 
@@ -98,11 +102,14 @@ export class LoadedRelations {
 			had: this.related.has(name),
 			value: this.related.get(name),
 			lookup: this.lookups.get(name),
+			readIn: this.readIn.get(name),
 		};
 		// A list handed out goes on as the relation's, so what shows it follows every later load.
 		const standing = Array.isArray(value)
 			? this.standingOf(before.value)
 			: undefined;
+		if (tx?.ownsReads) this.readIn.set(name, tx);
+		else this.readIn.delete(name);
 		if (standing && followed && !tx) {
 			standing.renew(followed, value as Model[]);
 			if (before.value === standing) return;
@@ -142,7 +149,7 @@ export class LoadedRelations {
 		// Put back only while this is still what is held: a newer value is not undone.
 		tx.onRollback(() => {
 			if (this.related.get(name) !== held) return;
-			LoadedRelations.release({ had: true, value: held, lookup });
+			LoadedRelations.release({ value: held, lookup });
 			if (before.had) {
 				if (before.lookup) {
 					this.related.set(name, before.lookup.value);
@@ -153,6 +160,11 @@ export class LoadedRelations {
 				}
 				this.forget(name);
 				this.model.$signals.pointed(name);
+				if (before.readIn) this.readIn.set(name, before.readIn);
+				else this.readIn.delete(name);
+				// Committed while this one ran, it left the rows of a transaction that is over.
+				if (before.readIn && !before.readIn.isOpen)
+					this.pointOnceUndone(name);
 			} else {
 				this.clear(name);
 			}
@@ -160,7 +172,7 @@ export class LoadedRelations {
 		tx.onCommit(`${this.modelClass().name}.${name}`, async () => {
 			const now = this.related.get(name);
 			if (now === held && standing) {
-				LoadedRelations.release({ had: true, value: held, lookup });
+				LoadedRelations.release({ value: held, lookup });
 				if (followed)
 					standing.renew(followed, (held as Collection<Model>).rows);
 				this.related.set(name, standing);
@@ -195,18 +207,21 @@ export class LoadedRelations {
 		this.awaited.delete(name);
 		this.forget(name);
 		LoadedRelations.release({
-			had: this.related.has(name),
 			value: this.related.get(name),
 			lookup: this.lookups.get(name),
 		});
 		this.lookups.delete(name);
+		this.readIn.delete(name);
 		const had = this.related.delete(name);
 		if (had) this.model.$signals.pointed(name);
 		return had;
 	}
 
 	/** A value no longer held stops following the database. */
-	private static release({ value, lookup }: Held): void {
+	private static release({
+		value,
+		lookup,
+	}: Pick<Held, 'value' | 'lookup'>): void {
 		if (value instanceof Collection) value.release();
 		lookup?.release();
 	}

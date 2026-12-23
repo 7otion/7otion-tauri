@@ -161,6 +161,41 @@ describe('a commit put right while a transaction that rolls back has written its
 		expect([post.user_id, post.author?.name]).toEqual([4, 'Dee']);
 	});
 
+	test('a relation both transactions read is shared again, the first of them committed', async () => {
+		const db = await open();
+		const [ann] = await everyone();
+		const held = new Held(orm.crate, sql => sql.includes('`roles`'));
+		const slow = Role.query().get();
+		await held.reached(1);
+		let isDone = false;
+		const first = db.transaction(async tx => {
+			await ann!.update({ name: 'Anna' }, tx);
+			await ann!.refresh(['posts', 'profile'], tx);
+			isDone = true;
+		});
+		await until(() => isDone);
+		await rejection(
+			db.transaction(async tx => {
+				await ann!.refresh(['posts', 'profile'], tx);
+				held.release();
+				await slow;
+				await first;
+				throw new Error('undo');
+			}),
+		);
+		held.restore();
+		const post = (await Post.find(1))!;
+		const profile = (await Profile.find(1))!;
+		await until(() => ann!.posts.includes(post));
+
+		expect(ann!.posts.includes(post)).toBe(true);
+		expect(ann!.profile).toBe(profile);
+		await profile.delete();
+		await post.delete();
+		expect(ann!.profile).toBeNull();
+		expect(ann!.posts.pluck('title')).toEqual(['A2']);
+	});
+
 	test('a list read while the transaction has a row of it elsewhere holds that row again', async () => {
 		const db = await open();
 		const bob = (await User.find(2))!;
