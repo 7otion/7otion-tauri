@@ -81,7 +81,8 @@ const users = await User.query()
 
 One query per relation, however many parents. A constraint callback must return
 the query it builds. A `limit()` in it counts the rows of all the parents
-together, not of each.
+together, not of each; after a write, the parent concerned is read again alone. For
+"the latest three of each", query each parent.
 
 ## Lazy loading
 

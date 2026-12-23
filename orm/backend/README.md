@@ -73,8 +73,12 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite", "runti
 The open pages are told which rows Rust wrote, through `lock()`, a model or a
 transaction, once it lets the writer go: their models and live queries show them
 by themselves. That covers the tables the file had when it was opened, and needs
-`core:event:default`, part of `core:default`, in the page's capability. A
-transaction still open when a `lock()` guard drops is rolled back.
+`core:event:default`, part of `core:default`, in the page's capability. A page
+that opens while Rust is writing is not told of that write: emit an event once an
+import at startup is done, for the page to read again. A transaction still open when
+a `lock()` guard drops is rolled back.
+
+Change tables in migrations: `ALTER TABLE … DROP COLUMN` fails on an open file.
 
 `db.back_up("copy.sqlite").await?` writes the database as it stands to a new
 file through SQLite's `VACUUM INTO`, on a reader, so writes go on meanwhile. A
@@ -150,7 +154,8 @@ named by a keyword is written `r#ref`.
 | … `.delete(db)`                                     | refused with a limit or an offset            |
 
 Conditions are `where_eq`, `where_ne`, `where_lt`, `where_gt`, `where_in`,
-`where_null` and `where_not_null`; `where_eq` with `None` asks `IS NULL`.
+`where_null` and `where_not_null`; `where_eq` with `None` asks `IS NULL`, while a
+`None` in `where_in` matches no row.
 
 `db` is the `&Database`, where a read takes a reader and a write the writer, or
 `&tx`. A transaction holds the writer until `commit` or `rollback`, and dropping

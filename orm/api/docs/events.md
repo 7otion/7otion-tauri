@@ -17,13 +17,16 @@ class Post extends Model<typeof Post.schema> {
 
 	static readonly events: ModelEvents<Post> = {
 		'save:before': written => {
-			for (const [post] of written) {
-				post.draft().slug = slugify(post.draft().title);
+			for (const [post, changes] of written) {
+				if (changes.title) post.draft().slug = slugify(changes.title.to);
 			}
 		},
 	};
 }
 ```
+
+Take what is written from `changes`: `update({ title })` goes past the draft, which
+still shows the old title.
 
 What happens to the rows pointing at a deleted model is declared with
 `onDelete` on their relation, not written in a handler: see

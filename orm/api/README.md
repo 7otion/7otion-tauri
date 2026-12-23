@@ -138,6 +138,10 @@ CASCADE`) only show up on the next read. Writes from Rust show by themselves.
 - Inside a transaction, pass `tx` to reads as well as writes.
 - `belongsToMany` and `morphTo` don't support composite keys.
 - Integers larger than 2^53 are rejected rather than rounded.
+- A live list with a `join` doesn't follow the joined table; `whereHas` does
+  ([Querying](docs/querying.md#selecting-ordering-joins)).
+- A `limit()` in a `with()` constraint is not one per parent
+  ([Relationships](docs/relationships.md#eager-loading)).
 
 ## Development
 

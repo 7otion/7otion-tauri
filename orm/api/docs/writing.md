@@ -55,7 +55,9 @@ const removed = await User.deleteMany(users);
 ```
 
 Bulk writes are batched into as few statements as possible and wrapped in a
-transaction when they need more than one.
+transaction when they need more than one. `createMany` sends the rows that set the
+same columns together, so where they differ, generated ids don't follow the order
+given, and a parent and its child in one table belong in two calls.
 
 ## Many models, skipping the ones already there
 
