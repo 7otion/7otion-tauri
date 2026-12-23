@@ -19,7 +19,7 @@ import { WriteOrder } from './write-order';
 export interface Landed<M> {
 	model: M;
 	changes: Changes<M>;
-	/** See `Entry.replaced`. */
+	/** The instance held for the row's new key until the write landed. */
 	replaced?: Model;
 }
 
@@ -34,6 +34,8 @@ export class WriteLifecycle<M extends Model> {
 	private readonly tracked = new Map<M, Checkpoint>();
 	/** Handed to every handler of this write, and to no other write's. */
 	private readonly shared: object = {};
+	/** On `Clock`, when its statements went out. */
+	private sentAt = 0;
 
 	private constructor(
 		private readonly modelClass: ModelClass<M>,
@@ -224,6 +226,7 @@ export class WriteLifecycle<M extends Model> {
 
 	/** Right before the statements go out: the values each model is about to send are noted, so a failure keeps what the app assigned since. */
 	sending(models: readonly M[]): void {
+		this.sentAt = Clock.now();
 		for (const model of models) this.tracked.get(model)?.sending();
 	}
 
@@ -247,7 +250,7 @@ export class WriteLifecycle<M extends Model> {
 				kind === 'deleted' ? { ...model.$attributes.all() } : undefined,
 			key: WriteLifecycle.keyBefore(model, changes),
 			at,
-			replaced,
+			...this.heldBefore(replaced),
 		}));
 		for (const entry of entries) {
 			this.recorded.push(entry);
@@ -267,6 +270,16 @@ export class WriteLifecycle<M extends Model> {
 				this.tx,
 			);
 		}
+	}
+
+	/** Read since the statement went out, it is the row's: nobody else sees what a transaction writes. */
+	private heldBefore(
+		replaced: Model | undefined,
+	): Pick<Entry, 'second' | 'ousted'> {
+		if (!replaced) return {};
+		return !this.tx && replaced.$attributes.wasReadSince(this.sentAt)
+			? { second: replaced }
+			: { ousted: replaced };
 	}
 
 	/** The signature of the key `model`'s row had before `changes`; a created row's own. */

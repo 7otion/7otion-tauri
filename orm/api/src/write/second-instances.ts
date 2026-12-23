@@ -16,16 +16,18 @@ export class SecondInstances {
 	readonly strays: Entry[] = [];
 	private readonly united: { model: Model; paths: EagerPaths }[] = [];
 
-	/** `second` stands for `model`, whose row `entry` tells of. */
-	unite(entry: Entry, model: Model, second: Model): void {
+	/** `second` stands for `model`, whose row `entry` tells of. It was read after that write, or, unless `hasSeen`, before. */
+	unite(entry: Entry, model: Model, second: Model, hasSeen: boolean): void {
 		// The instance of the first of two writes that took the key stands for the second's already.
 		if (StandIns.owner(second) !== second) return;
 		this.united.push({ model, paths: second.$relations.recorded() });
+		const was = { ...second.$attributes.all() };
 		const shown = model.$attributes.shownSnapshot();
 		model.$attributes.takeNewer(
 			second.$attributes,
-			new Set(Object.keys(entry.changes)),
-			entry.at,
+			hasSeen
+				? { columns: new Set(Object.keys(entry.changes)), at: entry.at }
+				: undefined,
 		);
 		model.$edited(model.$attributes.shownChangedSince(shown));
 		IdentityMap.holding(second).forget(
@@ -38,6 +40,7 @@ export class SecondInstances {
 			model: second,
 			kind: 'deleted',
 			changes: {},
+			was,
 			isStray: true,
 		});
 	}
@@ -59,7 +62,7 @@ export class SecondInstances {
 			at: Clock.now(),
 		};
 		const seconds = new SecondInstances();
-		seconds.unite(entry, model, second);
+		seconds.unite(entry, model, second, false);
 		const registry = LiveRegistry.of(database);
 		await registry.commit(async () => {
 			const failures = await seconds.loadRelations();

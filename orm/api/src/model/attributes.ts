@@ -152,28 +152,34 @@ export class Attributes {
 	}
 
 	/**
-	 * @internal What `other`, a second instance of the row, was told later than this one. It was made
-	 * once the write that landed at `at` had, so of the `written` columns it knows more, but for
-	 * those written here since.
+	 * @internal What `other`, a second instance of the row, was told later than this one. `seen` is
+	 * the write it was first read after, though before its answer: of what that one wrote, but for
+	 * what was written here since, it knows more.
 	 */
 	takeNewer(
 		other: Attributes,
-		written: ReadonlySet<string>,
-		at: number,
+		seen?: { columns: ReadonlySet<string>; at: number },
 	): void {
 		for (const [name, value] of Object.entries(other.committed)) {
-			const known = this.knownAt(name);
-			const mine = written.has(name) && known <= at ? 0 : known;
-			const theirs = other.knownAt(name);
-			if (name in this.committed && theirs <= mine) continue;
+			const isOfSeen =
+				seen?.columns.has(name) === true &&
+				(this.writtenAt.get(name) ?? 0) <= seen.at;
+			if (
+				!isOfSeen &&
+				name in this.committed &&
+				other.knownAt(name) <= this.knownAt(name)
+			)
+				continue;
 			this.commit(name, value);
-			this.noteRead([name], theirs);
+			this.noteRead([name], other.knownAt(name));
 		}
 	}
 
+	/** Since when the value is known: what a transaction wrote, since it was over. */
 	private knownAt(name: string): number {
 		return Math.max(
 			this.writtenAt.get(name) ?? 0,
+			this.writtenIn.get(name)?.settledAt ?? 0,
 			this.columnsReadAt?.get(name) ?? this.readAt,
 		);
 	}
@@ -339,6 +345,14 @@ export class Attributes {
 		)
 			return true;
 		return (this.writtenAt.get(name) ?? 0) > moment;
+	}
+
+	/** @internal Whether a read begun since `moment` gave any of the values. */
+	wasReadSince(moment: number): boolean {
+		return (
+			this.readAt > moment ||
+			[...(this.columnsReadAt?.values() ?? [])].some(at => at > moment)
+		);
 	}
 
 	private isReadSince(name: string, moment: number): boolean {

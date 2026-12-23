@@ -22,9 +22,9 @@ interface Life {
  * written, which a read beside the write made, stands for the row's own from then on.
  */
 export class Adoption {
-	/** Second instances of deleted rows, which no other entry tells of. */
-	readonly strays: readonly Entry[];
-	/** Those of the rows still there. */
+	/** Instances of rows that are gone, which no other entry tells of. */
+	readonly strays: Entry[];
+	/** Those of rows still there. */
 	readonly seconds = new SecondInstances();
 	private readonly map: IdentityMap;
 	private readonly began = Clock.now();
@@ -41,11 +41,26 @@ export class Adoption {
 		for (const life of lives.filter(Adoption.isOver)) this.end(life);
 		this.carryOn(lives.filter(life => !Adoption.isOver(life)));
 		for (const entry of entries) {
-			if (entry.replaced && !entry.model.$scope)
-				this.seconds.unite(entry, entry.model, entry.replaced);
+			const { model, second, ousted } = entry;
+			if (model.$scope) continue;
+			if (second) this.seconds.unite(entry, model, second, true);
+			if (ousted) this.oust(entry, ousted);
 		}
 		for (const [entry, second] of secondsUnderOldKeys)
-			this.seconds.unite(entry, entry.model, second);
+			this.seconds.unite(entry, entry.model, second, false);
+	}
+
+	/** `entry` gave its row the key `ousted` was held for, so the row that one shows is gone. */
+	private oust(entry: Entry, ousted: Model): void {
+		if (!ousted.$exists) return;
+		this.map.retire(ousted);
+		this.strays.push({
+			...entry,
+			model: ousted,
+			kind: 'deleted',
+			changes: {},
+			isStray: true,
+		});
 	}
 
 	/** What a read made outside the transaction while it ran made of a row it gave another key. */
@@ -187,7 +202,10 @@ export class Adoption {
 		)
 			return;
 		const { replaced } = this.map.take(shared);
-		if (replaced) this.seconds.unite(entry, shared, replaced);
+		if (!replaced) return;
+		if (replaced.$attributes.wasReadSince(entry.at))
+			this.seconds.unite(entry, shared, replaced, true);
+		else this.oust(entry, replaced);
 	}
 
 	private tell(life: Life, shared: Model): void {

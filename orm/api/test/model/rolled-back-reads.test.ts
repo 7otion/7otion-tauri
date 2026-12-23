@@ -56,6 +56,35 @@ describe('what was read in a savepoint or transaction that rolls back', () => {
 		expect([ann.name, ann.age]).toEqual(['Annie', 1]);
 	});
 
+	test('is the row as it is, read in a savepoint within the one that wrote it', async () => {
+		const db = await orm.open();
+		await User.create({ name: 'Ann', age: 1 });
+		await db.transaction(async tx => {
+			const own = await User.findOrFail(1, tx);
+			await rejection(
+				tx.savepoint(async () => {
+					await db.run(new Statement('DELETE FROM users'), tx);
+					await db.run(
+						new Statement(
+							"INSERT INTO users (id, name, age) VALUES (1, 'Eve', 5)",
+						),
+						tx,
+					);
+					await rejection(
+						tx.savepoint(async () => {
+							await User.find(1, tx);
+							throw undone;
+						}),
+					);
+					expect([own.name, own.age]).toEqual(['Eve', 5]);
+					throw undone;
+				}),
+			);
+
+			expect([own.name, own.age]).toEqual(['Ann', 1]);
+		});
+	});
+
 	test('is put right on a model first read there, by a handler', async () => {
 		const db = await orm.open();
 		const ann = await User.create({ name: 'Ann' });
@@ -121,9 +150,12 @@ describe('a rollback beside what happened to the model meanwhile', () => {
 		const bob = User.create({ name: 'Bob' });
 		const select = late.keep('SELECT');
 		await select.given;
+		const hasWriter = Promise.withResolvers<void>();
 		const renaming = db.transaction(async tx => {
+			hasWriter.resolve();
 			await (await User.findOrFail(1, tx)).update({ name: 'Annie' }, tx);
 		});
+		await hasWriter.promise;
 		const failing = rejection(
 			db.transaction(async tx => {
 				await ann.update({ name: 'Eve' }, tx);

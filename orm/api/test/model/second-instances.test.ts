@@ -160,6 +160,37 @@ describe('a row read before its write has answered', () => {
 		expect([made!.title]).toEqual(await Article.query().pluck('title'));
 	});
 
+	test('a model whose row is gone is not the one made under its key', async () => {
+		const db = await orm.open();
+		const old = await Article.create({ ref: 'a', title: 'old' });
+		const list = await Article.query().get();
+		await db.run(new Statement('DELETE FROM articles'));
+
+		const made = await Article.create({ ref: 'a', title: 'new' });
+
+		expect(old.exists).toBe(false);
+		expect(old.title).toBe('old');
+		expect(list.rows).toEqual([made]);
+	});
+
+	test('nor where a transaction deletes one through its own instance and makes the other', async () => {
+		const db = await orm.open();
+		const old = await Article.create({ ref: 'a', title: 'old' });
+		const list = await Article.query().get();
+
+		const made = await db.transaction(async tx => {
+			await (await Article.findOrFail('a', tx)).delete(tx);
+			return Article.create({ ref: 'a', title: 'new' }, tx);
+		});
+
+		expect([old.exists, old.title, made.title]).toEqual([
+			false,
+			'old',
+			'new',
+		]);
+		expect(list.rows).toEqual([made]);
+	});
+
 	test('a key one row leaves to another in one write is no second instance', async () => {
 		const db = await orm.open();
 		const [a, b] = await Article.createMany([
@@ -222,6 +253,19 @@ describe('a row read while a write that takes it away is open', () => {
 		await orm.seed(db, ["INSERT INTO users (id, name) VALUES (1, 'Bob')"]);
 		expect((await User.find(1))!.name).toBe('Bob');
 		expect(ann.name).toBe('Ann');
+	});
+
+	test('leaves the to-one it was read for when that gives it another key', async () => {
+		const db = await orm.open();
+		const ann = await User.create({ name: 'Ann' });
+		const post = await Post.create({ user_id: ann.id, title: 'One' });
+
+		await db.transaction(async tx => {
+			await ann.update({ id: 9 }, tx);
+			expect((await post.load('author'))!.id).toBe(1);
+		});
+
+		expect(post.author).toBeNull();
 	});
 
 	test('refresh() of a deleted model whose row was made again is the row’s instance', async () => {

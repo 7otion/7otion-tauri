@@ -40,8 +40,7 @@ export class Hydrator<M extends Model> {
 		try {
 			const told: M[] = [];
 			const models = (await answer).map(row => this.modelOf(row, told));
-			if (this.tx && told.length > 0)
-				this.tx.onRollback(() => () => this.readAgain(told));
+			if (this.tx && told.length > 0) this.readAgainAfter(this.tx, told);
 			return models;
 		} finally {
 			this.over();
@@ -85,7 +84,11 @@ export class Hydrator<M extends Model> {
 		return model;
 	}
 
-	/** What was read in a transaction or savepoint that rolled back was never committed: the rows are read as they are now. */
+	/** What was read in a transaction or savepoint that rolls back was never committed: the rows are read then as they are. */
+	private readAgainAfter(tx: Transaction, models: readonly M[]): void {
+		tx.onRollback(() => () => this.readAgain(models));
+	}
+
 	private async readAgain(models: readonly M[]): Promise<void> {
 		const { modelClass, map } = this;
 		const tx = this.tx?.isOpen ? this.tx : undefined;
@@ -94,20 +97,28 @@ export class Hydrator<M extends Model> {
 		if (!this.database.isOpen || modelClass.$generation !== this.generation)
 			return;
 
+		// Read in a savepoint around the one rolled back, they may show what that one undoes.
+		if (tx) this.readAgainAfter(tx, models);
+		const signatures = new Map<M, string>();
+		for (const model of models) {
+			const signature = model.$attributes.persistedKeySignature();
+			if (signature === null) continue;
+			signatures.set(model, signature);
+			// Taken for gone in a savepoint inside, its row may be there.
+			if (!map.get(modelClass, signature)) map.register(model);
+		}
 		const { columns } = modelClass.table.primaryKey;
-		const signatureOf = (model: M) =>
-			model.$attributes.persistedKeySignature();
-		const known = models.filter(model => signatureOf(model) !== null);
-		const there = new Set(
-			(
-				await modelClass.query().getForKeys(
-					columns,
-					known.map(model => model.$attributes.persistedKey()),
-					tx,
-				)
-			).map(signatureOf),
+		const found = await modelClass.query().getForKeys(
+			columns,
+			[...signatures.keys()].map(model =>
+				model.$attributes.persistedKey(),
+			),
+			tx,
 		);
-		for (const model of known)
-			if (!there.has(signatureOf(model))) map.retire(model);
+		const there = new Set(
+			found.map(model => model.$attributes.persistedKeySignature()),
+		);
+		for (const [model, signature] of signatures)
+			if (!there.has(signature)) map.retire(model);
 	}
 }

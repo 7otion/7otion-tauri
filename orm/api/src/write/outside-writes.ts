@@ -102,8 +102,8 @@ export class OutsideWrites {
 	): Promise<AfterCommitFailure[]> {
 		const seconds = new SecondInstances();
 		for (const entry of entries) {
-			if (entry.replaced)
-				seconds.unite(entry, entry.model, entry.replaced);
+			if (entry.second)
+				seconds.unite(entry, entry.model, entry.second, false);
 		}
 		const failures = await seconds.loadRelations();
 		for (const { model, kind, changes } of entries) {
@@ -306,7 +306,7 @@ export class OutsideWrites {
 		const values = modelClass.table.decode(row);
 		held?.$refreshed(values, { began: hydrator.began, isTold: true });
 		// Held under the key it has by now: one that came back may have had another last.
-		const replaced = held && this.map.register(held);
+		const second = held && this.map.register(held);
 		const model = held ?? hydrator.modelOf(row);
 
 		const kind =
@@ -323,7 +323,7 @@ export class OutsideWrites {
 			),
 			key: signature,
 			at: Clock.now(),
-			replaced,
+			second,
 		};
 	}
 

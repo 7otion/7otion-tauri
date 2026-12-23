@@ -23,8 +23,10 @@ export interface Entry {
 	at: number;
 	/** A second instance of a row, which another entry tells of already. */
 	isStray?: boolean;
-	/** The other instance held for the key when the write gave it to `model`: of the same row, read before the write had answered. */
-	replaced?: Model;
+	/** The instance another read made of the row, held for its key when the write that gave it to `model` answered. */
+	second?: Model;
+	/** The instance held for the key then of a row before this one, which must have been gone. */
+	ousted?: Model;
 }
 
 /** A held value put right after each commit that touched rows of `modelClass`. */
