@@ -344,6 +344,7 @@ describe('undo through the models', () => {
 			outline.pictures.settled(),
 			outline.lines.settled(),
 		]);
+		const pictures = new Watch(() => outline.pictures.rows.length);
 		const until = async (isSo: () => boolean) => {
 			for (let tries = 0; tries < 200 && !isSo(); tries++)
 				await Bun.sleep(5);
@@ -359,7 +360,9 @@ describe('undo through the models', () => {
 			],
 		});
 
-		await until(() => outline.pictures.rows.length === 2);
+		// As markup shows it: every list of one commit at once, which a read in between may not.
+		await until(() => pictures.last === 2);
+		pictures.stop();
 		expect(outline.scenes.collection.pluck('title')).toEqual([
 			'Two',
 			'By Rust',

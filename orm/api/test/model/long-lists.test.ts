@@ -56,7 +56,7 @@ describe('a list longer than SQLite takes in one statement', () => {
 			),
 		);
 
-		expect(statement.sql).toContain('IN (SELECT value FROM json_each(?))');
+		expect(statement.sql).toContain('IN (SELECT +value FROM json_each(?))');
 		expect(plan.rows.map(row => row.detail)).toContain(
 			'SEARCH users USING INTEGER PRIMARY KEY (rowid=?)',
 		);

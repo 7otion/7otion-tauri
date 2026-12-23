@@ -64,8 +64,8 @@ describe('a loaded relation follows the row it hangs off', () => {
 		expect([post.user_id, post.author!.id]).toEqual([1, 1]);
 	});
 
-	test('load() during a refresh, once the relation is replaced, is handed the new value', async () => {
-		await open();
+	test('load() during a refresh, once the relation is read again, is handed its new rows', async () => {
+		const db = await open();
 		const slow =
 			'(WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 2000000) ' +
 			'SELECT count(*) FROM c) > 0';
@@ -73,18 +73,26 @@ describe('a loaded relation follows the row it hangs off', () => {
 			.with('posts', { 'posts.comments': query => query.whereRaw(slow) })
 			.where('id', 1)
 			.first())!;
-		const old = await ann.load('posts');
+		const posts = await ann.load('posts');
+		const before = posts.length;
+		await db.run(
+			new Statement(
+				"INSERT INTO posts (user_id, title) VALUES (1, 'unseen')",
+			),
+		);
 
-		const refreshing = ann.refresh();
-		while (ann.$relations.held('posts') === old) {
+		let isRefreshing = true;
+		const refreshing = ann.refresh().finally(() => (isRefreshing = false));
+		while (isRefreshing && posts.length === before) {
 			await new Promise(resolve => setTimeout(resolve, 1));
 		}
+		// Its comments, read slowly, are still on their way.
+		expect(isRefreshing).toBe(true);
 		const again = await ann.load('posts');
-		const now = ann.posts;
 		await refreshing;
 
-		expect(again === old).toBe(false);
-		expect(again).toBe(now);
+		expect(again).toBe(posts);
+		expect(again.pluck('title')).toContain('unseen');
 	});
 
 	test('a load on its way when its key is saved ends on the new key', async () => {

@@ -242,4 +242,49 @@ describe('drafts and values at their edges', () => {
 
 		expect(await User.find(99)).toBe(user);
 	});
+
+	test('a model whose key changed is no longer the row that takes the old key', async () => {
+		const db = await open();
+		const ann = await User.create({ name: 'Ann' });
+		const { id } = ann;
+		ann.draft().id = 99;
+		await ann.save();
+		await db.run(
+			new Statement('INSERT INTO users (id, name) VALUES (?, ?)', [
+				id,
+				'Bob',
+			]),
+		);
+
+		const bob = await User.findOrFail(id);
+		await ann.update({ age: 5 });
+
+		expect(bob).not.toBe(ann);
+		expect([ann.id, ann.name]).toEqual([99, 'Ann']);
+		const { rows } = await db.run(
+			new Statement('SELECT name, age FROM users ORDER BY id'),
+		);
+		expect(rows).toEqual([
+			{ name: 'Bob', age: null },
+			{ name: 'Ann', age: 5 },
+		]);
+	});
+
+	test('a key change rolled back leaves the model the instance of its old key', async () => {
+		const db = await open();
+		const ann = await User.create({ name: 'Ann' });
+		const { id } = ann;
+
+		await rejection(
+			db.transaction(async tx => {
+				ann.draft().id = 99;
+				await ann.save(tx);
+				throw new Error('undone');
+			}),
+		);
+
+		expect(ann.id).toBe(id);
+		expect(await User.find(id)).toBe(ann);
+		expect(await User.find(99)).toBeNull();
+	});
 });

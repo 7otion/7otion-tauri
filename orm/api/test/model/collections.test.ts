@@ -350,20 +350,26 @@ describe('a loaded to-many relation is a collection', () => {
 		expect(comments.length).toBe(3);
 	});
 
-	test('a relation refreshed drops the old collection, which stops following', async () => {
-		await open();
+	test('a relation refreshed goes on as the collection it was, with the rows read again', async () => {
+		const db = await open();
 		const post = (await Post.query()
 			.with('comments')
 			.where('id', 1)
 			.first())!;
 		const old = post.comments;
+		await db.run(
+			new Statement(
+				"INSERT INTO comments (post_id, body) VALUES (1, 'unseen')",
+			),
+		);
+		expect(old.length).toBe(2);
 
 		await post.refresh(['comments']);
-		await Comment.create({ post_id: 1, body: 'c0', sort: 0 });
+		expect(post.comments).toBe(old);
+		expect(old.length).toBe(3);
 
-		expect(old).not.toBe(post.comments);
-		expect(old.length).toBe(2);
-		expect(post.comments.length).toBe(3);
+		await Comment.create({ post_id: 1, body: 'c0', sort: 0 });
+		expect(old.length).toBe(4);
 	});
 });
 

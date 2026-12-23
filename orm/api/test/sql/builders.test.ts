@@ -145,7 +145,7 @@ const cases: Case[] = [
 				'a',
 				true,
 			]),
-		sql: 'SELECT * FROM `users` WHERE `id` NOT IN (SELECT value FROM json_each(?))',
+		sql: 'SELECT * FROM `users` WHERE `id` NOT IN (SELECT +value FROM json_each(?))',
 		params: [
 			JSON.stringify([
 				...Array.from({ length: SqlWriter.LONG_LIST }, (_, at) => at),

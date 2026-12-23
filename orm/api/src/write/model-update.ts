@@ -171,8 +171,8 @@ export class ModelUpdate<M extends Model> {
 				model.$attributes.persistedKeySignature() !== before
 			) {
 				const map = IdentityMap.holding(model);
-				lifecycle.tx?.onRollback(map.leave(model, before));
-				lifecycle.tx?.onRollback(map.take(model));
+				const giveBack = [map.leave(model, before), map.take(model)];
+				for (const undo of giveBack) lifecycle.tx?.onRollback(undo);
 			}
 			model.$edited(model.$attributes.shownChangedSince(shown));
 			return { model, changes };
