@@ -208,7 +208,7 @@ export class EagerLoader {
 
 		let token = tokens.get(name);
 		if (token === undefined) {
-			token = model.$relations.startLoad(name);
+			token = model.$relations.startLoad(name, this.tx);
 			tokens.set(name, token);
 		}
 		return token;

@@ -1,5 +1,5 @@
 import type { Transaction } from '../database/transaction';
-import { OrmError } from '../errors';
+import { OrmError, Unawaited } from '../errors';
 import {
 	Collection,
 	LiveCollection,
@@ -19,6 +19,13 @@ interface Held {
 	lookup: LiveLookup<any> | undefined;
 }
 
+/** The one load of a relation whose result is still wanted. */
+interface Awaited {
+	readonly token: number;
+	/** A result from outside the transaction it reads in was dropped for it. */
+	hasDropped: boolean;
+}
+
 export class LoadedRelations {
 	private readonly related = new Map<string, unknown>();
 	/** The to-one values kept right after each commit, by relation. */
@@ -30,8 +37,7 @@ export class LoadedRelations {
 	private readonly promises = new Map<string, Promise<unknown>>();
 
 	private lastIssued = 0;
-	/** For each relation, the token of the one load whose result is still wanted. */
-	private readonly awaited = new Map<string, number>();
+	private readonly awaited = new Map<string, Awaited>();
 
 	/** The load begun last per relation. A dropped load waits for it: two retrying at once drop each other's without end. */
 	private readonly running = new Map<string, Promise<unknown>>();
@@ -48,11 +54,19 @@ export class LoadedRelations {
 		return this.related.get(name);
 	}
 
-	/** @internal */
-	startLoad(name: string): number {
-		const token = ++this.lastIssued;
-		this.awaited.set(name, token);
-		return token;
+	/** @internal Under `tx`, the load it takes over from is wanted again after a rollback. */
+	startLoad(name: string, tx?: Transaction): number {
+		const before = this.awaited.get(name);
+		const load: Awaited = { token: ++this.lastIssued, hasDropped: false };
+		this.awaited.set(name, load);
+		tx?.onRollback(() => {
+			if (this.awaited.get(name) === load) {
+				if (before) this.awaited.set(name, before);
+				else this.awaited.delete(name);
+			}
+			if (load.hasDropped) this.pointOnceUndone(name);
+		});
+		return load.token;
 	}
 
 	/**
@@ -69,10 +83,12 @@ export class LoadedRelations {
 	): void {
 		const awaited = this.awaited.get(name);
 		if (
-			awaited !== token &&
+			awaited?.token !== token &&
 			(awaited === undefined || this.related.has(name))
-		)
+		) {
+			if (awaited && !tx) awaited.hasDropped = true;
 			return;
+		}
 
 		const live = source !== undefined && !tx?.ownsReads;
 		const followed: Source<any> | undefined = live
@@ -135,7 +151,7 @@ export class LoadedRelations {
 					this.related.set(name, before.value);
 					this.lookups.delete(name);
 				}
-				this.supersede(name);
+				this.forget(name);
 				this.model.$signals.pointed(name);
 			} else {
 				this.clear(name);
@@ -367,6 +383,18 @@ export class LoadedRelations {
 			}
 		}
 		return changed;
+	}
+
+	/**
+	 * Points `name` again once everything a rollback undoes is undone, the key included; nobody
+	 * awaits that, so a failure goes to `Unawaited`.
+	 */
+	private pointOnceUndone(name: string): void {
+		const { database } = this.modelClass();
+		queueMicrotask(() => {
+			if (!database.isOpen || !this.related.has(name)) return;
+			this.pointAgain([name]).catch(Unawaited.report);
+		});
 	}
 
 	/** Loads even what is loaded already; a call made after it began joins no load begun before. */
