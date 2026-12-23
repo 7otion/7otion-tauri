@@ -394,10 +394,10 @@ export class Database {
 			return;
 		this.history.$show(notice.rows, notice.position).then(
 			failures => {
-				for (const { error } of failures) Unawaited.report(error);
+				for (const { error } of failures) Unawaited.hand(error);
 			},
 			error => {
-				if (!this.closed) Unawaited.report(error);
+				if (!this.closed) Unawaited.hand(error);
 			},
 		);
 	}

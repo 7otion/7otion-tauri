@@ -98,4 +98,14 @@ export class Unawaited {
 	static uncaught(this: void, error: unknown): void {
 		void Promise.reject(error);
 	}
+
+	/** @internal Hands `error` to `report`; a hook that throws leaves both uncaught, and never stops what failed. */
+	static hand(this: void, error: unknown): void {
+		try {
+			Unawaited.report(error);
+		} catch (thrown) {
+			Unawaited.uncaught(error);
+			Unawaited.uncaught(thrown);
+		}
+	}
 }

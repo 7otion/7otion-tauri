@@ -129,7 +129,7 @@ export class WriteLifecycle<M extends Model> {
 			// Failed after its row landed, as by a relation it could not load again: still settled.
 			if (lifecycle.recorded.length > 0) {
 				for (const failure of await lifecycle.settlement.run())
-					Unawaited.report(failure.error);
+					Unawaited.hand(failure.error);
 				throw error;
 			}
 			lifecycle.settlement.drop();

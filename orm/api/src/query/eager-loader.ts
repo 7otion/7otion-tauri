@@ -153,7 +153,7 @@ export class EagerLoader {
 			queueMicrotask(() => {
 				const { database } = parent.constructor as ModelClass;
 				if (!database.isOpen) return;
-				parent.$relations.followKeys(columns).catch(Unawaited.report);
+				parent.$relations.followKeys(columns).catch(Unawaited.hand);
 			});
 		});
 	}
