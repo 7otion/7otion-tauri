@@ -134,13 +134,17 @@ export class Database {
 			);
 		}
 
-		const bridge = await this.bridge();
-		if (!tx) {
-			return this.attempt(prepared, null, () =>
-				bridge.send(prepared, null),
-			);
-		}
+		if (tx) return tx.during(() => this.runIn(tx, prepared));
 
+		const bridge = await this.bridge();
+		return this.attempt(prepared, null, () => bridge.send(prepared, null));
+	}
+
+	private async runIn(
+		tx: Transaction,
+		prepared: Statement,
+	): Promise<StatementResult> {
+		const bridge = await this.bridge();
 		tx.assertBelongsTo(this);
 		return tx.send(async () => {
 			try {

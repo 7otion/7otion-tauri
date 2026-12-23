@@ -29,8 +29,8 @@ await db.transaction(async tx => {
 - A write without it waits for the transaction to finish, which never happens.
   After `writerWaitMs` it fails with `busy`.
 
-Always `await` the work you start; a statement still pending when the callback
-returns makes the transaction roll back.
+Always `await` the work you start; a statement, a model's write or a savepoint
+still running when the callback returns makes the transaction roll back.
 
 ## Savepoints
 

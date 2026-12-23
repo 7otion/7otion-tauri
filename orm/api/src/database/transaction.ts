@@ -25,6 +25,8 @@ const AFTER_COMMIT = { journal: 'after commit' };
 
 export class Transaction {
 	private open = true;
+	/** The app's pieces of work on it that are not over. */
+	private running = 0;
 	private savepointsOpened = 0;
 	private readonly stack: string[] = [];
 	private broken: TransactionError | null = null;
@@ -80,7 +82,21 @@ export class Transaction {
 		return this.ended;
 	}
 
-	async savepoint<T>(work: () => Promise<T>): Promise<T> {
+	/** @internal Runs `work`, one piece of work on this transaction: still running when the callback returns, it rolls all of it back. */
+	async during<T>(work: () => Promise<T>): Promise<T> {
+		this.running++;
+		try {
+			return await work();
+		} finally {
+			this.running--;
+		}
+	}
+
+	savepoint<T>(work: () => Promise<T>): Promise<T> {
+		return this.during(() => this.savepointNow(work));
+	}
+
+	private async savepointNow<T>(work: () => Promise<T>): Promise<T> {
 		this.assertOpen('set a savepoint');
 
 		if (this.stack.length >= MAX_SAVEPOINT_DEPTH) {
@@ -233,9 +249,10 @@ export class Transaction {
 		return failures;
 	}
 
-	/** @internal Settles once the call already on the connection has, so COMMIT or ROLLBACK follows it. */
+	/** @internal The callback is over. Settles once the call already on the connection has, so COMMIT or ROLLBACK follows it. */
 	close(): Promise<void> {
 		this.open = false;
+		if (this.running > 0) this.refusal();
 		return this.queue;
 	}
 
@@ -281,7 +298,8 @@ export class Transaction {
 		restoreFrom: number,
 		marks: Map<object, number>,
 	): Promise<void> {
-		if (!this.ended) {
+		// Over by now, all of it is rolled back.
+		if (!this.ended && this.open) {
 			try {
 				await this.database.run(
 					new Statement(`ROLLBACK TO SAVEPOINT ${name}`),
@@ -314,9 +332,9 @@ export class Transaction {
 
 	private refusal(): TransactionError {
 		this.broken ??= new TransactionError(
-			'[orm] A statement was still waiting its turn on this transaction when the callback ' +
-				'returned, so it never ran and the transaction is rolled back. Await every ' +
-				'statement inside the callback, including those an event handler or a relation writes.',
+			'[orm] Work on this transaction was still running when the callback returned, so the ' +
+				'transaction is rolled back. Await every statement, write and savepoint inside the ' +
+				'callback, including those an event handler or a relation makes.',
 		);
 		return this.broken;
 	}
