@@ -4,13 +4,12 @@ import { OrmError } from '../errors';
 import type { Model } from '../model/model';
 import type { ModelClass, ModelRef } from '../model/types';
 import type { Decider } from '../query/collection.svelte';
-import type { Entry } from '../query/live';
 import { ModelQuery } from '../query/model-query';
 import { Chunks } from '../sql/chunks';
 import { SelectBuilder } from '../sql/select';
 import { KeyIndex } from './key-index';
 import { KeyedRelation, type Matching, type Related } from './keyed-relation';
-import type { Reach } from './live-relation';
+import type { Reach, Reaching } from './live-relation';
 import type { Deliver, EagerConstraint, Existence } from './relation';
 
 export interface BelongsToManyKeys {
@@ -131,7 +130,14 @@ export class BelongsToMany<R extends Model, RC = unknown> extends KeyedRelation<
 		);
 	}
 
-	override reach(entry: Entry): Reach {
+	override keyedOn(modelClass: object): readonly string[] {
+		const { foreignPivotKey, relatedPivotKey } = this.keys;
+		return modelClass === this.pivotClass()
+			? [foreignPivotKey, relatedPivotKey]
+			: super.keyedOn(modelClass);
+	}
+
+	override reach(entry: Reaching): Reach {
 		const pivot = this.pivotClass();
 		if (!pivot || entry.model.constructor !== pivot) {
 			return { keys: entry.kind === 'created' ? [] : null, asks: false };

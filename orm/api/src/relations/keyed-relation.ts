@@ -5,13 +5,12 @@ import { IdentityMap } from '../model/identity-map';
 import type { Model } from '../model/model';
 import type { ModelClass, ModelRef } from '../model/types';
 import type { Decider, Source } from '../query/collection.svelte';
-import type { Entry } from '../query/live';
 import { ModelQuery } from '../query/model-query';
 import { Column } from '../schema/column';
 import type { SelectBuilder } from '../sql/select';
 import { SqlWriter } from '../sql/sql-writer';
 import { KeyIndex } from './key-index';
-import { LiveRelation, type Reach } from './live-relation';
+import { LiveRelation, type Reach, type Reaching } from './live-relation';
 import type {
 	AnyRelation,
 	Deliver,
@@ -178,7 +177,12 @@ export abstract class KeyedRelation<
 		return this.keyOf(parent)?.signature ?? null;
 	}
 
-	reach(entry: Entry): Reach {
+	/** The columns of `modelClass` that say which values its rows are in. */
+	keyedOn(_modelClass: object): readonly string[] {
+		return this.matching.relatedColumns;
+	}
+
+	reach(entry: Reaching): Reach {
 		const { relatedColumns } = this.matching;
 		const { table } = this.relatedClass();
 		const { now, before } = KeyedRelation.keysIn(entry, relatedColumns);
@@ -200,7 +204,7 @@ export abstract class KeyedRelation<
 
 	/** The row's values in `columns` after the write and before it, undefined where they are not known. */
 	protected static keysIn(
-		entry: Entry,
+		entry: Reaching,
 		columns: readonly string[],
 	): { now: unknown[]; before: unknown[] } {
 		const values = entry.was ?? entry.model.$attributes.all();
@@ -259,12 +263,18 @@ export abstract class KeyedRelation<
 		return held && this.matches(held, wanted.signature) ? held : undefined;
 	}
 
-	/** Whether `row` is what `key` points at; undefined when it was read without some of its columns, which a load brings. */
+	/**
+	 * Whether `row` is what `key` points at; undefined when only the database can tell: it was read
+	 * without some of its columns, or a transaction still open wrote its key.
+	 */
 	private matches(row: R, key: string | null): boolean | undefined {
 		const { relatedColumns } = this.matching;
 		const { table } = this.relatedClass();
 		const values = row.$attributes.all();
-		if ([...table.columns.keys()].some(column => !(column in values)))
+		if (
+			[...table.columns.keys()].some(column => !(column in values)) ||
+			row.$attributes.openWriterOf(relatedColumns)
+		)
 			return undefined;
 		return (
 			key !== null &&
@@ -357,8 +367,11 @@ export abstract class KeyedRelation<
 			ModelQuery.forLoad(related, relatedColumns, constraint, name),
 		).getForKeys(relatedColumns, [...wanted.values()], tx);
 
+		const live = LiveRelation.of(this, name, constraint);
 		const found = new KeyIndex<R>();
 		for (const row of rows) {
+			if (!tx)
+				live.followBack({ model: row, kind: 'updated', changes: {} });
 			const signature = related.table.signature(
 				relatedColumns,
 				KeyedRelation.valuesOf(row, relatedColumns),

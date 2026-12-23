@@ -1,9 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 
 import type { Database } from '../../src/database/database';
+import type { Transaction } from '../../src/database/transaction';
 import { rejection } from '../../test-kit/rejection';
 import { Held } from '../harness/held';
-import { Post } from '../harness/models';
+import { Post, Profile, Role, User } from '../harness/models';
 import { OrmBed } from '../harness/orm';
 import { until } from '../harness/until';
 
@@ -73,5 +74,107 @@ describe('a relation loading while a transaction that rolls back reads it', () =
 		held.restore();
 
 		expect(post.author!.name).toBe('Bob');
+	});
+});
+
+describe('a commit put right while a transaction that rolls back has written its row', () => {
+	const orm = OrmBed.use();
+	const open = async (): Promise<Database> => {
+		const db = await orm.open();
+		await orm.seed(db, SEED);
+		return db;
+	};
+
+	/** `write` lands, `half` writes in a transaction that rolls back, and `write` is put right in between: a slow read has held it up. */
+	async function beside(
+		db: Database,
+		write: () => Promise<unknown>,
+		half: (tx: Transaction) => Promise<unknown>,
+	): Promise<void> {
+		const held = new Held(orm.crate, sql => sql.includes('`roles`'));
+		const slow = Role.query().get();
+		await held.reached(1);
+		const landed = held.answered(sql => /^(INSERT|UPDATE) /.test(sql));
+		const writing = write();
+		await landed;
+		await rejection(
+			db.transaction(async tx => {
+				await half(tx);
+				held.release();
+				await slow;
+				await writing;
+				throw new Error('undo');
+			}),
+		);
+		held.restore();
+	}
+	const everyone = (): Promise<User[]> =>
+		User.query().with('posts', 'profile').orderBy('id').toArray();
+
+	test('a row moved by both is in the list the commit moved it to', async () => {
+		const db = await open();
+		const users = await everyone();
+		const post = (await Post.find(1))!;
+		const posts = () =>
+			users.map(user => user.posts.pluck('title').sort().join());
+
+		await beside(
+			db,
+			() => post.update({ user_id: 2 }),
+			tx => post.update({ user_id: 3 }, tx),
+		);
+		await until(() => posts()[1] === 'A1,B1');
+
+		expect(posts()).toEqual(['A2', 'A1,B1', '']);
+	});
+
+	test('a row moved by both is on the to-one the commit moved it to', async () => {
+		const db = await open();
+		const users = await everyone();
+		const profile = (await Profile.find(1))!;
+		const profiles = () => users.map(user => user.profile?.id);
+
+		await beside(
+			db,
+			() => profile.update({ user_id: 2 }),
+			tx => profile.update({ user_id: 3 }, tx),
+		);
+		await until(() => profiles()[1] === 1);
+
+		expect(profiles()).toEqual([undefined, 1, undefined]);
+	});
+
+	test('a row created is held by the to-one the transaction had pointed elsewhere', async () => {
+		const db = await open();
+		const post = (await Post.query()
+			.with('author')
+			.where('id', 4)
+			.first())!;
+
+		await beside(
+			db,
+			() => User.create({ name: 'Dee' }),
+			tx => post.update({ user_id: 3 }, tx),
+		);
+		await until(() => post.author !== null);
+
+		expect([post.user_id, post.author?.name]).toEqual([4, 'Dee']);
+	});
+
+	test('a list read while the transaction has a row of it elsewhere holds that row again', async () => {
+		const db = await open();
+		const bob = (await User.find(2))!;
+		const post = (await Post.find(3))!;
+
+		await rejection(
+			db.transaction(async tx => {
+				await post.update({ user_id: 3 }, tx);
+				await bob.load('posts');
+				throw new Error('undo');
+			}),
+		);
+		await until(() => bob.posts.length === 1);
+
+		expect(bob.posts.at(0)).toBe(post);
 	});
 });

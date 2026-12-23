@@ -1,5 +1,5 @@
 import type { Transaction } from '../database/transaction';
-import { OrmError, Unawaited } from '../errors';
+import { OrmError } from '../errors';
 import type { Model } from '../model/model';
 import type { ModelClass } from '../model/types';
 import type { AnyRelation, EagerConstraint } from '../relations/relation';
@@ -136,7 +136,7 @@ export class EagerLoader {
 					this.tx,
 					source && { ...source, seen: seen.get(parent) },
 				);
-				this.pointBack(parent, relation);
+				parent.$relations.followKeyBack(name, this.tx);
 				if (!parent.$relations.has(name)) {
 					this.taken.get(parent)!.delete(name);
 					again.push(parent);
@@ -146,21 +146,6 @@ export class EagerLoader {
 			this.tx,
 		);
 		return again;
-	}
-
-	/** A relation read by a key another transaction may yet roll back is pointed at the restored one if it does; nobody awaits that, so a failure goes to `Unawaited`. */
-	private pointBack(parent: Model, relation: AnyRelation): void {
-		const columns = relation.ownerColumns();
-		const writer = parent.$attributes.openWriterOf(columns);
-		if (!writer || writer === this.tx) return;
-		writer.onRollback(() => {
-			// Once every other undoing has run, the key included.
-			queueMicrotask(() => {
-				const { database } = parent.constructor as ModelClass;
-				if (!database.isOpen) return;
-				parent.$relations.followKeys(columns).catch(Unawaited.report);
-			});
-		});
 	}
 
 	/** The committed values `relation` finds `parent`'s rows by, as text to compare. */

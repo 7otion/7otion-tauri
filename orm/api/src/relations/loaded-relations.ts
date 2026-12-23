@@ -342,6 +342,7 @@ export class LoadedRelations {
 				query.push(name);
 				continue;
 			}
+			this.followKeyBack(name);
 			const constraint = this.paths.get(name);
 			const source = relation.sourceFor(this.model, name, constraint);
 			const found = relation.fromMap(this.model, constraint);
@@ -383,6 +384,15 @@ export class LoadedRelations {
 			}
 		}
 		return changed;
+	}
+
+	/** @internal `name` was read by a key that a transaction other than `tx` may yet take back: it is pointed again should it. */
+	followKeyBack(name: string, tx?: Transaction): void {
+		const writer = this.model.$attributes.openWriterOf(
+			this.modelClass().$relation(name).ownerColumns(),
+		);
+		if (!writer || writer === tx) return;
+		writer.onRollback(() => this.pointOnceUndone(name));
 	}
 
 	/**

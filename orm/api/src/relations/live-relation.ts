@@ -1,3 +1,4 @@
+import { Unawaited } from '../errors';
 import type { Model } from '../model/model';
 import type { ModelClass } from '../model/types';
 import {
@@ -14,6 +15,9 @@ import type { EagerConstraint } from './relation';
 interface Follower extends Live {
 	readonly rows: readonly Model[];
 }
+
+/** A row and what a write did to it, for the values it may be in. */
+export type Reaching = Pick<Entry, 'model' | 'kind' | 'changes' | 'was'>;
 
 export interface Reach {
 	/** Null when any key may be concerned. */
@@ -57,6 +61,8 @@ export class LiveRelation<R extends Model> implements Live {
 	/** False for rows that are copies, which no write reaches: any write to one asks for them again. */
 	private readonly keyed: boolean;
 	private asking: Map<Model, Waiting<R>[]> | null = null;
+	/** The rows a rollback has put back under the key they had. */
+	private undone: Reaching[] = [];
 
 	private constructor(
 		private readonly relation: KeyedRelation<R>,
@@ -149,6 +155,7 @@ export class LiveRelation<R extends Model> implements Live {
 			const related = entry.model.constructor === this.modelClass;
 			if (related && this.unmoved(entry)) continue;
 
+			if (entry.kind !== 'deleted') this.followBack(entry);
 			const { keys, asks, leaves } = this.relation.reach(entry);
 			const isAnyones =
 				keys === null ||
@@ -190,6 +197,40 @@ export class LiveRelation<R extends Model> implements Live {
 				this.everyone().map(live =>
 					LiveRelation.kept(live, live.refetch()),
 				),
+			),
+		);
+	}
+
+	/** Where a transaction still open has the row's key half written, the values of the key it had ask again should it roll back. */
+	followBack(row: Reaching): void {
+		const columns = this.relation.keyedOn(row.model.constructor);
+		const { database } = this.modelClass;
+		row.model.$attributes.openWriterOf(columns)?.onRollback(() => {
+			this.undone.push(row);
+			if (this.undone.length > 1) return;
+			// Once everything is undone. Nobody awaits it, so a failure goes to `Unawaited`.
+			queueMicrotask(() => {
+				const undone = this.undone.splice(0);
+				if (!database.isOpen) return;
+				this.registry
+					.turn(() => this.askFor(undone))
+					.catch(Unawaited.report);
+			});
+		});
+	}
+
+	private async askFor(rows: readonly Reaching[]): Promise<void> {
+		const lives = new Set(
+			rows.flatMap(row => {
+				const { keys } = this.relation.reach(row);
+				return keys === null
+					? this.everyone()
+					: keys.flatMap(key => this.under(key));
+			}),
+		);
+		LiveRelation.raise(
+			await Promise.all(
+				[...lives].map(live => LiveRelation.kept(live, live.refetch())),
 			),
 		);
 	}
@@ -306,6 +347,7 @@ export class LiveRelation<R extends Model> implements Live {
 	}
 
 	private ask(parent: Model): Promise<readonly R[]> {
+		parent.$relations.followKeyBack(this.name);
 		if (this.bounded) {
 			return this.load([parent]).then(found => found.get(parent) ?? []);
 		}
