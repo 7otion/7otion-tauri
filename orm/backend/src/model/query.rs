@@ -217,8 +217,11 @@ pub async fn create<M: Model>(db: &impl Executor, values: Values) -> Result<M> {
     };
     let sql = format!("INSERT INTO {} {row} RETURNING *", quote(M::TABLE));
     let params = values.into_iter().map(|(_, value)| value).collect();
-    let row = db.rows(M::TABLE, &sql, params).await?.into_iter().next();
-    M::from_row(row.ok_or(Error::RowGone { table: M::TABLE })?)
+    let created = db.write(M::TABLE, &sql, params, M::from_row).await?;
+    created
+        .into_iter()
+        .next()
+        .ok_or(Error::RowGone { table: M::TABLE })
 }
 
 /// All of the rows or none of them.
@@ -260,8 +263,11 @@ pub async fn update<M: Model>(model: &M, db: &impl Executor, values: Values) -> 
     );
     let mut params: Vec<SqlValue> = values.into_iter().map(|(_, value)| value).collect();
     params.push(model.primary_value());
-    let row = db.rows(M::TABLE, &sql, params).await?.into_iter().next();
-    M::from_row(row.ok_or(Error::RowGone { table: M::TABLE })?)
+    let updated = db.write(M::TABLE, &sql, params, M::from_row).await?;
+    updated
+        .into_iter()
+        .next()
+        .ok_or(Error::RowGone { table: M::TABLE })
 }
 
 /// The lookup and the write share one transaction, so two calls racing for one row cannot both

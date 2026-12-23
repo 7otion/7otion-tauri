@@ -69,6 +69,15 @@ crate::model! {
     }
 }
 
+// Its value is required, which the column does not say.
+crate::model! {
+    #[derive(Debug)]
+    SetVariable in "variables" {
+        r#ref: String = primary,
+        value: String,
+    }
+}
+
 const SCHEMA: &str = "CREATE TABLE saves (id INTEGER PRIMARY KEY, slot INTEGER, kind TEXT NOT NULL, \
     tick INTEGER NOT NULL, snapshot TEXT NOT NULL, created_at INTEGER NOT NULL, \
     updated_at INTEGER NOT NULL); CREATE TABLE variables (ref TEXT PRIMARY KEY, value TEXT)";
@@ -314,6 +323,33 @@ fn a_transaction_sqlite_rolled_back_takes_no_more_writes() {
         let variables = Variable::query().all(&*db).await.unwrap();
         assert_eq!(variables.len(), 1);
         assert_eq!(variables[0].r#ref, "kept");
+    });
+}
+
+#[test]
+fn a_write_whose_row_the_model_cannot_hold_is_taken_back() {
+    let directory = TempDirectory::new("taken-back");
+    run(async {
+        let db = database(&directory).await;
+        let created = SetVariable::create(&*db, crate::values! { r#ref: "a" }).await;
+        assert!(matches!(created, Err(Error::FieldType { .. })));
+        assert_eq!(Variable::query().count(&*db).await.unwrap(), 0);
+
+        let tx = db.transaction().await.unwrap();
+        let variable = SetVariable::create(&tx, crate::values! { r#ref: "b", value: "1" })
+            .await
+            .unwrap();
+        let updated = variable
+            .update(&tx, crate::values! { value: None::<String> })
+            .await;
+        assert!(matches!(updated, Err(Error::FieldType { .. })));
+        let created = SetVariable::create(&tx, crate::values! { r#ref: "c" }).await;
+        assert!(matches!(created, Err(Error::FieldType { .. })));
+        tx.commit().await.unwrap();
+
+        let variables = SetVariable::query().all(&*db).await.unwrap();
+        assert_eq!(variables.len(), 1);
+        assert_eq!(variables[0].value, "1");
     });
 }
 

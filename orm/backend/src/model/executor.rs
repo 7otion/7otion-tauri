@@ -62,6 +62,21 @@ pub trait Executor: Sync {
     fn execute(&self, sql: &str, params: Vec<SqlValue>)
     -> impl Future<Output = Result<u64>> + Send;
 
+    /// The rows a write answers, as `read` makes them. A database and a transaction take back a
+    /// write with a row it refuses.
+    fn write<T: Send>(
+        &self,
+        table: &'static str,
+        sql: &str,
+        params: Vec<SqlValue>,
+        read: fn(Row) -> Result<T>,
+    ) -> impl Future<Output = Result<Vec<T>>> + Send {
+        async move {
+            let rows = self.rows(table, sql, params).await?;
+            rows.into_iter().map(read).collect()
+        }
+    }
+
     /// A transaction for work of several statements; none when these already run in one.
     fn begin(&self) -> impl Future<Output = Result<Option<Transaction<'_>>>> + Send {
         async { Ok(None) }
@@ -84,6 +99,35 @@ async fn fetch(
         .iter()
         .map(|row| Row::read(table, row))
         .collect()
+}
+
+/// Inside a savepoint, so a write with a row `read` refuses is taken back.
+async fn fetch_written<T>(
+    connection: &mut SqliteConnection,
+    table: &'static str,
+    sql: &str,
+    params: Vec<SqlValue>,
+    read: fn(Row) -> Result<T>,
+) -> Result<Vec<T>> {
+    sqlx::query("SAVEPOINT model_write")
+        .execute(&mut *connection)
+        .await?;
+    let written = fetch(connection, table, sql, params)
+        .await
+        .and_then(|rows| rows.into_iter().map(read).collect());
+    // After a failed statement either may fail harmlessly: one that ended the transaction took
+    // the savepoint with it.
+    if written.is_err() {
+        let _ = sqlx::query("ROLLBACK TO model_write")
+            .execute(&mut *connection)
+            .await;
+    }
+    let released = sqlx::query("RELEASE model_write")
+        .execute(&mut *connection)
+        .await;
+    let written = written?;
+    released?;
+    Ok(written)
 }
 
 async fn run(connection: &mut SqliteConnection, sql: &str, params: Vec<SqlValue>) -> Result<u64> {
@@ -116,6 +160,19 @@ impl Executor for Database {
         let changed = run(opened(&mut writer, self)?, sql, params).await;
         writer.let_go().await;
         changed
+    }
+
+    async fn write<T: Send>(
+        &self,
+        table: &'static str,
+        sql: &str,
+        params: Vec<SqlValue>,
+        read: fn(Row) -> Result<T>,
+    ) -> Result<Vec<T>> {
+        let mut writer = self.hold_writer().await?;
+        let written = fetch_written(opened(&mut writer, self)?, table, sql, params, read).await;
+        writer.let_go().await;
+        written
     }
 
     async fn begin(&self) -> Result<Option<Transaction<'_>>> {
@@ -195,6 +252,17 @@ impl Executor for Transaction<'_> {
     async fn execute(&self, sql: &str, params: Vec<SqlValue>) -> Result<u64> {
         let mut held = self.writer.lock().await;
         run(self.connection(&mut held).await?, sql, params).await
+    }
+
+    async fn write<T: Send>(
+        &self,
+        table: &'static str,
+        sql: &str,
+        params: Vec<SqlValue>,
+        read: fn(Row) -> Result<T>,
+    ) -> Result<Vec<T>> {
+        let mut held = self.writer.lock().await;
+        fetch_written(self.connection(&mut held).await?, table, sql, params, read).await
     }
 }
 

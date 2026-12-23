@@ -157,6 +157,8 @@ fails as `busy`.
 
 - `created_at` and `updated_at`, when the model has them, are filled in
   milliseconds: declare them `DateStorage::UnixMs`, or pass the value.
+- A `create` or `update` whose row the model's fields cannot hold fails, and leaves the
+  table as it was.
 - Deleting a row that others reference fails: `onDelete` is JavaScript's.
 - An integer beyond 2^53 is stored, but JavaScript cannot read it.
 
