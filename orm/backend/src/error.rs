@@ -64,6 +64,9 @@ pub enum Error {
     #[error("{0} cannot be bound: only null, booleans, numbers, strings and {{ blob }} can")]
     Unbindable(&'static str),
 
+    #[error("the placeholder {0} cannot be given a param: write ? or ?N, with N counted from one")]
+    PlaceholderName(String),
+
     #[error("the statement has {placeholders} placeholders and was given {params} params")]
     ParamCount { placeholders: usize, params: usize },
 
@@ -193,6 +196,7 @@ impl Error {
             | Self::StillPointedAt { .. } => Code::ForeignKey,
             Self::WriterBusy { .. } => Code::Busy,
             Self::Unbindable(_)
+            | Self::PlaceholderName(_)
             | Self::ParamCount { .. }
             | Self::IntegerRange(_)
             | Self::WholeNumberRange(_)

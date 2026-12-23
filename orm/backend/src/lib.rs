@@ -11,6 +11,7 @@ mod history;
 mod key;
 pub mod migrate;
 pub mod model;
+mod placeholders;
 mod value;
 
 #[doc(hidden)]

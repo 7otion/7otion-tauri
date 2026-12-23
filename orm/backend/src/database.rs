@@ -19,6 +19,7 @@ use crate::error::{Error, Failure, Result};
 use crate::held_writer::HeldWriter;
 use crate::history::{Notify, Position, Steps, Teller};
 use crate::migrate::Migrations;
+use crate::placeholders::{Placeholders, numbered};
 use crate::value;
 
 /// Identifies one open transaction. Never reused within a process.
@@ -467,6 +468,11 @@ impl Database {
                 params: params.len(),
             });
         }
+        for (place, placeholder) in Placeholders::of(sql) {
+            if !placeholder.is_bindable() {
+                return Err(Error::PlaceholderName(sql[place].to_owned()));
+            }
+        }
 
         let columns = statement
             .columns()
@@ -474,7 +480,8 @@ impl Database {
             .map(|column| column.name().to_owned())
             .collect();
 
-        let mut query = statement.query();
+        let text = numbered(sql);
+        let mut query = sqlx::query(&text);
         for param in params {
             query = value::bind(query, param)?;
         }
@@ -548,7 +555,7 @@ impl Database {
     async fn run_script(connection: &mut SqliteConnection, sql: &str) -> Result<Answer> {
         // Checked in the text, before anything runs: a statement that cannot be prepared
         // ahead would otherwise bind NULL.
-        if Self::holds_placeholder(sql) {
+        if Placeholders::of(sql).next().is_some() {
             return Err(Error::ScriptPlaceholder);
         }
 
@@ -563,42 +570,6 @@ impl Database {
             ran_ms: 0.0,
             plugin_ms: 0.0,
         })
-    }
-
-    /// A `?`, `?NNN`, `:name`, `@name` or `$name` outside quotes, brackets and comments.
-    fn holds_placeholder(sql: &str) -> bool {
-        let bytes = sql.as_bytes();
-        let identifier = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_' || byte >= 0x80;
-        // Past `end`, or to the end of the text when it never comes.
-        let past = |from: usize, end: &str| {
-            sql[from..]
-                .find(end)
-                .map_or(bytes.len(), |found| from + found + end.len())
-        };
-        let mut at = 0;
-
-        while at < bytes.len() {
-            at = match bytes[at] {
-                b'\'' => past(at + 1, "'"),
-                b'"' => past(at + 1, "\""),
-                b'`' => past(at + 1, "`"),
-                b'[' => past(at + 1, "]"),
-                b'-' if bytes.get(at + 1) == Some(&b'-') => past(at + 2, "\n"),
-                b'/' if bytes.get(at + 1) == Some(&b'*') => past(at + 2, "*/"),
-                b'?' => return true,
-                b':' | b'@' if bytes.get(at + 1).is_some_and(|next| identifier(*next)) => {
-                    return true;
-                }
-                // Inside an identifier `$` is part of its name.
-                b'$' if (at == 0 || !identifier(bytes[at - 1]))
-                    && bytes.get(at + 1).is_some_and(|next| identifier(*next)) =>
-                {
-                    return true;
-                }
-                _ => at + 1,
-            };
-        }
-        false
     }
 
     /// The statement, then what it changed, asked of the same connection before anything else runs on it.
