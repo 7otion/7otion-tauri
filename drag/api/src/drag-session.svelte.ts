@@ -16,6 +16,8 @@ export type Drag = {
 };
 
 export interface DragHost {
+	/** @internal Whether rows let go now would be dropped here. */
+	readonly isAimedAt: boolean;
 	/** @internal */
 	begin(drag: Drag): void;
 	/** @internal */
@@ -43,6 +45,8 @@ export class DragSession {
 
 	active = $state.raw<Drag | null>(null);
 	point = $state.raw<Point>({ x: 0, y: 0 });
+	/** Whether rows let go now would be dropped into another list than their own. */
+	isOverAnother = false;
 
 	register(host: DragHost): () => void {
 		this.#hosts.add(host);
@@ -138,8 +142,14 @@ export class DragSession {
 		return () => cancelAnimationFrame(frame);
 	}
 
+	/** The source comes last: where it shows its rows depends on the others. */
 	private track(): void {
-		for (const host of this.#hosts) host.track(this.point);
+		const source = this.active?.source;
+		if (!source) return;
+		const others = [...this.#hosts].filter(host => host !== source);
+		for (const host of others) host.track(this.point);
+		this.isOverAnother = others.some(host => host.isAimedAt);
+		source.track(this.point);
 	}
 
 	private async finish(isCanceled: boolean): Promise<void> {

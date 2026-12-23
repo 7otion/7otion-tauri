@@ -89,6 +89,8 @@ export class DragList<Key> implements DragHost {
 	#blockTop = $state(0);
 	/** The order shown while a drag goes on, and after it until the list has taken it on. */
 	#preview = $state.raw<readonly Key[] | null>(null);
+	/** Whether the rows lifted out of a sorted list are over another one, which would take them in. */
+	#isOut = $state(false);
 	#place = $state.raw<DropPlace | null>(null);
 
 	constructor(options: DragListOptions<Key>) {
@@ -123,10 +125,11 @@ export class DragList<Key> implements DragHost {
 		() => this.#session.active?.source === this,
 	);
 
-	/** The rows on their way out of a list that is not sorted, for `DragGhost`. */
+	/** The rows on their way out of the list, for `DragGhost`; none while they are sorted within it. */
 	readonly ghost = $derived.by((): Ghost<Key> | null => {
 		const drag = this.#session.active;
-		if (drag?.source !== this || this.#options.reorder) return null;
+		if (drag?.source !== this) return null;
+		if (this.#options.reorder && !this.#isOut) return null;
 		const { point } = this.#session;
 		return {
 			key: drag.grabbed as Key,
@@ -168,7 +171,8 @@ export class DragList<Key> implements DragHost {
 	/** Where a lifted row of a virtual list is, from the list's top edge; null for every other row. */
 	topOf(key: Key): number | null {
 		const block = this.#block;
-		return block?.has(key) ? this.#blockTop + block.offsetOf(key) : null;
+		if (!block?.has(key) || this.#isOut) return null;
+		return this.#blockTop + block.offsetOf(key);
 	}
 
 	/** Starts a drag of `keys` from an element outside the list, such as a badge that counts the selection. */
@@ -185,6 +189,11 @@ export class DragList<Key> implements DragHost {
 				height,
 			);
 		});
+	}
+
+	/** @internal */
+	get isAimedAt(): boolean {
+		return this.#place !== null;
 	}
 
 	/** @internal */
@@ -321,14 +330,28 @@ export class DragList<Key> implements DragHost {
 	}
 
 	private moveBlock(drag: Drag, block: LiftedBlock<Key>, point: Point): void {
+		const isReturning = this.#isOut;
+		this.#isOut = this.#session.isOverAnother;
+		if (this.#isOut) {
+			this.showUnsorted(block);
+			return;
+		}
 		this.#scroll?.aim(point.y);
 		const grabbedTop = point.y - this.listTop - drag.offset.y;
 		const isMoved = block.moveTo(grabbedTop - block.offsetOf(drag.grabbed));
 		this.#blockTop = block.top;
 		if (this.#rows) this.#rows.hold(this.blockOffsets(block));
-		if (!isMoved) return;
+		if (!isMoved && !isReturning) return;
 		this.#preview = block.order;
 		if (this.#rows) this.#rows.arrange(this.settledOffsets(block));
+	}
+
+	/** Shows every row in its own place, while the lifted ones go on as a ghost. */
+	private showUnsorted(block: LiftedBlock<Key>): void {
+		this.#scroll?.stop();
+		this.#preview = null;
+		this.#rows?.hold(new Map(block.keys.map(key => [key, 0])));
+		this.#rows?.arrange(new Map());
 	}
 
 	/** How far each lifted row is from its own place. */
@@ -393,15 +416,17 @@ export class DragList<Key> implements DragHost {
 	/** Ends this list's part in the drag, with the order it came to still shown. */
 	private letGo(): void {
 		const block = this.#block;
+		const isOut = this.#isOut;
 		this.#drag = null;
 		this.#scroll = null;
 		this.#places = null;
 		this.#place = null;
 		this.#block = null;
+		this.#isOut = false;
 		this.#lifted.clear();
 		if (!block || !this.#rows) return;
 		this.#rows.release();
-		this.#rows.arrange(this.settledOffsets(block));
+		this.#rows.arrange(isOut ? new Map() : this.settledOffsets(block));
 	}
 
 	private async settle(order: readonly Key[]): Promise<boolean> {

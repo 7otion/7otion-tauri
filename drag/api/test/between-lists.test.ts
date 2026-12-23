@@ -73,6 +73,72 @@ describe('dragging out of a list', () => {
 	});
 });
 
+describe('dragging out of a sorted list', () => {
+	/** Two sorted lists, the second taking in rows of the first; `a` takes `c` along. */
+	function twoSorted() {
+		const orders: string[] = [];
+		const inserted: [string, number][] = [];
+		const from = new ShownList('abc', {
+			carried: key => (key === 'a' ? ['a', 'c'] : [key]),
+			reorder: keys => orders.push(keys.join('')),
+		});
+		const area = new FakeElement('div');
+		new ShownList('xyz', {
+			reorder: () => {},
+			accepts: drag => drag.source === from.list,
+			insert: (drag, index) => {
+				inserted.push([drag.keys.join(''), index]);
+				return true;
+			},
+			dropArea: () => area as unknown as HTMLElement,
+		});
+		return { from, area, orders, inserted };
+	}
+
+	test('the rows go back to their places and a ghost goes on', () => {
+		const { from, area } = twoSorted();
+		from.drag('b', 25);
+		expect(from.list.order.join('')).toBe('acb');
+		expect(from.list.ghost).toBeNull();
+
+		page.under = area;
+		page.moveTo(LIST_TOP + 41);
+		expect(from.list.order.join('')).toBe('abc');
+		expect(from.list.isLifted('b')).toBe(true);
+		expect(from.list.ghost).toMatchObject({ key: 'b', count: 1 });
+	});
+
+	test('back over their own list they are sorted again', async () => {
+		const { from, area, orders, inserted } = twoSorted();
+		from.drag('b', 25);
+		page.under = area;
+		page.moveTo(LIST_TOP + 41);
+		page.under = null;
+		page.moveTo(LIST_TOP + 55);
+		expect(from.list.ghost).toBeNull();
+		expect(from.list.order.join('')).toBe('acb');
+		page.release();
+		await settled();
+
+		expect(orders).toEqual(['acb']);
+		expect(inserted).toEqual([]);
+	});
+
+	test('a drop goes to the other list alone and leaves nothing on the rows', async () => {
+		const { from, area, orders, inserted } = twoSorted();
+		from.drag('a', 0);
+		page.under = area;
+		page.moveTo(LIST_TOP + 31);
+		page.release();
+		await settled();
+
+		expect(inserted).toEqual([['ac', 2]]);
+		expect(orders).toEqual([]);
+		expect(from.seen).toBe('a0 b20 c40');
+		expect(from.isClean).toBe(true);
+	});
+});
+
 describe('dropping into another list', () => {
 	test('puts the rows before the one whose middle is below the pointer', async () => {
 		const { shelf, area, bag, inserted, ends } = shelfAndBag();

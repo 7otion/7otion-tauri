@@ -1,7 +1,10 @@
 # Between lists
 
-A list without `reorder` is one to drag out of: its rows stay where they are and
-a ghost follows the pointer. Another list takes them in.
+Rows can be dragged out of any list, into one that takes them in. In a list
+without `reorder` they stay where they are and a ghost follows the pointer. In
+[a sorted list](sorting.md) they are sorted until the pointer is over a list that
+takes them in: then they go back to their places and the ghost goes on. Back over
+their own list they are sorted again.
 
 ```svelte
 <script lang="ts">
@@ -48,9 +51,11 @@ Something lying over it, a drawer or a menu, is not dropped through.
 
 ## The list they come from
 
-`carried`, `isLocked` and `onEnd` work as they do for [a sorted list](sorting.md).
-`onEnd` is told whether a list took the rows in, which is the moment to clear a
-selection. `isLifted` says which rows are on their way.
+`carried`, `isLocked` and `onEnd` work as they do within a sorted list. `onEnd` is
+told whether a list took the rows in, which is the moment to clear a selection.
+`isLifted` says which rows are on their way. A sorted list needs a `DragGhost`
+too, or nothing is seen of its rows on the way; `reorder` does not run for a drop
+into another list, whose `insert` takes the rows out of this one.
 
 A drag can also start outside the list, as from a badge that counts the
 selection:

@@ -25,7 +25,7 @@
 	</section>
 	<section>
 		<h2>Between lists</h2>
-		<p>Drag from the shelf into the bag. The bag sorts too.</p>
+		<p>Drag from the shelf into the bag and back. The bag sorts too.</p>
 		<BetweenLists />
 	</section>
 </main>

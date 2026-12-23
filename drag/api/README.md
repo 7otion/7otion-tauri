@@ -53,7 +53,6 @@ Not on npm yet. Use it from source with a Vite alias to
 ## Limitations
 
 - Lists run top to bottom. There are no horizontal lists and no grids.
-- A list is either sorted or dragged out of. Rows can't leave a sorted list.
 - There is no dragging by keyboard.
 - Holding at an edge scrolls the nearest scrolling parent, not the page itself.
 

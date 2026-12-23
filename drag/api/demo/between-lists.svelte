@@ -12,8 +12,17 @@
 	let bag = $state.raw(['Water', 'Bread', 'Blanket']);
 	let area = $state<HTMLElement | null>(null);
 
-	const source = new DragList<string>({ keys: () => shelf });
-	const target = new DragList<string>({
+	const source: DragList<string> = new DragList<string>({
+		keys: () => shelf,
+		accepts: drag => drag.source === target,
+		insert: (drag, index) => {
+			const items = drag.keys as string[];
+			bag = bag.filter(item => !items.includes(item));
+			shelf = [...shelf.slice(0, index), ...items, ...shelf.slice(index)];
+			return true;
+		},
+	});
+	const target: DragList<string> = new DragList<string>({
 		keys: () => bag,
 		reorder: keys => (bag = keys),
 		accepts: drag => drag.source === source,
@@ -53,14 +62,16 @@
 	</ul>
 </div>
 
-<DragGhost list={source}>
-	{#snippet children(item, count)}
-		<div class="row lifted" style:height="100%">
-			{item}{count > 1 ? ` +${count - 1}` : ''}
-		</div>
-	{/snippet}
-</DragGhost>
-<DropLine list={target} class="line" />
+{#each [source, target] as list, index (index)}
+	<DragGhost {list}>
+		{#snippet children(item, count)}
+			<div class="row lifted" style:height="100%">
+				{item}{count > 1 ? ` +${count - 1}` : ''}
+			</div>
+		{/snippet}
+	</DragGhost>
+	<DropLine {list} class="line" />
+{/each}
 
 <style>
 	ul {
