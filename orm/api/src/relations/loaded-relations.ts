@@ -101,11 +101,13 @@ export class LoadedRelations {
 				? new LiveCollection(followed, value)
 				: new Collection(value)
 			: value;
-		const lookup =
+		const lookup: LiveLookup<any> | undefined =
 			followed && !Array.isArray(value)
-				? new LiveLookup(followed, value as Model | null, next =>
-						this.follow(name, next),
-					)
+				? new LiveLookup(followed, value as Model | null, next => {
+						// One a transaction replaced goes on for a rollback to put back.
+						if (this.lookups.get(name) === lookup)
+							this.follow(name, next);
+					})
 				: undefined;
 
 		this.related.set(name, held);
@@ -126,9 +128,13 @@ export class LoadedRelations {
 			if (this.related.get(name) !== held) return;
 			LoadedRelations.release({ had: true, value: held, lookup });
 			if (before.had) {
-				this.related.set(name, before.value);
-				if (before.lookup) this.lookups.set(name, before.lookup);
-				else this.lookups.delete(name);
+				if (before.lookup) {
+					this.related.set(name, before.lookup.value);
+					this.lookups.set(name, before.lookup);
+				} else {
+					this.related.set(name, before.value);
+					this.lookups.delete(name);
+				}
 				this.supersede(name);
 				this.model.$signals.pointed(name);
 			} else {

@@ -25,6 +25,11 @@ export class LiveLookup<M extends Model> implements Live {
 		);
 	}
 
+	/** The row it holds now, whether or not the relation shows it. */
+	get value(): M | null {
+		return this.held;
+	}
+
 	get modelClass(): ModelClass<M> {
 		return this.source.modelClass;
 	}

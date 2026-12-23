@@ -159,6 +159,42 @@ describe('a loaded relation follows the database', () => {
 		expect(user.posts.pluck('title')).toEqual(['D1']);
 	});
 
+	test('a to-one moved in the transaction that deletes the row it held points at the new one', async () => {
+		const db = await open();
+		const post = (await Post.query()
+			.with('author')
+			.where('id', 1)
+			.first())!;
+		const ann = post.author!;
+
+		await db.transaction(async tx => {
+			await post.update({ user_id: 2 }, tx);
+			await ann.delete(tx);
+		});
+		expect(post.author!.name).toBe('Bob');
+
+		await (await User.find(2))!.delete();
+		expect(post.author).toBeNull();
+	});
+
+	test('a to-one read in the transaction that deletes the row it held follows from then on', async () => {
+		const db = await open();
+		const ann = (await User.query()
+			.with('profile')
+			.where('id', 1)
+			.first())!;
+
+		await db.transaction(async tx => {
+			await ann.update({ name: 'Anna' }, tx);
+			await ann.refresh(['profile'], tx);
+			await (await Profile.findOrFail(1, tx)).delete(tx);
+		});
+		expect(ann.profile).toBeNull();
+		const made = await Profile.create({ user_id: 1, bio: 'second' });
+
+		expect(ann.profile).toBe(made);
+	});
+
 	test('a to-one pointed at a row held without some of its columns holds it whole', async () => {
 		const db = await open();
 		const post = (await Post.query()
