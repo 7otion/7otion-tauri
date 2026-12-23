@@ -1,6 +1,7 @@
 //! SQLite for Tauri, as `@7otion-tauri/orm` speaks to it: one writer connection per database
 //! file, which a transaction holds from BEGIN to COMMIT, and read-only connections beside it.
 
+mod closing;
 mod commands;
 mod config;
 mod database;
@@ -13,6 +14,8 @@ mod key;
 pub mod migrate;
 pub mod model;
 mod placeholders;
+mod registry;
+mod released;
 mod value;
 
 #[doc(hidden)]

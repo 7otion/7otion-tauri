@@ -25,7 +25,7 @@ use crate::value;
 /// Identifies one open transaction. Never reused within a process.
 pub(crate) type TxId = u64;
 
-/// Short, since every database's commands wait while one closes.
+/// Short, since a page that loads the file again waits for it.
 const CLOSING_READS_WAIT: Duration = Duration::from_secs(1);
 
 /// Has a connection read the schema again if it changed since it last did.
