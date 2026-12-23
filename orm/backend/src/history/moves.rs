@@ -12,6 +12,7 @@ use super::clash::{Choices, Clash, Keep, object};
 use super::kind::Kind;
 use super::log::HISTORY;
 use super::net::Net;
+use super::outside::Outside;
 use super::planner::Planner;
 use super::pointer::Pointer;
 use super::position::Position;
@@ -98,7 +99,7 @@ impl Database {
         let changes = Steps(connection).changes(&route).await?;
 
         begin(connection).await?;
-        let replayed = replay(connection, teller, &changes, step, &route).await;
+        let replayed = replay(connection, teller, relations, &changes, step, &route).await;
         let refused = match end(connection, replayed).await {
             Ok(rows) => return Ok(moved(teller, connection, by, rows).await),
             Err(error) if is_misfit(&error) => error,
@@ -266,6 +267,7 @@ async fn target(connection: &mut SqliteConnection, to: Destination) -> Result<Op
 async fn replay(
     connection: &mut SqliteConnection,
     teller: &Teller,
+    relations: &Relations,
     changes: &[RowChange],
     step: i64,
     route: &Route,
@@ -279,6 +281,9 @@ async fn replay(
 
     let mut net = Net::of(&teller.shapes, changes.iter().cloned());
     net.retain(|change| !change.is_idle());
+    Outside::of(&teller.shapes, &relations.pointers)
+        .check(connection, &net)
+        .await?;
     Written::all(&teller.shapes, &net)
 }
 

@@ -10,6 +10,7 @@ mod kind;
 mod log;
 mod moves;
 mod net;
+mod outside;
 mod plan;
 mod planner;
 mod pointer;

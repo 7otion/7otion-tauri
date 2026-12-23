@@ -21,6 +21,14 @@ pub(crate) struct Shape {
     pub(crate) is_recorded: bool,
     /// By column, the generated ones included.
     comparisons: BTreeMap<String, Comparison>,
+    references: Vec<Reference>,
+}
+
+/// A foreign key: the table's columns, and the table they point at.
+#[derive(Debug)]
+struct Reference {
+    columns: Vec<String>,
+    parent: String,
 }
 
 /// The file's tables but SQLite's and this crate's own, and virtual ones, which take no trigger.
@@ -105,6 +113,13 @@ impl Shape {
         columns.iter().any(|column| !self.columns.contains(column))
     }
 
+    /// Whether SQLite itself holds `columns` to rows of `parent`.
+    pub(crate) fn has_reference(&self, columns: &[String], parent: &str) -> bool {
+        self.references.iter().any(|reference| {
+            reference.columns == columns && reference.parent.eq_ignore_ascii_case(parent)
+        })
+    }
+
     async fn read(
         connection: &mut SqliteConnection,
         name: &str,
@@ -148,6 +163,7 @@ impl Shape {
             unique,
             is_recorded,
             comparisons: Self::read_comparisons(connection, name).await?,
+            references: Self::read_references(connection, name).await?,
         })
     }
 
@@ -169,6 +185,30 @@ impl Shape {
             comparisons.insert(column, comparison);
         }
         Ok(comparisons)
+    }
+
+    async fn read_references(
+        connection: &mut SqliteConnection,
+        name: &str,
+    ) -> Result<Vec<Reference>> {
+        let held: Vec<(i64, String, String)> = sqlx::query_as(
+            "SELECT id, \"table\", \"from\" FROM pragma_foreign_key_list(?) ORDER BY id, seq",
+        )
+        .bind(name)
+        .fetch_all(&mut *connection)
+        .await?;
+        let mut references: BTreeMap<i64, Reference> = BTreeMap::new();
+        for (id, parent, column) in held {
+            references
+                .entry(id)
+                .or_insert_with(|| Reference {
+                    columns: Vec::new(),
+                    parent,
+                })
+                .columns
+                .push(column);
+        }
+        Ok(references.into_values().collect())
     }
 }
 

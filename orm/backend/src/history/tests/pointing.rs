@@ -56,6 +56,40 @@ fn a_row_kept_by_choice_keeps_what_its_text_points_at() {
 }
 
 #[test]
+fn a_target_outside_the_history_that_is_gone_is_met_without_a_foreign_key() {
+    let directory = TempDirectory::new("pointer-loose");
+    run(async {
+        let story = shelf::open(&directory).await;
+        story
+            .write("INSERT INTO pictures (file) VALUES ('a.png')")
+            .await;
+        story
+            .transact(&[
+                "INSERT INTO notes (target_kind, target_id, text) VALUES ('picture', '1', 'on it')",
+                "INSERT INTO notes (cover_id, text) VALUES (1, 'covered')",
+            ])
+            .await;
+        let there = story.all().await;
+        story.write("DELETE FROM notes").await;
+        story.undo().await;
+        assert_eq!(story.all().await, there, "the picture is there");
+        story.redo().await;
+        story.write("DELETE FROM pictures").await;
+
+        let moved = story.travel(Destination::Undo, false).await.unwrap();
+        assert_eq!(reasons(&moved), [("missing".into(), "notes".into(), None)]);
+        assert_eq!(story.rows("SELECT * FROM notes").await, json!([]));
+
+        clean(story.travel(Destination::Undo, true).await.unwrap());
+        assert_eq!(
+            story.rows("SELECT id, cover_id FROM notes").await,
+            json!([[2, null]])
+        );
+        story.close().await;
+    });
+}
+
+#[test]
 fn a_row_stays_with_the_ones_left_out_that_point_at_it() {
     let directory = TempDirectory::new("pointer-optional");
     run(async {
