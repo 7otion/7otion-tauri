@@ -1,5 +1,7 @@
 use std::marker::PhantomData;
 
+use serde_json::Value as JsonValue;
+
 use super::executor::Executor;
 use super::field::{Field, SqlValue, UnixMs};
 use super::{Model, Values, column_name};
@@ -7,6 +9,9 @@ use crate::error::{Error, Result};
 
 const CREATED_AT: &str = "created_at";
 const UPDATED_AT: &str = "updated_at";
+
+/// SQLite takes 32,766 params in a statement; a longer list goes as one.
+const MAX_BOUND_LIST: usize = 1000;
 
 enum Condition {
     Compare(String, &'static str, SqlValue),
@@ -182,9 +187,9 @@ impl<M: Model> Query<M> {
                     clauses.push("0".to_owned());
                 }
                 Condition::In(column, values) => {
-                    let marks = vec!["?"; values.len()].join(", ");
-                    clauses.push(format!("{} IN ({marks})", known::<M>(column)?));
-                    params.extend(values.iter().cloned());
+                    let (list, bound) = listed(values);
+                    clauses.push(format!("{} IN ({list})", known::<M>(column)?));
+                    params.extend(bound);
                 }
                 Condition::Null(column, is_null) => {
                     let test = if *is_null { "IS NULL" } else { "IS NOT NULL" };
@@ -217,11 +222,27 @@ pub async fn create<M: Model>(db: &impl Executor, values: Values) -> Result<M> {
     };
     let sql = format!("INSERT INTO {} {row} RETURNING *", quote(M::TABLE));
     let params = values.into_iter().map(|(_, value)| value).collect();
-    let row = db.rows(M::TABLE, &sql, params).await?.into_iter().next();
-    M::from_row(row.ok_or(Error::RowGone { table: M::TABLE })?)
+    let created = db.write(M::TABLE, &sql, params, M::from_row).await?;
+    created
+        .into_iter()
+        .next()
+        .ok_or(Error::RowGone { table: M::TABLE })
 }
 
+/// All of the rows or none of them.
 pub async fn create_many<M: Model>(db: &impl Executor, rows: Vec<Values>) -> Result<Vec<M>> {
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let Some(transaction) = db.begin().await? else {
+        return created_each(db, rows).await;
+    };
+    let created = created_each(&transaction, rows).await?;
+    transaction.commit().await?;
+    Ok(created)
+}
+
+async fn created_each<M: Model>(db: &impl Executor, rows: Vec<Values>) -> Result<Vec<M>> {
     let mut created = Vec::with_capacity(rows.len());
     for values in rows {
         created.push(create(db, values).await?);
@@ -247,8 +268,11 @@ pub async fn update<M: Model>(model: &M, db: &impl Executor, values: Values) -> 
     );
     let mut params: Vec<SqlValue> = values.into_iter().map(|(_, value)| value).collect();
     params.push(model.primary_value());
-    let row = db.rows(M::TABLE, &sql, params).await?.into_iter().next();
-    M::from_row(row.ok_or(Error::RowGone { table: M::TABLE })?)
+    let updated = db.write(M::TABLE, &sql, params, M::from_row).await?;
+    updated
+        .into_iter()
+        .next()
+        .ok_or(Error::RowGone { table: M::TABLE })
 }
 
 /// The lookup and the write share one transaction, so two calls racing for one row cannot both
@@ -332,6 +356,31 @@ fn stamped<M: Model>(mut values: Values, stamps: &[&'static str]) -> Values {
         }
     }
     values
+}
+
+/// What stands in `IN (…)` for `values`, and its params.
+fn listed(values: &[SqlValue]) -> (String, Vec<SqlValue>) {
+    if values.len() > MAX_BOUND_LIST
+        && let Some(json) = json_list(values)
+    {
+        let list = "SELECT +value FROM json_each(?)".to_owned();
+        return (list, vec![SqlValue::Text(json)]);
+    }
+    (vec!["?"; values.len()].join(", "), values.to_vec())
+}
+
+/// None for a list with a value that JSON has no exact form for.
+fn json_list(values: &[SqlValue]) -> Option<String> {
+    let list = values
+        .iter()
+        .map(|value| match value {
+            SqlValue::Null => Some(JsonValue::Null),
+            SqlValue::Integer(integer) => Some(JsonValue::from(*integer)),
+            SqlValue::Text(text) => Some(JsonValue::from(text.as_str())),
+            SqlValue::Real(_) | SqlValue::Blob(_) => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(JsonValue::Array(list).to_string())
 }
 
 fn known<M: Model>(column: &str) -> Result<String> {

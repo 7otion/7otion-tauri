@@ -33,19 +33,24 @@ export interface AnyRelation {
 	/** Absent on a polymorphic relation, which has no single related class to walk into. */
 	relatedClass?(): ModelClass<any>;
 
-	/** How `parent`'s loaded value asks for its rows again after a commit. Absent when it cannot. */
-	sourceFor?(
+	/** How `parent`'s loaded value asks for its rows again after a commit; undefined when it points at no model. */
+	sourceFor(
 		parent: Model,
 		name: string,
 		constraint?: EagerConstraint,
-	): Source<any>;
+	): Source<any> | undefined;
 
-	version?(name: string, constraint?: EagerConstraint): number;
+	/** How many commits touching the rows `parent`'s value is made of have been put right. */
+	version(
+		parent: Model,
+		name: string,
+		constraint?: EagerConstraint,
+	): number | undefined;
 
 	existence?(name: string, constraint?: EagerConstraint): Existence;
 
 	/** The row in the identity map `parent` points at; undefined when the map cannot say. */
-	fromMap?(
+	fromMap(
 		parent: Model,
 		constraint?: EagerConstraint,
 	): Model | null | undefined;

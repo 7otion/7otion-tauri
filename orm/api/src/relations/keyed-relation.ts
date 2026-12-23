@@ -1,16 +1,16 @@
+import type { StoredValue } from '../database/statement';
 import type { Transaction } from '../database/transaction';
 import { OrmError } from '../errors';
 import { IdentityMap } from '../model/identity-map';
 import type { Model } from '../model/model';
 import type { ModelClass, ModelRef } from '../model/types';
 import type { Decider, Source } from '../query/collection.svelte';
-import type { Entry } from '../query/live';
 import { ModelQuery } from '../query/model-query';
 import { Column } from '../schema/column';
 import type { SelectBuilder } from '../sql/select';
 import { SqlWriter } from '../sql/sql-writer';
 import { KeyIndex } from './key-index';
-import { LiveRelation, type Reach } from './live-relation';
+import { LiveRelation, type Reach, type Reaching } from './live-relation';
 import type {
 	AnyRelation,
 	Deliver,
@@ -74,6 +74,11 @@ export abstract class KeyedRelation<
 		return this.shaped(name, constraint).builder.hasLimitOrOffset;
 	}
 
+	/** Under an offset: a row that is not held may leave and move the others up. */
+	shifts(name: string, constraint: EagerConstraint | undefined): boolean {
+		return this.shaped(name, constraint).builder.skipsRows;
+	}
+
 	/** Whether the rows are the shared instances, which `constraint` may select too few columns for. */
 	keyed(name: string, constraint: EagerConstraint | undefined): boolean {
 		return this.shaped(name, constraint).selectsKey();
@@ -104,7 +109,11 @@ export abstract class KeyedRelation<
 		return this.shaped(name, constraint).builder.others() as Decider[];
 	}
 
-	version(name: string, constraint?: EagerConstraint): number {
+	version(
+		_parent: Model,
+		name: string,
+		constraint?: EagerConstraint,
+	): number {
 		return LiveRelation.of(this, name, constraint).version();
 	}
 
@@ -168,33 +177,51 @@ export abstract class KeyedRelation<
 		return this.keyOf(parent)?.signature ?? null;
 	}
 
-	reach(entry: Entry): Reach {
+	/** The columns of `modelClass` that say which values its rows are in. */
+	keyedOn(_modelClass: object): readonly string[] {
+		return this.matching.relatedColumns;
+	}
+
+	reach(entry: Reaching): Reach {
 		const { relatedColumns } = this.matching;
 		const { table } = this.relatedClass();
-		const changes = entry.changes as Record<
-			string,
-			{ from: unknown } | undefined
-		>;
-		const now = KeyedRelation.valuesOf(entry.model, relatedColumns);
-		const keys = [table.signature(relatedColumns, now)];
-		if (
-			entry.kind === 'updated' &&
-			relatedColumns.some(column => changes[column])
-		) {
-			keys.push(
-				table.signature(
-					relatedColumns,
-					relatedColumns.map((column, index) =>
-						changes[column] ? changes[column].from : now[index],
-					),
-				),
-			);
-		}
+		const { now, before } = KeyedRelation.keysIn(entry, relatedColumns);
+		// Not read, it may be any.
+		if (entry.kind !== 'deleted' && now.includes(undefined))
+			return { keys: null, asks: false };
+
+		const keys = [now, before].map(values =>
+			table.signature(relatedColumns, values),
+		);
 		return {
 			keys: [
 				...new Set(keys.filter((key): key is string => key !== null)),
 			],
 			asks: false,
+			leaves: before.includes(undefined) ? entry.model : undefined,
+		};
+	}
+
+	/** The row's values in `columns` after the write and before it, undefined where they are not known. */
+	protected static keysIn(
+		entry: Reaching,
+		columns: readonly string[],
+	): { now: unknown[]; before: unknown[] } {
+		const now = KeyedRelation.valuesOf(entry.model, columns);
+		if (entry.kind !== 'updated') {
+			const { was } = entry;
+			return { now, before: was ? columns.map(name => was[name]) : now };
+		}
+		const changes = entry.changes as Record<
+			string,
+			{ from: unknown } | undefined
+		>;
+		return {
+			now,
+			before: columns.map((column, index) => {
+				const change = changes[column];
+				return change ? change.from : now[index];
+			}),
 		};
 	}
 
@@ -205,12 +232,11 @@ export abstract class KeyedRelation<
 		constraint?: EagerConstraint,
 	): Source<R> {
 		const { many } = this.matching;
-		return LiveRelation.of(this, name, constraint).sourceFor(parent, {
+		const key = this.memberKey(parent);
+		return LiveRelation.of(this, name, constraint).sourceFor(parent, key, {
 			unique: !many && this.keyedByPrimary,
 			matches:
-				constraint || many
-					? undefined
-					: row => this.accepts(row) && this.sameKey(parent, row),
+				constraint || many ? undefined : row => this.matches(row, key),
 		});
 	}
 
@@ -236,18 +262,30 @@ export abstract class KeyedRelation<
 			related,
 			wanted.signature,
 		);
-		return held && this.accepts(held) ? held : undefined;
+		return held && this.matches(held, wanted.signature) ? held : undefined;
 	}
 
-	private sameKey(parent: Model, row: R): boolean {
-		const wanted = this.keyOf(parent);
-		if (wanted === null) return false;
+	/**
+	 * Whether `row` is what `key` points at; undefined when only the database can tell: it was read
+	 * without some of its columns, or a transaction still open wrote its key.
+	 */
+	private matches(row: R, key: string | null): boolean | undefined {
 		const { relatedColumns } = this.matching;
-		const signature = this.relatedClass().table.signature(
-			relatedColumns,
-			KeyedRelation.valuesOf(row, relatedColumns),
+		const { table } = this.relatedClass();
+		const values = row.$attributes.all();
+		if (
+			[...table.columns.keys()].some(column => !(column in values)) ||
+			row.$attributes.openWriterOf(relatedColumns)
+		)
+			return undefined;
+		return (
+			key !== null &&
+			this.accepts(row) &&
+			table.signature(
+				relatedColumns,
+				KeyedRelation.valuesOf(row, relatedColumns),
+			) === key
 		);
-		return signature === wanted.signature;
 	}
 
 	/** `parent`'s key as the related side stores and signs it; null when unset. */
@@ -331,8 +369,11 @@ export abstract class KeyedRelation<
 			ModelQuery.forLoad(related, relatedColumns, constraint, name),
 		).getForKeys(relatedColumns, [...wanted.values()], tx);
 
+		const live = LiveRelation.of(this, name, constraint);
 		const found = new KeyIndex<R>();
 		for (const row of rows) {
+			if (!tx)
+				live.followBack({ model: row, kind: 'updated', changes: {} });
 			const signature = related.table.signature(
 				relatedColumns,
 				KeyedRelation.valuesOf(row, relatedColumns),
@@ -363,11 +404,24 @@ export abstract class KeyedRelation<
 			const stored = Column.asStored(
 				parentTable.column(name).encode(values[index]),
 			);
-			try {
-				return related.column(relatedColumns[index]!).decode(stored);
-			} catch {
-				return values[index];
-			}
+			return KeyedRelation.decoded(
+				related.column(relatedColumns[index]!),
+				stored,
+				values[index],
+			);
 		});
+	}
+
+	/** `stored` as `column` reads it, or `refused` where it cannot: a key that points at no row. */
+	protected static decoded(
+		column: Column,
+		stored: StoredValue,
+		refused: unknown,
+	): unknown {
+		try {
+			return column.decode(stored);
+		} catch {
+			return refused;
+		}
 	}
 }

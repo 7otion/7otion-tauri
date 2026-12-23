@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import type { Database } from '../../src/database/database';
-import { Post } from '../harness/models';
+import { Post, User } from '../harness/models';
 import { OrmBed } from '../harness/orm';
 
 const SEED = [
@@ -160,5 +160,45 @@ describe('a live query judges a written row without asking again', () => {
 		await post('Live', 1, true);
 		expect(rereads()).toBe(1);
 		expect(first.pluck('title')).toEqual(['A1']);
+	});
+
+	test('a row that joins without a column the list shows is read with it', async () => {
+		await open();
+		const published = await Post.query()
+			.where('published', true)
+			.with('author')
+			.orderBy('id')
+			.get();
+		const titles = await Post.query()
+			.select('id', 'title')
+			.where('published', true)
+			.orderBy('id')
+			.get();
+		const two = (await Post.query()
+			.select('id', 'published')
+			.where('id', 2)
+			.first())!;
+
+		await two.update({ published: true });
+
+		expect(titles.pluck('title')).toEqual(['A1', 'A2', 'B1']);
+		expect(published.map(row => row.author!.name)).toEqual([
+			'Ann',
+			'Ann',
+			'Bob',
+		]);
+	});
+
+	test('a JSON column that reads as null is asked about: the text null is not NULL', async () => {
+		const db = await open();
+		await orm.seed(db, ["UPDATE users SET settings = 'null' WHERE id = 1"]);
+		const unset = await User.query()
+			.where('name', 'Annie')
+			.whereNull('settings')
+			.get();
+
+		await (await User.find(1))!.update({ name: 'Annie' });
+
+		expect(unset.length).toBe(0);
 	});
 });

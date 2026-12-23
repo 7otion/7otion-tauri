@@ -138,7 +138,8 @@ named by a keyword is written `r#ref`.
 | call                                                | does                                         |
 | --------------------------------------------------- | -------------------------------------------- |
 | `Save::find(db, id)`                                | the row, or `None`                           |
-| `Save::create(db, values)`, `create_many(db, rows)` | inserts, and answers the rows as stored      |
+| `Save::create(db, values)`                          | inserts, and answers the row as stored       |
+| `Save::create_many(db, rows)`                       | the same for each, in one transaction        |
 | `Save::update_or_create(db, find, set)`             | one transaction for the lookup and the write |
 | `save.update(db, values)`                           | answers the new row; `RowGone` without one   |
 | `save.delete(db)`, `Save::delete_many(db, &saves)`  | deletes                                      |
@@ -156,6 +157,8 @@ fails as `busy`.
 
 - `created_at` and `updated_at`, when the model has them, are filled in
   milliseconds: declare them `DateStorage::UnixMs`, or pass the value.
+- A `create` or `update` whose row the model's fields cannot hold fails, and leaves the
+  table as it was.
 - Deleting a row that others reference fails: `onDelete` is JavaScript's.
 - An integer beyond 2^53 is stored, but JavaScript cannot read it.
 
@@ -275,14 +278,18 @@ transaction, or one statement outside any.
 - Triggers do the recording, and the schema check refuses a file whose own were
   changed. The connection has `recursive_triggers` on, so a `REPLACE` is recorded
   whole.
+- `db.clear_history()` forgets every step, so there is nothing to undo or redo, and
+  leaves the tables as they are. `tx.clear_history()` forgets what the transaction wrote
+  before as well, once it commits.
 - Tables beginning with `_history_` and `_written_` are the crate's.
 
 ### Migrating recorded tables
 
 What the file's history holds follows `rename`, `drop` and new columns by itself. A
 migration whose `execute` changes rows of a recorded table, that gives a column
-another type, or that requires a column old rows have no value for, is as far back
-as undo then goes. `convert_history` takes it past:
+another type, that makes a generated column an ordinary one, or that requires a
+column old rows have no value for, is as far back as undo then goes.
+`convert_history` takes it past:
 
 ```rust
 schema.alter("people", |table| {

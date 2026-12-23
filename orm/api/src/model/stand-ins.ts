@@ -10,6 +10,7 @@ const HELD = [
 	'$draft',
 	'$exists',
 	'$standsBy',
+	'$isAbandoned',
 	'$generation',
 	'$scope',
 ] as const;

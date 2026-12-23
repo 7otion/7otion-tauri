@@ -1,9 +1,14 @@
 //! What a file's history promises, against real files.
 
 mod carrying;
+mod clearing;
+mod keys;
+mod pointing;
 mod recording;
 mod repeating;
+mod shelf;
 mod travelling;
+mod uniques;
 mod watching;
 
 use std::collections::HashMap;
@@ -126,6 +131,8 @@ struct Story {
     handle: HandleId,
     /// Every notice sent to the open pages, as they get it.
     notices: Arc<Mutex<Vec<JsonValue>>>,
+    tables: &'static [&'static str],
+    relations: fn() -> Relations,
 }
 
 impl Story {
@@ -136,6 +143,15 @@ impl Story {
     }
 
     async fn open_with(directory: &TempDirectory, set: Migrations) -> crate::Result<Self> {
+        Self::open_as(directory, set, TABLES, relations).await
+    }
+
+    async fn open_as(
+        directory: &TempDirectory,
+        set: Migrations,
+        tables: &'static [&'static str],
+        relations: fn() -> Relations,
+    ) -> crate::Result<Self> {
         let notices = Arc::new(Mutex::new(Vec::new()));
         let told = notices.clone();
         let databases = Databases::new(
@@ -155,6 +171,8 @@ impl Story {
             database,
             handle,
             notices,
+            tables,
+            relations,
         })
     }
 
@@ -203,7 +221,7 @@ impl Story {
     /// Everything the tables hold.
     async fn all(&self) -> JsonValue {
         let mut all = serde_json::Map::new();
-        for table in TABLES {
+        for table in self.tables {
             let rows = self
                 .rows(&format!("SELECT * FROM {table} ORDER BY 1, 2"))
                 .await;
@@ -224,7 +242,7 @@ impl Story {
 
     async fn travel(&self, to: Destination, leaves_out: bool) -> crate::Result<JsonValue> {
         self.database
-            .travel(self.handle, to, &relations(), leaves_out)
+            .travel(self.handle, to, &(self.relations)(), leaves_out)
             .await
             .map(wire)
     }
@@ -252,7 +270,13 @@ impl Story {
         loop {
             let moved = wire(
                 self.database
-                    .repeat(self.handle, step, direction, &relations(), choices.clone())
+                    .repeat(
+                        self.handle,
+                        step,
+                        direction,
+                        &(self.relations)(),
+                        choices.clone(),
+                    )
                     .await?,
             );
             let clashes = moved["clashes"].as_array().unwrap().clone();

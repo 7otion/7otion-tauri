@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import { Statement } from '../../src/database/statement';
-import { OrmError } from '../../src/errors';
+import { OrmError, TransactionError } from '../../src/errors';
 import { User } from '../harness/models';
 import { OrmBed } from '../harness/orm';
 import { rejection } from '../../test-kit/rejection';
@@ -40,6 +40,24 @@ describe('write regressions', () => {
 			expect(user.draft().created_at).toBeUndefined();
 			expect(user.getDirty()).toEqual(['name']);
 		}
+	});
+
+	test('a create nobody awaited in a transaction undoes the transaction, and its model with it', async () => {
+		const db = await orm.open();
+		let stray: Promise<unknown> = Promise.resolve();
+		const bob = new User().fill({ name: 'Bob' });
+
+		const outcome = await rejection(
+			db.transaction(async tx => {
+				await User.create({ name: 'Ann' }, tx);
+				stray = bob.save(tx).catch(() => {});
+			}),
+		);
+		await stray;
+
+		expect(outcome).toBeInstanceOf(TransactionError);
+		expect(await User.query().count()).toBe(0);
+		expect([bob.exists, bob.getDirty()]).toEqual([false, ['name']]);
 	});
 
 	test('updateMany whose rows are all gone runs no :committed handler', async () => {

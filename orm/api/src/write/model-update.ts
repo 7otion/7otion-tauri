@@ -1,7 +1,6 @@
 import type { Row, Value } from '../database/statement';
 import type { Transaction } from '../database/transaction';
 import { OrmError } from '../errors';
-import { UPDATE_VERBS } from '../events/events';
 import { Drafts } from '../model/draft';
 import { DraftReaders } from '../model/draft-readers';
 import type { Flight } from '../model/flights';
@@ -43,8 +42,8 @@ export class ModelUpdate<M extends Model> {
 
 	/** What each model has on its way in this write. */
 	private readonly flights = new Map<M, Flight>();
-	/** Whether another write of the same models may be under way. */
-	private mayOverlap = false;
+	/** The caller's transaction. */
+	private given: Transaction | undefined;
 
 	/**
 	 * `only`: just those pending edits. `values`: these, past the draft, even if unchanged.
@@ -78,8 +77,7 @@ export class ModelUpdate<M extends Model> {
 			model.$assertStored('update');
 		}
 
-		// In the caller's transaction the writes before this one were awaited.
-		this.mayOverlap = tx === undefined;
+		this.given = tx;
 		const changed = this.withChanges(models);
 		if (changed.length === 0) return result([]);
 
@@ -98,14 +96,18 @@ export class ModelUpdate<M extends Model> {
 					'updated',
 					// One row, not one statement: an UPDATE of two rows may write one and find the other
 					// missing, and the written one must then be rolled back, which needs a transaction.
-					{ tx, oneStatement: changed.length === 1 },
+					{
+						tx,
+						models: changed,
+						oneStatement: changed.length === 1,
+					},
 					async lifecycle =>
 						result(await this.within(lifecycle, changed)),
 				),
 			);
 		} finally {
 			for (const [model, flight] of this.flights)
-				model.$attributes.flights.end(flight);
+				model.$attributes.arrived(flight);
 		}
 	}
 
@@ -143,11 +145,7 @@ export class ModelUpdate<M extends Model> {
 		for (const { model, sent } of rows)
 			model.$attributes.carry(this.flights.get(model)!, sent);
 
-		const { missing, computed } = await this.send(
-			rows,
-			stamp,
-			lifecycle.tx,
-		);
+		const { missing, computed } = await this.send(rows, stamp, lifecycle);
 		lifecycle.answered();
 		if (missing.length > 0) throw this.missingError(missing, rows.length);
 
@@ -156,12 +154,11 @@ export class ModelUpdate<M extends Model> {
 			const model = this.instanceOf(row);
 			const before = model.$attributes.persistedKeySignature();
 			const calculated = computed.get(row.model) ?? {};
-			const changes = ModelUpdate.changesBetween(model, {
+			const changes = this.changesBetween(model, {
 				...sent,
 				...stamp,
 				...this.recomputed(model, calculated),
 			});
-			const shown = model.$attributes.shownSnapshot();
 			// Marks as saved what the statement carried. A column the app assigned while it
 			// was running was not carried, so it stays unsaved.
 			model.$attributes.written(
@@ -169,7 +166,7 @@ export class ModelUpdate<M extends Model> {
 				{ ...stamp, ...calculated },
 				lifecycle.tx,
 			);
-			row.model.$attributes.flights.end(this.flights.get(row.model)!);
+			row.model.$attributes.arrived(this.flights.get(row.model)!);
 			let replaced: Model | undefined;
 			if (
 				rekeyed &&
@@ -182,7 +179,7 @@ export class ModelUpdate<M extends Model> {
 				for (const undo of [left, taken.undo]) tx?.onRollback(undo);
 				replaced = taken.replaced;
 			}
-			model.$edited(model.$attributes.shownChangedSince(shown));
+			model.$repin();
 			return { model, changes, replaced };
 		});
 
@@ -205,7 +202,7 @@ export class ModelUpdate<M extends Model> {
 
 	/** The columns this write carries for `model` as they stand, each from its committed value to the one it writes. */
 	private changesOf(model: M): Changes<M> {
-		return ModelUpdate.changesBetween(
+		return this.changesBetween(
 			model,
 			Object.fromEntries(
 				this.columnsOf(model).map(column => [
@@ -234,13 +231,13 @@ export class ModelUpdate<M extends Model> {
 			.filter(column => dirty.includes(column));
 	}
 
-	private static changesBetween<M extends Model>(
+	private changesBetween(
 		model: M,
 		values: Readonly<Record<string, unknown>>,
 	): Changes<M> {
 		const changes: Record<string, { from: unknown; to: unknown }> = {};
 		for (const [column, to] of Object.entries(values)) {
-			changes[column] = { from: model.$attributes.get(column), to };
+			changes[column] = { from: this.heldBy(model, column), to };
 		}
 		return changes as Changes<M>;
 	}
@@ -273,12 +270,21 @@ export class ModelUpdate<M extends Model> {
 	private columnsOf(model: M): string[] {
 		const { only, values } = this.options;
 		if (values) return Object.keys(values(model));
-		const dirty = this.modelClass.table.timestamps.without(
-			this.mayOverlap
-				? model.$attributes.unsent(this.flights.get(model))
-				: model.$attributes.dirty(),
+		const unsent = this.modelClass.table.timestamps.without(
+			this.unsentOf(model),
 		);
-		return only ? dirty.filter(column => only.includes(column)) : dirty;
+		return only ? unsent.filter(column => only.includes(column)) : unsent;
+	}
+
+	private unsentOf(model: M): string[] {
+		const { $attributes } = model;
+		if (!this.given) return $attributes.unsent(this.flights.get(model));
+		// In the caller's transaction the writes before this one were awaited, but may have gone
+		// through the row's other instance there.
+		const other = model.$otherIn(this.given);
+		return other
+			? $attributes.unsentIn(this.given, other.$attributes)
+			: $attributes.dirty();
 	}
 
 	/** `edited[i]` are the columns a `:before` handler edited on `models[i]`, written from the draft. */
@@ -348,7 +354,7 @@ export class ModelUpdate<M extends Model> {
 	private async send(
 		rows: readonly PlannedRow<M>[],
 		stamp: Record<string, unknown>,
-		tx: Transaction | undefined,
+		{ tx, hadBeforeHandler }: WriteLifecycle<M>,
 	): Promise<{ missing: M[]; computed: Map<M, Record<string, unknown>> }> {
 		const { table, database } = this.modelClass;
 		const stamped = table.encode(stamp);
@@ -394,7 +400,7 @@ export class ModelUpdate<M extends Model> {
 		// Past a `:before` handler, which may have changed what it matches, the rows go by their keys.
 		if (
 			matching &&
-			!this.modelClass.$events.has(UPDATE_VERBS, ['before']) &&
+			!hadBeforeHandler &&
 			rows.every(({ rekeyed, edited }) => !rekeyed && !edited)
 		) {
 			const answer = await database.run(
@@ -459,9 +465,16 @@ export class ModelUpdate<M extends Model> {
 				([column, value]) =>
 					!table
 						.column(column)
-						.same(model.$attributes.get(column), value),
+						.same(this.heldBy(model, column), value),
 			),
 		);
+	}
+
+	/** What the row holds in `column` before this write, which in the caller's transaction another instance may know better. */
+	private heldBy(model: M, column: string): unknown {
+		return this.given
+			? model.$heldIn(this.given, column)
+			: model.$attributes.get(column);
 	}
 
 	private whereKey(

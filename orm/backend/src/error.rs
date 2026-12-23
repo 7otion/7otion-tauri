@@ -32,6 +32,12 @@ pub enum Error {
     #[error("transaction {0} is not open on this handle: it ended, or it never began here")]
     UnknownTransaction(u64),
 
+    #[error(
+        "the transaction has ended: a statement in it ended it, or failed so that SQLite rolled \
+         it back; begin another"
+    )]
+    TransactionEnded,
+
     #[error("database {0} was closed")]
     Closed(String),
 
@@ -203,6 +209,7 @@ impl Error {
             | Self::LimitedDelete { .. }
             | Self::UnknownHandle(_)
             | Self::UnknownTransaction(_)
+            | Self::TransactionEnded
             | Self::Closed(_)
             | Self::LeftOpen
             | Self::EncryptionDisabled

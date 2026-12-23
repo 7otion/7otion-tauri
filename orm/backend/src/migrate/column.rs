@@ -39,6 +39,11 @@ impl Type {
         }
     }
 
+    /// Whether a column of this type may refuse a value one of `other` holds.
+    pub(crate) fn may_refuse(self, other: Self) -> bool {
+        self.sql() != other.sql() || (self != other && self.check("").is_some())
+    }
+
     /// The expression for the current time, as this storage holds it.
     fn now(self) -> Option<&'static str> {
         match self {

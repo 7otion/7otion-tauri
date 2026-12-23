@@ -47,7 +47,8 @@ type Command =
 	| 'repeat'
 	| 'compare'
 	| 'changes'
-	| 'steps';
+	| 'steps'
+	| 'clear';
 
 export interface BridgeOptions {
 	/** The migration set the file runs when it opens, by the name the plugin registered it under. */
@@ -225,6 +226,11 @@ export class Bridge {
 
 	steps(): Promise<Step[]> {
 		return Bridge.call('steps', { handle: this.handle });
+	}
+
+	/** Where the history stands after it; null within `tx`, whose commit answers it. */
+	clear(tx: number | null): Promise<Position | null> {
+		return Bridge.call('clear', { handle: this.handle, tx });
 	}
 
 	private static async call<T>(

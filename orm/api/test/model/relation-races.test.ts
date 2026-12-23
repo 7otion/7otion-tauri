@@ -1,14 +1,47 @@
 import { describe, expect, test } from 'bun:test';
 
 import type { Database } from '../../src/database/database';
+import { Statement } from '../../src/database/statement';
 import type { Transaction } from '../../src/database/transaction';
 import type {
 	Collection,
 	LiveCollection,
 } from '../../src/query/collection.svelte';
-import { Post, User } from '../harness/models';
+import { Model } from '../../src/model/model';
+import { Column } from '../../src/schema/column';
+import { Held } from '../harness/held';
+import { Post, Role, User } from '../harness/models';
 import { OrmBed } from '../harness/orm';
 import { rejection } from '../../test-kit/rejection';
+
+class Person extends Model<typeof Person.schema> {
+	static readonly schema = this.define({
+		table: 'people',
+		columns: {
+			id: Column.integer().primary().generated(),
+			code: Column.text(),
+		},
+	});
+
+	declare tasks: Collection<Task>;
+	static readonly relations = {
+		tasks: this.hasMany(() => Task, {
+			foreignKey: 'owner',
+			localKey: 'code',
+		}),
+	};
+}
+
+class Task extends Model<typeof Task.schema> {
+	static readonly schema = this.define({
+		table: 'tasks',
+		columns: {
+			id: Column.integer().primary().generated(),
+			owner: Column.text(),
+			title: Column.text(),
+		},
+	});
+}
 
 const SEED = [
 	"INSERT INTO users (name) VALUES ('Ann'), ('Bob'), ('Cy')",
@@ -73,6 +106,43 @@ describe('lazy loads racing', () => {
 
 		expect(ann.posts).toBe(outside!);
 		expect(() => ann.posts.at(0)!.comments).not.toThrow();
+	});
+
+	test('a key saved while the relation is synced ends on the rows of the new key', async () => {
+		const db = await open();
+		await db.run(
+			new Statement(
+				'CREATE TABLE people (id INTEGER PRIMARY KEY, code TEXT); ' +
+					'CREATE TABLE tasks (id INTEGER PRIMARY KEY, owner TEXT, title TEXT)',
+			),
+		);
+		const ann = await Person.create({ code: 'a' });
+		await Task.createMany([
+			{ owner: 'a', title: 'one' },
+			{ owner: 'b', title: 'two' },
+		]);
+		await ann.load('tasks');
+		// A slow read elsewhere, which what follows the sync waits for.
+		const slow = new Held(orm.crate, sql => sql.includes('`roles`'));
+		const roles = Role.query().get();
+		await slow.reached(1);
+		const landed = slow.answered(sql => sql.startsWith('DELETE'));
+		const syncing = ann.sync('tasks', []);
+		await landed;
+		const reload = new Held(orm.crate, sql =>
+			sql.startsWith('SELECT * FROM `tasks`'),
+		);
+
+		const saving = ann.update({ code: 'b' });
+		await reload.reached(1);
+		slow.release();
+		await roles;
+		await syncing;
+		reload.release();
+		await saving;
+		slow.restore();
+
+		expect(ann.tasks.pluck('title')).toEqual(['two']);
 	});
 
 	test('two loads in one rolled-back transaction put back the value from before it', async () => {

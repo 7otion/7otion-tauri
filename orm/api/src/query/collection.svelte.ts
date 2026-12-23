@@ -169,18 +169,25 @@ export interface Source<M extends Model> extends Decided {
 	shifts?: boolean;
 	/** At most one row can match, found by its primary key. */
 	unique?: boolean;
-	/** Whether `row` is one this source would fetch, when that is known without a query. */
-	matches?(row: M): boolean;
+	/** Whether `row` is one this source would fetch; undefined when only a query can tell. */
+	matches?(row: M): boolean | undefined;
 	/** Loads beneath rows that joined what the value was loaded with beneath it. */
 	complete?(rows: readonly M[]): Promise<void>;
 	judge?: Judge<M>;
 	/** `LiveRegistry.version` of the model when the rows were read; left out when read in a turn. */
 	seen?: number;
-	follow?(live: Live, seen: number | undefined): () => void;
+	follow?(
+		live: Live & { readonly rows: readonly M[] },
+		seen: number | undefined,
+	): () => void;
+	/** Whether what holds the value can still show it; left out, it can until the value is released. */
+	isHeld?(): boolean;
 }
 
 export interface Judge<M extends Model> {
 	matches(row: M): boolean | undefined;
+	/** Whether `row` was read with every column the query reads. */
+	isWhole(row: M): boolean;
 	readonly ordered: boolean;
 	order(a: M, b: M): number | undefined;
 	load(rows: readonly M[]): Promise<void>;
@@ -222,9 +229,8 @@ export class LiveCollection<M extends Model>
 	implements Live
 {
 	/** @internal */
-	released = false;
-	/** @internal */
 	pause: Pause | null = null;
+	private isReleased = false;
 	private leave: (() => void) | undefined;
 
 	constructor(
@@ -249,8 +255,13 @@ export class LiveCollection<M extends Model>
 		return this.source.modelClass;
 	}
 
+	/** @internal */
+	get released(): boolean {
+		return this.isReleased || this.source.isHeld?.() === false;
+	}
+
 	override release(): void {
-		this.released = true;
+		this.isReleased = true;
 		this.leave?.();
 	}
 
@@ -309,7 +320,12 @@ export class LiveCollection<M extends Model>
 			if (kept.length !== rows.length) rows = kept;
 		}
 
-		const joined: M[] = [];
+		// A row created and deleted in the same commit is no candidate.
+		for (const row of deleted) {
+			if (!row.$exists) touched.delete(row as M);
+		}
+
+		let joined: readonly M[] = [];
 		if (!ask && judge && touched.size > 0) {
 			const judged = LiveCollection.judged(judge, rows, touched, bounded);
 			// A row that joins has its relations asked for, which waits too while paused.
@@ -320,7 +336,7 @@ export class LiveCollection<M extends Model>
 				ask = true;
 			} else {
 				rows = judged.rows;
-				joined.push(...judged.joined);
+				joined = judged.joined;
 			}
 		}
 
@@ -348,7 +364,8 @@ export class LiveCollection<M extends Model>
 		const placing: M[] = [];
 		const joined: M[] = [];
 		for (const row of touched) {
-			if (!row.$exists) continue;
+			// Deleted since, by a write that may yet roll back.
+			if (!row.$exists) return undefined;
 			const matches = judge.matches(row);
 			if (matches === undefined) return undefined;
 			const at = rows.indexOf(row);
@@ -361,6 +378,7 @@ export class LiveCollection<M extends Model>
 				continue;
 			}
 			if (at === -1) {
+				if (!judge.isWhole(row)) return undefined;
 				placing.push(row);
 				joined.push(row);
 				continue;

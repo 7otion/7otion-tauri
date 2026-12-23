@@ -28,7 +28,13 @@ export abstract class Followed<H extends Releasable> {
 		this.#settling = Promise.resolve(initial);
 		this.#pause = Pause.of(() => this.catchUp());
 		$effect(() => {
-			const query = build();
+			let query: ModelQuery<any, any>;
+			try {
+				query = build();
+			} catch (error) {
+				untrack(() => this.refused(error));
+				return;
+			}
 			untrack(() => {
 				const asked = Asked.of(query);
 				if (asked && this.#asked?.sameAs(asked)) return;
@@ -75,6 +81,20 @@ export abstract class Followed<H extends Releasable> {
 		LiveRegistry.of(database).catchUp(held as Live);
 	}
 
+	/** A query that could not be built is a load that failed, the latest one. */
+	private refused(error: unknown): void {
+		this.#sequence++;
+		this.#settling = Promise.resolve(this.#held);
+		this.failed(error);
+	}
+
+	private failed(error: unknown): void {
+		this.#error = error;
+		// Built the same again, a query that failed is asked for again.
+		this.#asked = null;
+		Unawaited.hand(error);
+	}
+
 	/** A result from a load begun earlier than the latest is dropped; the latest wins whatever order they land in. */
 	private load(query: ModelQuery<any, any>): Promise<H> {
 		const sequence = ++this.#sequence;
@@ -95,12 +115,7 @@ export abstract class Followed<H extends Releasable> {
 		try {
 			held = await this.fetch(query);
 		} catch (error) {
-			if (sequence === this.#sequence) {
-				this.#error = error;
-				// Built the same again, a query that failed is asked for again.
-				this.#asked = null;
-				Unawaited.report(error);
-			}
+			if (sequence === this.#sequence) this.failed(error);
 			return this.#held;
 		}
 		if (sequence !== this.#sequence) {

@@ -141,20 +141,21 @@ describe('a row read before its write has answered', () => {
 	test('an update that waited while its row was deleted and made again leaves the new one as its row is', async () => {
 		const db = await orm.open();
 		const old = await Article.create({ ref: 'a', title: 'old' });
+		Article.registerEvent('delete:before', () => {});
+		let deleting!: Promise<unknown>;
+		let updating!: Promise<unknown>;
 		let creating!: Promise<Article[]>;
-		let others!: Promise<unknown>[];
 		await db.transaction(async () => {
-			// They wait for the writer, in this order.
-			others = [old.delete()];
+			// They wait for the writer; the update is sent once the delete has it.
+			deleting = old.delete();
 			await Bun.sleep(5);
 			creating = Article.createMany([{ ref: 'a', title: 'new' }]);
-			await Bun.sleep(5);
-			others.push(old.update({ title: 'late' }));
+			updating = Promise.allSettled([old.update({ title: 'late' })]);
 			await Bun.sleep(5);
 		});
 
 		const [made] = await creating;
-		await Promise.allSettled(others);
+		await Promise.all([deleting, updating]);
 		expect(old.exists).toBe(false);
 		expect([made!.title]).toEqual(await Article.query().pluck('title'));
 	});

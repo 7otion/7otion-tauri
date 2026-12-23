@@ -213,19 +213,22 @@ export class SelectBuilder extends Filtered implements StatementSource {
 		);
 	}
 
-	/** Whether a raw or aggregate selection is given the name `alias`, as in `SUM(amount) AS amount`. */
-	computes(alias: string): boolean {
+	/** The name `alias` is written with where a raw or aggregate selection is given it, as in `SUM(amount) AS amount`; null where none is. */
+	computed(alias: string): string | null {
 		const escaped = alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 		// Not `CAST(… AS text)`, which names a type.
 		const named = new RegExp(
-			`\\bAS\\s+["\`[]?${escaped}(?!\\w|["\`\\]]?\\s*\\))`,
+			`\\bAS\\s+["\`[]?(${escaped})(?!\\w|["\`\\]]?\\s*\\))`,
 			'i',
 		);
-		return this.parts.columns.some(
-			selection =>
-				(selection.kind === 'aggregate' && selection.alias === alias) ||
-				(selection.kind === 'raw' && named.test(selection.sql)),
-		);
+		for (const selection of this.parts.columns) {
+			if (selection.kind === 'aggregate' && selection.alias === alias)
+				return alias;
+			const written =
+				selection.kind === 'raw' ? named.exec(selection.sql) : null;
+			if (written) return written[1]!;
+		}
+		return null;
 	}
 
 	/** @internal How many values each row holds; 0 when every column is selected. */

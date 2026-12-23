@@ -158,7 +158,9 @@ export class DeleteRules {
 				if (relation instanceof BelongsTo) {
 					if (
 						!relation.onDelete ||
-						relation.relatedClass().table !== parentClass.table
+						!relation
+							.relatedClass()
+							.table.isSameAs(parentClass.table)
 					)
 						continue;
 					rules.push({

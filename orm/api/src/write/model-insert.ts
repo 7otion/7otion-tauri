@@ -61,7 +61,11 @@ export class ModelInsert<M extends Model> {
 			WriteLifecycle.around(
 				this.modelClass,
 				'created',
-				{ tx, oneStatement: () => this.statements(sent) === 1 },
+				{
+					tx,
+					models: sent,
+					oneStatement: () => this.statements(sent) === 1,
+				},
 				async lifecycle => result(await this.within(lifecycle, sent)),
 			),
 		);
@@ -170,7 +174,6 @@ export class ModelInsert<M extends Model> {
 		return models.flatMap((model, index) => {
 			if (this.ignoring && !returned[index]) return [];
 			const supplied = this.supplied(unsent, returned[index]);
-			const before = model.$attributes.shownSnapshot();
 			model.$attributes.written(sent[index]!, supplied, tx);
 			model.$stands(true, tx);
 			// Inserted, the model is its row's instance.
@@ -179,7 +182,7 @@ export class ModelInsert<M extends Model> {
 				tx,
 			);
 			tx?.onRollback(undo);
-			model.$edited(model.$attributes.shownChangedSince(before));
+			model.$repin();
 			// What the database filled in, a generated id above all, is written too.
 			return {
 				model,

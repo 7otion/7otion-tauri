@@ -1,5 +1,6 @@
 import type { Bridge } from '../database/bridge';
 import type { Database } from '../database/database';
+import type { Transaction } from '../database/transaction';
 import {
 	AfterCommitError,
 	ClashError,
@@ -125,6 +126,19 @@ export class History {
 	/** Every step, the last first. */
 	steps(): Promise<Step[]> {
 		return this.database.$ask('STEPS', bridge => bridge.steps());
+	}
+
+	/**
+	 * Forgets every step, so there is nothing to undo or redo; the tables stay as they are. With
+	 * `tx`, what that transaction wrote before is forgotten too, once it commits.
+	 */
+	async clear(tx?: Transaction): Promise<void> {
+		const position = await this.database.$ask(
+			'CLEAR HISTORY',
+			bridge => bridge.clear(tx?.id ?? null),
+			tx,
+		);
+		this.$stand(position);
 	}
 
 	/** @internal */

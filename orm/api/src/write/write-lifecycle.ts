@@ -2,20 +2,14 @@ import { Clock } from '../database/clock';
 import type { Database } from '../database/database';
 import type { Transaction } from '../database/transaction';
 import { AfterCommitError, OrmError, Unawaited } from '../errors';
-import {
-	DELETE_VERBS,
-	IN_WRITE,
-	INSERT_VERBS,
-	UPDATE_VERBS,
-	type CommitHandler,
-	type EventVerb,
-} from '../events/events';
+import type { CommitHandler, EventVerb } from '../events/events';
 import type { Checkpoint } from '../model/attributes';
 import type { Model } from '../model/model';
 import type { Changes, ModelClass, Written } from '../model/types';
 import type { Entry, WriteKind } from '../query/live';
-import { Notices } from '../reactivity/notices';
 import { Settlement } from './settlement';
+import { WriteHandlers } from './write-handlers';
+import { WriteOrder } from './write-order';
 
 /**
  * A model a write landed, and the change each column it wrote was. `finish` reloads the
@@ -35,44 +29,38 @@ export interface Landed<M> {
  * `ModelUpdate` and `ModelDelete` each begin with `start` and, when rows landed, end with `finish`.
  */
 export class WriteLifecycle<M extends Model> {
-	/** The events each kind of write fires, `:before` in this order and `:after` in reverse. */
-	private static readonly VERBS: Readonly<
-		Record<WriteKind, readonly EventVerb[]>
-	> = {
-		created: INSERT_VERBS,
-		updated: UPDATE_VERBS,
-		deleted: DELETE_VERBS,
-	};
-
 	private readonly queued: ReturnType<Settlement['queue']>[] = [];
 	private readonly recorded: Entry[] = [];
 	private readonly tracked = new Map<M, Checkpoint>();
-	private readonly verbs: readonly EventVerb[];
 	/** Handed to every handler of this write, and to no other write's. */
 	private readonly shared: object = {};
-	private isHolding = false;
 
 	private constructor(
 		private readonly modelClass: ModelClass<M>,
 		private readonly kind: WriteKind,
+		private readonly handlers: WriteHandlers,
 		readonly tx: Transaction | undefined,
 		private readonly settlement: Settlement,
-	) {
-		this.verbs = WriteLifecycle.VERBS[kind];
-	}
+		/** Tells that this write has the writer, for those of its models waiting behind it. */
+		private readonly taken: () => void = () => {},
+	) {}
 
 	/**
-	 * Runs `work`, one write: in a transaction of its own (a savepoint inside `tx`) when a
+	 * Runs `work`, one write of `models`: in a transaction of its own (a savepoint inside `tx`) when a
 	 * `:before`/`:after` handler exists or it takes more than one statement; else in `tx`, or none.
 	 */
 	static async around<M extends Model, T>(
 		modelClass: ModelClass<M>,
 		kind: WriteKind,
 		/** `oneStatement` as a function is asked only when no handler has already decided on a transaction. */
-		options: { tx?: Transaction; oneStatement: boolean | (() => boolean) },
+		options: {
+			tx?: Transaction;
+			models: readonly M[];
+			oneStatement: boolean | (() => boolean);
+		},
 		work: (lifecycle: WriteLifecycle<M>) => Promise<T>,
 	): Promise<T> {
-		const { tx, oneStatement } = options;
+		const { tx, models, oneStatement } = options;
 		if (modelClass.table.isView) {
 			throw new OrmError(
 				`[orm] ${modelClass.name} is read from a view, which SQLite computes from other ` +
@@ -80,71 +68,107 @@ export class WriteLifecycle<M extends Model> {
 			);
 		}
 		const { database } = modelClass;
-
-		if (
-			modelClass.$events.has(WriteLifecycle.VERBS[kind], IN_WRITE) ||
-			!(typeof oneStatement === 'function'
+		const handlers = new WriteHandlers(modelClass, kind);
+		const isOneStatement = () =>
+			!handlers.has('before', 'after') &&
+			(typeof oneStatement === 'function'
 				? oneStatement()
-				: oneStatement)
-		) {
-			return WriteLifecycle.transaction(database, tx, inner =>
-				work(
+				: oneStatement);
+		const inTransaction = (taken: () => void) =>
+			WriteLifecycle.transaction(database, tx, inner => {
+				taken();
+				return work(
 					new WriteLifecycle(
 						modelClass,
 						kind,
+						handlers,
 						inner,
 						Settlement.of(database, inner),
 					),
-				),
+				);
+			});
+
+		if (!tx) {
+			return WriteOrder.inTurn(models, taken =>
+				isOneStatement()
+					? new WriteLifecycle(
+							modelClass,
+							kind,
+							handlers,
+							undefined,
+							Settlement.immediate(database),
+							taken,
+						).alone(work)
+					: inTransaction(taken),
 			);
 		}
-
-		if (tx) {
-			const lifecycle = new WriteLifecycle(
+		if (!isOneStatement()) return inTransaction(() => {});
+		return tx.during(() =>
+			new WriteLifecycle(
 				modelClass,
 				kind,
+				handlers,
 				tx,
 				Settlement.of(database, tx),
-			);
-			const savepoints = tx.savepointCount;
-			try {
-				return await work(lifecycle);
-			} catch (error) {
-				// No savepoint of its own to roll back; what landed stays, and is settled with the rest.
-				if (lifecycle.recorded.length === 0)
-					lifecycle.settlement.withdraw(lifecycle.queued);
-				throw error;
-			} finally {
-				// A savepoint opened meanwhile may hold this write's statements: two writes ran unawaited.
-				if (tx.savepointCount !== savepoints) tx.overlapped();
-			}
-		}
+			).beside(tx, work),
+		);
+	}
 
-		const lifecycle = new WriteLifecycle(
+	/** A write that is a part of another one in `tx`: it stays or is undone with that one, so it needs no savepoint of its own. */
+	static partOf<M extends Model>(
+		modelClass: ModelClass<M>,
+		kind: WriteKind,
+		tx: Transaction,
+	): WriteLifecycle<M> {
+		return new WriteLifecycle(
 			modelClass,
 			kind,
-			undefined,
-			Settlement.immediate(database),
+			new WriteHandlers(modelClass, kind),
+			tx,
+			Settlement.of(modelClass.database, tx),
 		);
+	}
+
+	/** Runs `work`, one statement in the caller's transaction. */
+	private async beside<T>(
+		tx: Transaction,
+		work: (lifecycle: WriteLifecycle<M>) => Promise<T>,
+	): Promise<T> {
+		const savepoints = tx.savepointCount;
+		try {
+			return await work(this);
+		} catch (error) {
+			// No savepoint of its own to roll back; what landed stays, and is settled with the rest.
+			if (this.recorded.length === 0)
+				this.settlement.withdraw(this.queued);
+			throw error;
+		} finally {
+			// A savepoint opened meanwhile may hold this write's statements: two writes ran unawaited.
+			if (tx.savepointCount !== savepoints) tx.overlapped();
+		}
+	}
+
+	/** Runs `work`, one statement with no transaction. */
+	private async alone<T>(
+		work: (lifecycle: WriteLifecycle<M>) => Promise<T>,
+	): Promise<T> {
 		let result: T;
 		try {
-			result = await work(lifecycle);
+			result = await work(this);
 		} catch (error) {
 			// Failed after its row landed, as by a relation it could not load again: still settled.
-			if (lifecycle.recorded.length > 0) {
-				for (const failure of await lifecycle.settlement.run())
-					Unawaited.report(failure.error);
+			if (this.recorded.length > 0) {
+				for (const failure of await this.settlement.run())
+					Unawaited.hand(failure.error);
 				throw error;
 			}
-			lifecycle.settlement.drop();
-			if (lifecycle.isHolding) Notices.release();
-			await lifecycle.settlement.rolledBack();
+			this.settlement.drop();
+			await this.settlement.rolledBack();
 			throw error;
 		}
 
-		lifecycle.answered();
 		// No transaction to settle after: the write's own statement was its commit.
-		const failures = await lifecycle.settlement.run();
+		const failures = await this.settlement.run();
 		if (failures.length > 0) throw new AfterCommitError(result, failures);
 		return result;
 	}
@@ -173,10 +197,8 @@ export class WriteLifecycle<M extends Model> {
 		this.settlement.concerns(models);
 		// Queued before any `:before` handler runs: a write a handler makes queues its own
 		// `:committed` handlers after this write's, in the order the writes began.
-		for (const verb of [...this.verbs].reverse()) {
-			for (const handler of this.modelClass.$events.handlersFor(
-				`${verb}:committed`,
-			)) {
+		for (const verb of [...this.handlers.verbs].reverse()) {
+			for (const handler of this.handlers.of(verb, 'committed')) {
 				this.queued.push(
 					this.settlement.queue(
 						`${verb}:committed on ${this.modelClass.name}`,
@@ -186,18 +208,18 @@ export class WriteLifecycle<M extends Model> {
 				);
 			}
 		}
-		for (const verb of this.verbs)
+		for (const verb of this.handlers.verbs)
 			await this.fire(verb, 'before', announced);
 	}
 
-	/**
-	 * The statement has answered. Without a transaction, what the write tells is held from here,
-	 * to go out with what its settlement tells; not before, since it may wait long for its turn.
-	 */
+	/** The statement has answered, so this write has the writer: those of its models waiting behind it go on. */
 	answered(): void {
-		if (this.tx || this.isHolding) return;
-		this.isHolding = true;
-		Notices.hold();
+		this.taken();
+	}
+
+	/** Whether a `:before` handler ran, which may have changed what a query matches. */
+	get hadBeforeHandler(): boolean {
+		return this.handlers.has('before');
 	}
 
 	/** Right before the statements go out: the values each model is about to send are noted, so a failure keeps what the app assigned since. */
@@ -207,7 +229,8 @@ export class WriteLifecycle<M extends Model> {
 
 	/**
 	 * Every write whose rows landed ends here: records what changed for the settlement, fires
-	 * `:after`, then reloads the loaded relations keyed off the columns written.
+	 * `:after`, then reloads the loaded relations keyed off the columns written. Without a
+	 * transaction, what the reload changes is told with the settlement.
 	 */
 	async finish(landed: readonly Landed<M>[]): Promise<void> {
 		if (landed.length === 0) return;
@@ -220,17 +243,24 @@ export class WriteLifecycle<M extends Model> {
 			model,
 			kind,
 			changes,
+			was:
+				kind === 'deleted' ? { ...model.$attributes.all() } : undefined,
 			key: WriteLifecycle.keyBefore(model, changes),
 			at,
 			replaced,
 		}));
-		this.recorded.push(...entries);
+		for (const entry of entries) {
+			this.recorded.push(entry);
+			for (const queued of this.queued) queued.entries.push(entry);
+		}
 		this.settlement.record(entries);
-		for (const queued of this.queued) queued.entries.push(...entries);
 
-		for (const verb of [...this.verbs].reverse())
+		for (const verb of [...this.handlers.verbs].reverse())
 			await this.fire(verb, 'after', written);
 
+		if (!this.tx) {
+			for (const { model } of landed) model.$signals.landed();
+		}
 		for (const { model, changes } of landed) {
 			await model.$relations.refreshAffected(
 				Object.keys(changes),
@@ -265,14 +295,10 @@ export class WriteLifecycle<M extends Model> {
 		moment: 'before' | 'after',
 		written: Written<M>,
 	): Promise<void> {
-		const handlers = this.modelClass.$events.handlersFor(
-			`${verb}:${moment}`,
-		);
-		// A write that started with no `:before`/`:after` handler has no transaction to give one.
-		// A handler registered while it was running applies from the next write.
-		if (written.length === 0 || handlers.length === 0 || !this.tx) return;
+		// A write with no transaction had no handler to give one to.
+		if (written.length === 0 || !this.tx) return;
 
-		for (const handler of handlers) {
+		for (const handler of this.handlers.of(verb, moment)) {
 			await handler(written, this.tx, this.shared);
 		}
 	}

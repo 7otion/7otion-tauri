@@ -10,14 +10,6 @@ pub(crate) enum Want {
     /// The columns to set.
     Change(StoredRow),
     Remove,
-    /// Removes the row and does to those pointing at it what their relations say.
-    RemoveWithPointing,
-}
-
-impl Want {
-    pub(crate) fn removes(&self) -> bool {
-        matches!(self, Self::Remove | Self::RemoveWithPointing)
-    }
 }
 
 /// One row of a plan.
@@ -28,11 +20,34 @@ pub(crate) struct Item<'s> {
     pub(crate) key: Vec<SqlValue>,
     pub(crate) now: Option<StoredRow>,
     pub(crate) want: Want,
+    /// The row as the step has it, whatever is decided against; none when the step removes it.
+    pub(crate) step: Option<StoredRow>,
+    /// To the rows pointing at what it was is done what their relations say.
+    pub(crate) lets_go: bool,
     /// Decided against: the row stays as it is.
     pub(crate) is_left: bool,
 }
 
-impl Item<'_> {
+impl<'s> Item<'s> {
+    pub(crate) fn new(
+        shape: &'s Shape,
+        key: Vec<SqlValue>,
+        now: Option<StoredRow>,
+        want: Want,
+    ) -> Self {
+        let mut item = Self {
+            shape,
+            key,
+            now,
+            want,
+            step: None,
+            lets_go: false,
+            is_left: false,
+        };
+        item.step = item.result();
+        item
+    }
+
     /// The row as the plan leaves it; none when it is gone.
     pub(crate) fn result(&self) -> Option<StoredRow> {
         if self.is_left {
@@ -45,8 +60,12 @@ impl Item<'_> {
                 row.extend(set.clone());
                 Some(row)
             }
-            Want::Remove | Want::RemoveWithPointing => None,
+            Want::Remove => None,
         }
+    }
+
+    pub(crate) fn removes(&self) -> bool {
+        matches!(self.want, Want::Remove)
     }
 
     /// Whether the plan sets one of `columns`.
@@ -54,7 +73,7 @@ impl Item<'_> {
         match &self.want {
             Want::Create(_) => true,
             Want::Change(set) => columns.iter().any(|column| set.contains_key(column)),
-            Want::Remove | Want::RemoveWithPointing => false,
+            Want::Remove => false,
         }
     }
 
@@ -66,10 +85,12 @@ impl Item<'_> {
         }
     }
 
-    /// Leaves `columns` as they are now, and the row with them when nothing else is set or it is
-    /// not there.
+    /// Leaves `columns` as they are now, and the row with them when nothing else is set, it is
+    /// not there, or SQLite computes one of them from the rest.
     pub(crate) fn leave(&mut self, columns: &[String]) {
-        if let Want::Change(set) = &mut self.want {
+        if let Want::Change(set) = &mut self.want
+            && !self.shape.computes(columns)
+        {
             set.retain(|column, _| !columns.contains(column));
             self.is_left = set.is_empty();
         } else {

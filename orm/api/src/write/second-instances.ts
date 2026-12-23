@@ -56,14 +56,14 @@ export class SecondInstances {
 		const seconds = new SecondInstances();
 		seconds.unite(entry, model, second);
 		const registry = LiveRegistry.of(database);
-		await registry.turn(async () => {
+		await registry.commit(async () => {
 			const failures = await seconds.loadRelations();
-			for (const { error } of failures) Unawaited.report(error);
+			for (const { error } of failures) Unawaited.hand(error);
 			for (const error of await registry.reconcile(
 				[entry, ...seconds.strays],
 				0,
 			))
-				Unawaited.report(error);
+				Unawaited.hand(error);
 		});
 	}
 

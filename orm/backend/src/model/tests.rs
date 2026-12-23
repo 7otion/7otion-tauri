@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use super::{Json, UnixMs};
+use super::{Executor, Json, UnixMs};
 use crate::{Databases, Error};
 
 struct TempDirectory(PathBuf);
@@ -66,6 +66,15 @@ crate::model! {
     Variable in "variables" {
         r#ref: String = primary,
         value: Option<Json<serde_json::Value>>,
+    }
+}
+
+// Its value is required, which the column does not say.
+crate::model! {
+    #[derive(Debug)]
+    SetVariable in "variables" {
+        r#ref: String = primary,
+        value: String,
     }
 }
 
@@ -262,6 +271,123 @@ fn a_transaction_commits_or_rolls_back() {
         .unwrap();
         tx.commit().await.unwrap();
         assert_eq!(Variable::query().count(&*db).await.unwrap(), 2);
+    });
+}
+
+#[test]
+fn many_rows_are_created_together_or_not_at_all() {
+    let directory = TempDirectory::new("together");
+    run(async {
+        let db = database(&directory).await;
+
+        let refused = Variable::create_many(
+            &*db,
+            vec![
+                crate::values! { r#ref: "a" },
+                crate::values! { r#ref: "b" },
+                crate::values! { r#ref: "a" },
+            ],
+        )
+        .await;
+
+        assert!(refused.is_err());
+        assert_eq!(Variable::query().count(&*db).await.unwrap(), 0);
+    });
+}
+
+#[test]
+fn a_transaction_sqlite_rolled_back_takes_no_more_writes() {
+    let directory = TempDirectory::new("ended");
+    run(async {
+        let db = database(&directory).await;
+        Variable::create(&*db, crate::values! { r#ref: "kept" })
+            .await
+            .unwrap();
+        db.execute(
+            "CREATE TRIGGER keep BEFORE DELETE ON variables \
+             BEGIN SELECT RAISE(ROLLBACK, 'kept'); END",
+            Vec::new(),
+        )
+        .await
+        .unwrap();
+
+        let tx = db.transaction().await.unwrap();
+        Variable::create(&tx, crate::values! { r#ref: "before" })
+            .await
+            .unwrap();
+        assert!(Variable::query().delete(&tx).await.is_err());
+        let after = Variable::create(&tx, crate::values! { r#ref: "after" }).await;
+
+        assert!(matches!(after, Err(Error::TransactionEnded)));
+        assert!(matches!(tx.commit().await, Err(Error::TransactionEnded)));
+        let variables = Variable::query().all(&*db).await.unwrap();
+        assert_eq!(variables.len(), 1);
+        assert_eq!(variables[0].r#ref, "kept");
+    });
+}
+
+#[test]
+fn a_write_whose_row_the_model_cannot_hold_is_taken_back() {
+    let directory = TempDirectory::new("taken-back");
+    run(async {
+        let db = database(&directory).await;
+        let created = SetVariable::create(&*db, crate::values! { r#ref: "a" }).await;
+        assert!(matches!(created, Err(Error::FieldType { .. })));
+        assert_eq!(Variable::query().count(&*db).await.unwrap(), 0);
+
+        let tx = db.transaction().await.unwrap();
+        let variable = SetVariable::create(&tx, crate::values! { r#ref: "b", value: "1" })
+            .await
+            .unwrap();
+        let updated = variable
+            .update(&tx, crate::values! { value: None::<String> })
+            .await;
+        assert!(matches!(updated, Err(Error::FieldType { .. })));
+        let created = SetVariable::create(&tx, crate::values! { r#ref: "c" }).await;
+        assert!(matches!(created, Err(Error::FieldType { .. })));
+        tx.commit().await.unwrap();
+
+        let variables = SetVariable::query().all(&*db).await.unwrap();
+        assert_eq!(variables.len(), 1);
+        assert_eq!(variables[0].value, "1");
+    });
+}
+
+#[test]
+fn a_list_longer_than_sqlite_takes_params_is_one_statement() {
+    const EXTREMES: [&str; 5] = ["it's \"x\"", "\u{0}", "a\u{0}b", "\u{1f600}\\", ""];
+
+    let directory = TempDirectory::new("long-list");
+    run(async {
+        let db = database(&directory).await;
+        db.execute(
+            "WITH RECURSIVE numbers (number) AS ( \
+                 SELECT 1 UNION ALL SELECT number + 1 FROM numbers WHERE number < 40000) \
+             INSERT INTO variables (ref) SELECT 'v' || number FROM numbers",
+            Vec::new(),
+        )
+        .await
+        .unwrap();
+        for extreme in EXTREMES {
+            Variable::create(&*db, crate::values! { r#ref: extreme })
+                .await
+                .unwrap();
+        }
+        db.execute(
+            "INSERT INTO saves VALUES (9223372036854775807, NULL, 'auto', 0, '{}', 0, 0)",
+            Vec::new(),
+        )
+        .await
+        .unwrap();
+
+        let ids = (0..40_000).chain([i64::MAX]);
+        let saves = Save::query().where_in("id", ids).count(&*db).await.unwrap();
+        assert_eq!(saves, 1);
+        let refs = std::iter::repeat_n("other", 2000).chain(EXTREMES);
+        let found = Variable::query().where_in("ref", refs).count(&*db).await;
+        assert_eq!(found.unwrap(), 5);
+        let all = Variable::query().all(&*db).await.unwrap();
+        assert_eq!(Variable::delete_many(&*db, &all).await.unwrap(), 40_005);
     });
 }
 

@@ -7,6 +7,7 @@ mod blueprint;
 mod column;
 mod runner;
 mod schema;
+mod select;
 mod statement;
 mod table;
 

@@ -144,18 +144,43 @@ while (clashes.length > 0) {
 | `step`                  | what the step would put there                                          |
 | `others`                | the rows in the way, the ones pointing at it, or the missing one       |
 
-| `reason`  | means                                                      | `keep: 'now'`         | `keep: 'step'`                                     |
-| --------- | ---------------------------------------------------------- | --------------------- | -------------------------------------------------- |
-| `changed` | It was changed since.                                      | It stays.             | The step's value wins.                             |
-| `used`    | The step would delete a row that rows made since point at. | The row stays.        | It is deleted, and `onDelete` applies to the rest. |
-| `taken`   | Another row holds the key or unique value.                 | The other row stays.  | The other row gives way.                           |
-| `missing` | The row it points at is gone.                              | This one is left out. | Refused: bring the other row back first.           |
+| `reason`  | means                                                                        | `keep: 'now'`             | `keep: 'step'`                                        |
+| --------- | ---------------------------------------------------------------------------- | ------------------------- | ----------------------------------------------------- |
+| `changed` | It was changed since.                                                        | It stays.                 | The step's value wins.                                |
+| `used`    | The step would delete a row, or change a key, that rows made since point at. | The row or its key stays. | The step goes on, and `onDelete` applies to the rest. |
+| `taken`   | Another row holds the key or unique value.                                   | The other row stays.      | The other row gives way.                              |
+| `missing` | The row it points at is gone.                                                | This one is left out.     | Refused: bring the other row back first.              |
 
 Deciding some clashes can bring others, so ask until none are left. A clash that
 changed while the user was deciding is asked again. A row whose relation says
 `onDelete: 'nullify'` comes back pointing at nothing, without a clash.
 
 `bringBack` takes the same options.
+
+## Clearing it
+
+```ts
+await history.clear();
+```
+
+`clear` forgets every step for good: there is nothing to undo or redo, and the
+tables stay as they are. What is written next can be undone again, back to here
+and no further.
+
+A new file wants it, or the first undo would take back what the app itself put
+there. With the transaction, what it wrote before is forgotten together with the
+rest, and a rollback forgets nothing:
+
+```ts
+await Model.database.transaction(async tx => {
+	await Project.create({ title }, tx);
+	await Model.database.history.clear(tx);
+});
+```
+
+`changes`, `goTo` and the others refuse a step that was forgotten. Its id is never
+given to another, so a table of the app's own that names steps can drop those rows
+or keep them.
 
 ## What cannot be undone
 
@@ -171,7 +196,9 @@ changed while the user was deciding is asked again. A row whose relation says
   steps have `isClosed`: `changes` still reads them, `goTo` refuses them.
 
 Undo, redo and `goTo` can only meet a clash where a row outside the history is in
-the way or gone. They then change nothing and throw a `ClashError` with its
-`clashes`; `{ leaveOut: true }` goes on without what no longer fits.
+the way or gone, or where one was left out before. They then change nothing and
+throw a `ClashError` with its `clashes`; `{ leaveOut: true }` goes on without what
+no longer fits.
 
-The history is never trimmed. The file grows by the values each step changed.
+The history is never trimmed by itself. The file grows by the values each step
+changed, and writes after a `clear` use the room again.

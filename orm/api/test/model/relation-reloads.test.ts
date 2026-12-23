@@ -222,3 +222,61 @@ describe('sync tells members apart as the rows already there are', () => {
 		});
 	});
 });
+
+describe('a relation loaded under a constraint keeps it', () => {
+	const orm = OrmBed.use();
+	const published = async (): Promise<User> => {
+		const db = await orm.open();
+		await orm.seed(db, [
+			"INSERT INTO users (name) VALUES ('Ann'), ('Bob')",
+			`INSERT INTO posts (user_id, title, published) VALUES
+				(1, 'A1', 1), (1, 'A2', 0), (2, 'B1', 1), (2, 'B2', 0)`,
+		]);
+		return (await User.query()
+			.with({ posts: posts => posts.where('published', true) })
+			.where('id', 1)
+			.first())!;
+	};
+
+	test('through a lazy load that finds it loaded, and a refresh of either row', async () => {
+		const ann = await published();
+		const post = (await Post.find(2))!;
+
+		await post.load('author.posts');
+		expect(ann.posts.pluck('title')).toEqual(['A1']);
+		await ann.refresh();
+		expect(ann.posts.pluck('title')).toEqual(['A1']);
+		await post.refresh();
+		expect(ann.posts.pluck('title')).toEqual(['A1']);
+	});
+
+	test('on a row that a to-one with something loaded beneath it moves to', async () => {
+		const ann = await published();
+		const post = (await Post.find(4))!;
+		await post.load('author.posts');
+		expect(post.author!.posts.pluck('title')).toEqual(['B1', 'B2']);
+
+		await post.update({ user_id: 1, published: true });
+
+		expect(post.author).toBe(ann);
+		expect(ann.posts.pluck('title')).toEqual(['A1', 'B2']);
+	});
+
+	test('on a row of a list that is read again and loads the relation whole', async () => {
+		const ann = await published();
+		const whole = await User.query()
+			.where('name', 'LIKE', '%n%')
+			.with('posts')
+			.get();
+		expect(ann.posts.pluck('title')).toEqual(['A1', 'A2']);
+		await User.query()
+			.with({ posts: posts => posts.where('published', true) })
+			.get();
+
+		await User.create({ name: 'Dan' });
+		expect(whole.pluck('name')).toEqual(['Ann', 'Dan']);
+		await ann.refresh();
+
+		expect(ann.posts.pluck('title')).toEqual(['A1']);
+	});
+});

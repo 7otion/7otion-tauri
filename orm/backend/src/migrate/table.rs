@@ -82,6 +82,13 @@ impl Table {
         self.columns.iter().find(|column| column.name == name)
     }
 
+    /// The column SQLite takes `name` for, whatever the case of A-Z in either.
+    pub(crate) fn column_like(&self, name: &str) -> Option<&Column> {
+        self.columns
+            .iter()
+            .find(|column| column.name.eq_ignore_ascii_case(name))
+    }
+
     pub(crate) fn column_mut(&mut self, name: &str) -> Option<&mut Column> {
         self.columns.iter_mut().find(|column| column.name == name)
     }

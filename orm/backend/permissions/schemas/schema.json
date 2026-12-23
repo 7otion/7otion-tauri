@@ -319,6 +319,18 @@
           "markdownDescription": "Denies the changes command without any pre-configured scope."
         },
         {
+          "description": "Enables the clear command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-clear",
+          "markdownDescription": "Enables the clear command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the clear command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-clear",
+          "markdownDescription": "Denies the clear command without any pre-configured scope."
+        },
+        {
           "description": "Enables the close command without any pre-configured scope.",
           "type": "string",
           "const": "allow-close",
@@ -427,10 +439,10 @@
           "markdownDescription": "Denies the travel command without any pre-configured scope."
         },
         {
-          "description": "Allows loading, reading, writing and closing databases, running transactions, and going back and forth in their history.\n#### This default permission set includes:\n\n- `allow-load`\n- `allow-run`\n- `allow-begin`\n- `allow-commit`\n- `allow-rollback`\n- `allow-close`\n- `allow-travel`\n- `allow-repeat`\n- `allow-compare`\n- `allow-changes`\n- `allow-steps`",
+          "description": "Allows loading, reading, writing and closing databases, running transactions, and going back and forth in their history or clearing it.\n#### This default permission set includes:\n\n- `allow-load`\n- `allow-run`\n- `allow-begin`\n- `allow-commit`\n- `allow-rollback`\n- `allow-close`\n- `allow-travel`\n- `allow-repeat`\n- `allow-compare`\n- `allow-changes`\n- `allow-steps`\n- `allow-clear`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Allows loading, reading, writing and closing databases, running transactions, and going back and forth in their history.\n#### This default permission set includes:\n\n- `allow-load`\n- `allow-run`\n- `allow-begin`\n- `allow-commit`\n- `allow-rollback`\n- `allow-close`\n- `allow-travel`\n- `allow-repeat`\n- `allow-compare`\n- `allow-changes`\n- `allow-steps`"
+          "markdownDescription": "Allows loading, reading, writing and closing databases, running transactions, and going back and forth in their history or clearing it.\n#### This default permission set includes:\n\n- `allow-load`\n- `allow-run`\n- `allow-begin`\n- `allow-commit`\n- `allow-rollback`\n- `allow-close`\n- `allow-travel`\n- `allow-repeat`\n- `allow-compare`\n- `allow-changes`\n- `allow-steps`\n- `allow-clear`"
         }
       ]
     }

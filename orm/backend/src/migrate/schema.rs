@@ -2,10 +2,13 @@ use std::collections::BTreeSet;
 
 use super::blueprint::{Blueprint, Step};
 use super::column::{Column, DefaultValue, Type};
+use super::select::kept_select;
 use super::statement::Statement;
 use super::table::{Declared, Index, Table, Tables, View, Views};
 use super::{Layout, Planned, quote};
-use crate::history::{ConvertRow, PREFIX, Recorder, Rewrite, TABLES, WRITTEN_PREFIX};
+use crate::history::{ConvertRow, PREFIX, Recorder, Rewrite, TABLES, WRITTEN_PREFIX, literal};
+
+const REBUILD_PREFIX: &str = "_rebuild_";
 
 /// What a migration's `up` is given: the schema as the migrations before it left it.
 /// A declaration that cannot hold panics, naming the migration, when the set is built.
@@ -62,11 +65,16 @@ impl Schema {
     }
 
     pub fn view(&mut self, name: &str, select: &str) {
-        // SQLite keeps the text without these, and a file is checked against what it keeps.
-        let select = select.trim_end_matches(|end: char| end.is_whitespace() || end == ';');
+        // A file is checked against the text SQLite keeps.
+        let Some(select) = kept_select(select) else {
+            self.fail(format!("view {name} was given more than its SELECT"));
+        };
         self.assert_name(name);
-        if self.tables.contains_key(name) {
+        if self.table_like(name).is_some() {
             self.fail(format!("{name} names a table, so it cannot name a view"));
+        }
+        if let Some(held) = self.view_like(name).filter(|held| held.name != name) {
+            self.fail(format!("view {} already exists", held.name));
         }
         if select.trim().is_empty() {
             self.fail(format!("view {name} was given no SELECT"));
@@ -91,10 +99,10 @@ impl Schema {
 
     pub fn create(&mut self, table: &str, define: impl FnOnce(&mut Blueprint)) {
         self.assert_name(table);
-        if self.tables.contains_key(table) {
-            self.fail(format!("table {table} already exists"));
+        if let Some(held) = self.table_like(table) {
+            self.fail(format!("table {held} already exists"));
         }
-        if self.views.iter().any(|view| view.name == table) {
+        if self.view_like(table).is_some() {
             self.fail(format!("{table} names a view, so it cannot name a table"));
         }
 
@@ -112,7 +120,7 @@ impl Schema {
             match step {
                 Step::Add(at) => {
                     let column = blueprint.columns[*at].clone();
-                    if created.column(&column.name).is_some() {
+                    if created.column_like(&column.name).is_some() {
                         self.fail(format!("table {table} declares column {} twice", column.name));
                     }
                     created.columns.push(column);
@@ -146,10 +154,7 @@ impl Schema {
             if column.never_reused
                 && !(created.primary == [column.name.clone()] && column.kind == Type::Integer)
             {
-                self.fail(format!(
-                    "column {} of {table} is never reused, which only an integer primary key can be",
-                    column.name
-                ));
+                self.refuse_never_reused(table, column);
             }
         }
 
@@ -204,8 +209,11 @@ impl Schema {
             match step {
                 Step::Add(at) => {
                     let column = blueprint.columns[*at].clone();
-                    if target.column(&column.name).is_some() {
-                        self.fail(format!("table {table} already has column {}", column.name));
+                    if let Some(held) = target.column_like(&column.name) {
+                        self.fail(format!("table {table} already has column {}", held.name));
+                    }
+                    if column.never_reused {
+                        self.refuse_never_reused(table, &column);
                     }
                     if !column.nullable && column.default.is_none() && column.generated.is_none() {
                         self.fail(format!(
@@ -228,8 +236,10 @@ impl Schema {
                     if target.column(from).is_none() {
                         self.fail(format!("table {table} has no column {from}"));
                     }
-                    if target.column(to).is_some() {
-                        self.fail(format!("table {table} already has column {to}"));
+                    if let Some(held) = target.column_like(to)
+                        && (&held.name != from || from == to)
+                    {
+                        self.fail(format!("table {table} already has column {}", held.name));
                     }
                     rename_column(&mut target, from, to);
                     if before.is_recorded {
@@ -298,16 +308,21 @@ impl Schema {
                     let Some(column) = target.column_mut(name) else {
                         self.fail(format!("table {table} has no column {name}"));
                     };
-                    let kind = column.kind;
+                    let held = column.clone();
                     blueprint.changes[*at].apply(column);
                     let column = column.clone();
-                    if before.is_recorded && column.kind.sql() != kind.sql() {
+                    // The history keeps no value of a generated column.
+                    let gains_values = held.generated.is_some() && column.generated.is_none();
+                    if before.is_recorded && (column.kind.may_refuse(held.kind) || gains_values) {
                         self.retyped.insert(table.to_owned());
                     }
                     if target.primary.contains(name)
                         && (column.nullable || column.generated.is_some())
                     {
                         self.fail(format!("column {name} is in the primary key of {table}"));
+                    }
+                    if column.never_reused && column.kind.sql() != Type::Integer.sql() {
+                        self.refuse_never_reused(table, &column);
                     }
                     self.check_column(&target, &column);
                     if target.primary == [name.clone()] {
@@ -358,10 +373,12 @@ impl Schema {
         let Some(mut table) = self.tables.get(from).cloned() else {
             self.fail(format!("table {from} does not exist"));
         };
-        if self.tables.contains_key(to) {
-            self.fail(format!("table {to} already exists"));
+        if let Some(held) = self.table_like(to)
+            && (held != from || from == to)
+        {
+            self.fail(format!("table {held} already exists"));
         }
-        if self.views.iter().any(|view| view.name == to) {
+        if self.view_like(to).is_some() {
             self.fail(format!("{to} names a view, so it cannot name a table"));
         }
         self.reshaped = true;
@@ -375,11 +392,14 @@ impl Schema {
                 }
             }
         }
-        self.push(format!(
-            "ALTER TABLE {} RENAME TO {}",
-            quote(from),
-            quote(to)
-        ));
+        if from.eq_ignore_ascii_case(to) {
+            // SQLite takes the new name for the table's own, which is in use.
+            let between = temporary(to);
+            self.push(rename_sql(from, &between));
+            self.push(rename_sql(&between, to));
+        } else {
+            self.push(rename_sql(from, to));
+        }
         let held = table.indexes();
         table.name = to.to_owned();
         for column in &mut table.columns {
@@ -460,7 +480,7 @@ impl Schema {
     /// The SQLite table rebuild: a new table beside the old, the rows copied, the old dropped.
     fn rebuild(&mut self, physical: &Table, target: &Table) {
         let name = &target.name;
-        let temporary = format!("_rebuild_{name}");
+        let temporary = temporary(name);
         let kept: Vec<String> = target
             .columns
             .iter()
@@ -478,18 +498,17 @@ impl Schema {
         if physical.never_reuses_keys() {
             // The copied rows count up to the highest of them alone.
             self.push(format!(
-                "DELETE FROM sqlite_sequence WHERE name = '{temporary}'"
+                "DELETE FROM sqlite_sequence WHERE name = {}",
+                literal(&temporary)
             ));
             self.push(format!(
-                "INSERT INTO sqlite_sequence (name, seq) SELECT '{temporary}', seq FROM sqlite_sequence WHERE name = '{name}'"
+                "INSERT INTO sqlite_sequence (name, seq) SELECT {}, seq FROM sqlite_sequence WHERE name = {}",
+                literal(&temporary),
+                literal(name)
             ));
         }
         self.push(format!("DROP TABLE {}", quote(name)));
-        self.push(format!(
-            "ALTER TABLE {} RENAME TO {}",
-            quote(&temporary),
-            quote(name)
-        ));
+        self.push(rename_sql(&temporary, name));
         for index in target.indexes() {
             self.push(index.create_sql(name));
         }
@@ -589,11 +608,25 @@ impl Schema {
             .collect()
     }
 
+    /// The table SQLite takes `name` for, whatever the case of A-Z in either.
+    fn table_like(&self, name: &str) -> Option<&String> {
+        self.tables
+            .keys()
+            .find(|table| table.eq_ignore_ascii_case(name))
+    }
+
+    fn view_like(&self, name: &str) -> Option<&View> {
+        self.views
+            .iter()
+            .find(|view| view.name.eq_ignore_ascii_case(name))
+    }
+
     fn assert_name(&self, table: &str) {
+        let lowercase = table.to_ascii_lowercase();
         let reserved = table.is_empty()
-            || table == "migrations"
-            || table.starts_with("sqlite_")
-            || table.starts_with("_rebuild_")
+            || lowercase == "migrations"
+            || lowercase.starts_with("sqlite_")
+            || table.starts_with(REBUILD_PREFIX)
             || table.starts_with(PREFIX)
             || table.starts_with(WRITTEN_PREFIX);
         if reserved {
@@ -622,6 +655,13 @@ impl Schema {
         for sql in Recorder::drop_sql(table) {
             self.push(sql);
         }
+    }
+
+    fn refuse_never_reused(&self, table: &str, column: &Column) -> ! {
+        self.fail(format!(
+            "column {} of {table} is never reused, which only an integer primary key can be",
+            column.name
+        ));
     }
 
     fn push(&mut self, sql: String) {
@@ -656,13 +696,15 @@ fn meets_deferred(step: &Step, blueprint: &Blueprint, physical: &Table, target: 
                     .as_ref()
                     .is_some_and(|generated| generated.expression.contains(name))
             };
-            adds_in_place(column)
-                && (physical.column(&column.name).is_some()
-                    || target.columns.iter().any(|wanted| {
+            physical.column_like(&column.name).is_some()
+                || adds_in_place(column)
+                    && target.columns.iter().any(|wanted| {
                         physical.column(&wanted.name).is_none() && computed_from(&wanted.name)
-                    }))
+                    })
         }
-        Step::Rename(_, to) => physical.column(to).is_some(),
+        Step::Rename(from, to) => physical
+            .column_like(to)
+            .is_some_and(|held| &held.name != from),
         Step::Drop(_) => physical.columns.iter().any(|held| {
             held.generated.is_some()
                 && target
@@ -671,6 +713,15 @@ fn meets_deferred(step: &Step, blueprint: &Blueprint, physical: &Table, target: 
         }),
         Step::Change(..) | Step::Index(..) | Step::DropIndex(..) => false,
     }
+}
+
+/// The name a table has while another holds its own.
+fn temporary(table: &str) -> String {
+    format!("{REBUILD_PREFIX}{table}")
+}
+
+fn rename_sql(from: &str, to: &str) -> String {
+    format!("ALTER TABLE {} RENAME TO {}", quote(from), quote(to))
 }
 
 fn rename_column(table: &mut Table, from: &str, to: &str) {

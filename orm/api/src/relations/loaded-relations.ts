@@ -1,5 +1,5 @@
 import type { Transaction } from '../database/transaction';
-import { OrmError } from '../errors';
+import { OrmError, Unawaited } from '../errors';
 import {
 	Collection,
 	LiveCollection,
@@ -17,12 +17,23 @@ interface Held {
 	had: boolean;
 	value: unknown;
 	lookup: LiveLookup<any> | undefined;
+	/** The app's transaction it was read in, which left nothing following it. */
+	readIn: Transaction | undefined;
+}
+
+/** The one load of a relation whose result is still wanted. */
+interface Awaited {
+	readonly token: number;
+	/** A result from outside the transaction it reads in was dropped for it. */
+	hasDropped: boolean;
 }
 
 export class LoadedRelations {
 	private readonly related = new Map<string, unknown>();
 	/** The to-one values kept right after each commit, by relation. */
 	private readonly lookups = new Map<string, LiveLookup<any>>();
+	/** For a value no source follows, the app's transaction it was read in. */
+	private readonly readIn = new Map<string, Transaction>();
 	/** For a list read in a transaction, the live one it replaced, which holds its rows once that commits. */
 	private readonly standing = new WeakMap<object, LiveCollection<Model>>();
 
@@ -30,8 +41,7 @@ export class LoadedRelations {
 	private readonly promises = new Map<string, Promise<unknown>>();
 
 	private lastIssued = 0;
-	/** For each relation, the token of the one load whose result is still wanted. */
-	private readonly awaited = new Map<string, number>();
+	private readonly awaited = new Map<string, Awaited>();
 
 	/** The load begun last per relation. A dropped load waits for it: two retrying at once drop each other's without end. */
 	private readonly running = new Map<string, Promise<unknown>>();
@@ -48,11 +58,19 @@ export class LoadedRelations {
 		return this.related.get(name);
 	}
 
-	/** @internal */
-	startLoad(name: string): number {
-		const token = ++this.lastIssued;
-		this.awaited.set(name, token);
-		return token;
+	/** @internal Under `tx`, the load it takes over from is wanted again after a rollback. */
+	startLoad(name: string, tx?: Transaction): number {
+		const before = this.awaited.get(name);
+		const load: Awaited = { token: ++this.lastIssued, hasDropped: false };
+		this.awaited.set(name, load);
+		tx?.onRollback(() => {
+			if (this.awaited.get(name) === load) {
+				if (before) this.awaited.set(name, before);
+				else this.awaited.delete(name);
+			}
+			if (load.hasDropped) this.pointOnceUndone(name);
+		});
+		return load.token;
 	}
 
 	/**
@@ -69,26 +87,37 @@ export class LoadedRelations {
 	): void {
 		const awaited = this.awaited.get(name);
 		if (
-			awaited !== token &&
+			awaited?.token !== token &&
 			(awaited === undefined || this.related.has(name))
-		)
+		) {
+			if (awaited && !tx) awaited.hasDropped = true;
 			return;
+		}
 
 		const live = source !== undefined && !tx?.ownsReads;
 		const followed: Source<any> | undefined = live
-			? { ...source, complete: rows => this.loadBeneath(name, rows) }
+			? {
+					...source,
+					complete: rows => this.loadBeneath(name, rows),
+					isHeld: () => this.model.$isConnected,
+				}
 			: undefined;
 		const before: Held = {
 			had: this.related.has(name),
 			value: this.related.get(name),
 			lookup: this.lookups.get(name),
+			readIn: this.readIn.get(name),
 		};
 		// A list handed out goes on as the relation's, so what shows it follows every later load.
 		const standing = Array.isArray(value)
 			? this.standingOf(before.value)
 			: undefined;
+		if (tx?.ownsReads) this.readIn.set(name, tx);
+		else this.readIn.delete(name);
 		if (standing && followed && !tx) {
-			standing.renew(followed, value as Model[]);
+			this.model.$signals.relate(() =>
+				standing.renew(followed, value as Model[]),
+			);
 			if (before.value === standing) return;
 			LoadedRelations.release(before);
 			this.related.set(name, standing);
@@ -101,11 +130,13 @@ export class LoadedRelations {
 				? new LiveCollection(followed, value)
 				: new Collection(value)
 			: value;
-		const lookup =
+		const lookup: LiveLookup<any> | undefined =
 			followed && !Array.isArray(value)
-				? new LiveLookup(followed, value as Model | null, next =>
-						this.follow(name, next),
-					)
+				? new LiveLookup(followed, value as Model | null, next => {
+						// One a transaction replaced goes on for a rollback to put back.
+						if (this.lookups.get(name) === lookup)
+							this.follow(name, next);
+					})
 				: undefined;
 
 		this.related.set(name, held);
@@ -124,13 +155,22 @@ export class LoadedRelations {
 		// Put back only while this is still what is held: a newer value is not undone.
 		tx.onRollback(() => {
 			if (this.related.get(name) !== held) return;
-			LoadedRelations.release({ had: true, value: held, lookup });
+			LoadedRelations.release({ value: held, lookup });
 			if (before.had) {
-				this.related.set(name, before.value);
-				if (before.lookup) this.lookups.set(name, before.lookup);
-				else this.lookups.delete(name);
-				this.supersede(name);
+				if (before.lookup) {
+					this.related.set(name, before.lookup.value);
+					this.lookups.set(name, before.lookup);
+				} else {
+					this.related.set(name, before.value);
+					this.lookups.delete(name);
+				}
+				this.forget(name);
 				this.model.$signals.pointed(name);
+				if (before.readIn) this.readIn.set(name, before.readIn);
+				else this.readIn.delete(name);
+				// Committed while this one ran, it left the rows of a transaction that is over.
+				if (before.readIn && !before.readIn.isOpen)
+					this.pointOnceUndone(name);
 			} else {
 				this.clear(name);
 			}
@@ -138,7 +178,7 @@ export class LoadedRelations {
 		tx.onCommit(`${this.modelClass().name}.${name}`, async () => {
 			const now = this.related.get(name);
 			if (now === held && standing) {
-				LoadedRelations.release({ had: true, value: held, lookup });
+				LoadedRelations.release({ value: held, lookup });
 				if (followed)
 					standing.renew(followed, (held as Collection<Model>).rows);
 				this.related.set(name, standing);
@@ -170,20 +210,24 @@ export class LoadedRelations {
 
 	/** A load already on its way is from before, so its result is dropped. */
 	clear(name: string): boolean {
-		this.supersede(name);
+		this.awaited.delete(name);
+		this.forget(name);
 		LoadedRelations.release({
-			had: this.related.has(name),
 			value: this.related.get(name),
 			lookup: this.lookups.get(name),
 		});
 		this.lookups.delete(name);
+		this.readIn.delete(name);
 		const had = this.related.delete(name);
 		if (had) this.model.$signals.pointed(name);
 		return had;
 	}
 
 	/** A value no longer held stops following the database. */
-	private static release({ value, lookup }: Held): void {
+	private static release({
+		value,
+		lookup,
+	}: Pick<Held, 'value' | 'lookup'>): void {
 		if (value instanceof Collection) value.release();
 		lookup?.release();
 	}
@@ -206,7 +250,7 @@ export class LoadedRelations {
 		}
 		const relatedClass = this.modelClass().$relation(name).relatedClass?.();
 		if (beneath.size === 0 || rows.length === 0 || !relatedClass) return;
-		await new EagerLoader(beneath, undefined, true).load(
+		await new EagerLoader(beneath, undefined, 'kept').load(
 			rows,
 			relatedClass,
 		);
@@ -258,7 +302,8 @@ export class LoadedRelations {
 				) {
 					return false;
 				}
-				next.push(...Collection.modelsIn(held));
+				for (const related of Collection.modelsIn(held))
+					next.push(related);
 			}
 			models = next;
 		}
@@ -281,9 +326,22 @@ export class LoadedRelations {
 				),
 		);
 
-		await Promise.all(
-			affected.map(name => this.replay(this.recordedUnder(name), tx)),
+		await this.whileConnected(() =>
+			Promise.all(
+				affected.map(name => this.replay(this.recordedUnder(name), tx)),
+			),
 		);
+	}
+
+	/** Runs `reload`; one cut off as its database was closed or left is no failure, since nothing shows what it was for. */
+	private async whileConnected(
+		reload: () => Promise<unknown>,
+	): Promise<void> {
+		try {
+			await reload();
+		} catch (error) {
+			if (this.model.$isConnected) throw error;
+		}
 	}
 
 	/** After a commit that changed `columns`, the loaded relations keyed off them point again. Returns the relations changed. */
@@ -315,45 +373,42 @@ export class LoadedRelations {
 
 		for (const name of names) {
 			const relation = relations[name]!;
-			const held = this.related.get(name);
-			if (held instanceof Collection) {
+			const value = this.related.get(name);
+			if (value instanceof Collection) {
 				query.push(name);
 				continue;
 			}
+			const held = value as Model | null;
+			this.followKeyBack(name);
 			const constraint = this.paths.get(name);
-			const source = relation.sourceFor?.(this.model, name, constraint);
-			const found = relation.fromMap?.(this.model, constraint);
-			const right =
-				held === null
-					? found === null
-					: !(held as Model).$scope &&
-						(held as Model).$exists &&
-						source?.matches?.(held as Model) === true;
-			if (right) continue;
-
+			const source = relation.sourceFor(this.model, name, constraint);
+			const isRight =
+				held !== null &&
+				!held.$scope &&
+				held.$exists &&
+				source?.matches?.(held) === true;
+			const found = isRight
+				? held
+				: relation.fromMap(this.model, constraint);
 			if (found === undefined) {
 				query.push(name);
 				continue;
 			}
-			if (found !== held) {
-				this.deliver(
-					name,
-					found,
-					this.startLoad(name),
-					undefined,
-					source,
-				);
-				if (found) await this.loadBeneath(name, [found]);
-				changed.push({ model: this.model, name });
-			}
+			// Followed by the key it has now, also where that finds the same.
+			this.deliver(name, found, this.startLoad(name), undefined, source);
+			if (found === held) continue;
+			if (found) await this.loadBeneath(name, [found]);
+			changed.push({ model: this.model, name });
 		}
 
 		if (query.length > 0) {
 			const before = new Map(
 				query.map(name => [name, this.related.get(name)]),
 			);
-			await Promise.all(
-				query.map(name => this.replay(this.recordedUnder(name))),
+			await this.whileConnected(() =>
+				Promise.all(
+					query.map(name => this.replay(this.recordedUnder(name))),
+				),
 			);
 			for (const name of query) {
 				if (this.related.get(name) !== before.get(name))
@@ -363,9 +418,30 @@ export class LoadedRelations {
 		return changed;
 	}
 
+	/** @internal `name` was read by a key that a transaction other than `tx` may yet take back: it is pointed again should it. */
+	followKeyBack(name: string, tx?: Transaction): void {
+		const writer = this.model.$attributes.openWriterOf(
+			this.modelClass().$relation(name).ownerColumns(),
+		);
+		if (!writer || writer === tx) return;
+		writer.onRollback(() => this.pointOnceUndone(name));
+	}
+
+	/**
+	 * Points `name` again once everything a rollback undoes is undone, the key included; nobody
+	 * awaits that, so a failure goes to `Unawaited`.
+	 */
+	private pointOnceUndone(name: string): void {
+		const { database } = this.modelClass();
+		queueMicrotask(() => {
+			if (!database.isOpen || !this.related.has(name)) return;
+			this.pointAgain([name]).catch(Unawaited.hand);
+		});
+	}
+
 	/** Loads even what is loaded already; a call made after it began joins no load begun before. */
 	async replay(paths: EagerPaths, tx?: Transaction): Promise<void> {
-		const loader = new EagerLoader(paths, tx);
+		const loader = new EagerLoader(paths, tx, 'again');
 		loader.begin([this.model]);
 		const loading = loader.load([this.model], this.modelClass());
 
@@ -421,10 +497,11 @@ export class LoadedRelations {
 			if (path !== head) await this.load(head, tx);
 
 			// Each prefix under its recorded constraint, should a segment cleared meanwhile load again.
-			const mine = new EagerLoader(this.recorded([path]), tx, true).load(
-				[this.model],
-				this.modelClass(),
-			);
+			const mine = new EagerLoader(
+				this.recorded([path]),
+				tx,
+				'kept',
+			).load([this.model], this.modelClass());
 			this.running.set(head, mine);
 			try {
 				await mine;
@@ -460,14 +537,8 @@ export class LoadedRelations {
 		return replay;
 	}
 
-	/** @internal A load still in flight for `name` read rows from before now: its answer is dropped. */
-	supersede(name: string): void {
-		this.awaited.delete(name);
-		this.forget(name);
-	}
-
-	/** The loads on their way for `name` and beneath it are joined by no later call. */
-	private forget(name: string): void {
+	/** @internal The loads on their way for `name` and beneath it are joined by no later call. */
+	forget(name: string): void {
 		for (const path of [...this.promises.keys()]) {
 			if (path === name || path.startsWith(`${name}.`))
 				this.promises.delete(path);

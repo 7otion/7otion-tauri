@@ -1,5 +1,5 @@
 import type { Transaction } from '../database/transaction';
-import { OrmError, Unawaited } from '../errors';
+import { OrmError } from '../errors';
 import type { Model } from '../model/model';
 import type { ModelClass } from '../model/types';
 import type { AnyRelation, EagerConstraint } from '../relations/relation';
@@ -8,8 +8,15 @@ import type { ModelQuery } from './model-query';
 
 export type EagerPaths = ReadonlyMap<string, EagerConstraint | undefined>;
 
+/**
+ * What becomes of a relation a row holds already: read `anew` as the paths ask, `kept`, or read
+ * `again` under the constraint that row loaded it with.
+ */
+export type HeldRelations = 'anew' | 'kept' | 'again';
+
 export class EagerLoader {
-	private readonly loaded = new Set<string>();
+	/** For each path walked, the models its relation was loaded on here. */
+	private readonly loaded = new Map<string, ReadonlySet<Model>>();
 
 	/** Taken once per model and relation; what a load delivers is dropped once the relation has moved on. */
 	private readonly taken = new WeakMap<Model, Map<string, number>>();
@@ -17,7 +24,7 @@ export class EagerLoader {
 	constructor(
 		private readonly paths: EagerPaths,
 		private readonly tx?: Transaction,
-		private readonly keepLoaded = false,
+		private readonly held: HeldRelations = 'anew',
 	) {}
 
 	/** Takes the tokens of every path's first segment now, ahead of the load itself. */
@@ -56,23 +63,40 @@ export class EagerLoader {
 
 		const here = walked + name;
 		if (!this.loaded.has(here)) {
-			this.loaded.add(here);
-			const parents = this.keepLoaded
-				? models.filter(model => !model.$relations.holds(name))
-				: models;
+			const parents =
+				this.held === 'kept'
+					? models.filter(model => !model.$relations.holds(name))
+					: models;
+			this.loaded.set(here, new Set(parents));
 			// Parents read before `Model.connect()` switched files would be given rows of the file now open.
 			for (const parent of parents) parent.$assertCurrent();
 			EagerLoader.assertKeysRead(parents, owner, relation, here);
 
-			let waiting: readonly Model[] = parents;
-			while (waiting.length > 0) {
-				waiting = await this.loadOnto(waiting, relation, name, here);
+			for (const [asked, same] of this.byConstraint(
+				parents,
+				name,
+				here,
+			)) {
+				const constraint = this.selecting(asked, here, relation);
+				let waiting: readonly Model[] = same;
+				while (waiting.length > 0) {
+					waiting = await this.loadOnto(
+						waiting,
+						relation,
+						name,
+						constraint,
+					);
+				}
 			}
 		}
 
 		// Recorded on each model the path reached, so a reload of any of them replays it, constraint included.
+		const loadedOn = this.loaded.get(here)!;
 		for (const model of models) {
-			model.$relations.paths.set(path, this.paths.get(walked + path));
+			const { paths } = model.$relations;
+			const stands = this.held === 'again' || !loadedOn.has(model);
+			if (stands && paths.has(path)) continue;
+			paths.set(path, this.paths.get(walked + path));
 		}
 
 		if (rest.length === 0) return;
@@ -95,12 +119,31 @@ export class EagerLoader {
 		);
 	}
 
+	private byConstraint(
+		parents: readonly Model[],
+		name: string,
+		here: string,
+	): Map<EagerConstraint | undefined, readonly Model[]> {
+		const asked = this.paths.get(here);
+		if (this.held !== 'again') return new Map([[asked, parents]]);
+
+		const groups = new Map<EagerConstraint | undefined, Model[]>();
+		for (const parent of parents) {
+			const { paths } = parent.$relations;
+			const own = paths.has(name) ? paths.get(name) : asked;
+			const same = groups.get(own);
+			if (same) same.push(parent);
+			else groups.set(own, [parent]);
+		}
+		return groups;
+	}
+
 	/** Loads `name` on `parents`; returns those it is to be loaded on again: given another key while it was read, or cleared of it. */
 	private async loadOnto(
 		parents: readonly Model[],
 		relation: AnyRelation,
 		name: string,
-		here: string,
+		constraint: EagerConstraint | undefined,
 	): Promise<Model[]> {
 		const tokens = new Map(
 			parents.map(parent => [parent, this.tokenOf(parent, name)]),
@@ -112,9 +155,13 @@ export class EagerLoader {
 			]),
 		);
 		const again: Model[] = [];
-		const constraint = this.constraintFor(here, relation);
 		// Taken before the read: a commit put right before the rows are delivered is asked again for.
-		const seen = relation.version?.(name, constraint);
+		const seen = new Map(
+			parents.map(parent => [
+				parent,
+				relation.version(parent, name, constraint),
+			]),
+		);
 		await relation.eagerLoad(
 			parents,
 			name,
@@ -123,15 +170,15 @@ export class EagerLoader {
 					again.push(parent);
 					return;
 				}
-				const source = relation.sourceFor?.(parent, name, constraint);
+				const source = relation.sourceFor(parent, name, constraint);
 				parent.$relations.deliver(
 					name,
 					value,
 					tokens.get(parent)!,
 					this.tx,
-					source && { ...source, seen },
+					source && { ...source, seen: seen.get(parent) },
 				);
-				this.pointBack(parent, relation);
+				parent.$relations.followKeyBack(name, this.tx);
 				if (!parent.$relations.has(name)) {
 					this.taken.get(parent)!.delete(name);
 					again.push(parent);
@@ -141,21 +188,6 @@ export class EagerLoader {
 			this.tx,
 		);
 		return again;
-	}
-
-	/** A relation read by a key another transaction may yet roll back is pointed at the restored one if it does; nobody awaits that, so a failure goes to `Unawaited`. */
-	private pointBack(parent: Model, relation: AnyRelation): void {
-		const columns = relation.ownerColumns();
-		const writer = parent.$attributes.openWriterOf(columns);
-		if (!writer || writer === this.tx) return;
-		writer.onRollback(() => {
-			// Once every other undoing has run, the key included.
-			queueMicrotask(() => {
-				const { database } = parent.constructor as ModelClass;
-				if (!database.isOpen) return;
-				parent.$relations.followKeys(columns).catch(Unawaited.report);
-			});
-		});
 	}
 
 	/** The committed values `relation` finds `parent`'s rows by, as text to compare. */
@@ -168,12 +200,12 @@ export class EagerLoader {
 		);
 	}
 
-	/** Also selects the columns the paths beneath `here` are keyed off. */
-	private constraintFor(
+	/** `constraint`, which also selects the columns the paths beneath `here` are keyed off. */
+	private selecting(
+		constraint: EagerConstraint | undefined,
 		here: string,
 		relation: AnyRelation,
 	): EagerConstraint | undefined {
-		const constraint = this.paths.get(here);
 		if (!constraint || !relation.relatedClass) return constraint;
 
 		const related = relation.relatedClass();
@@ -203,7 +235,7 @@ export class EagerLoader {
 
 		let token = tokens.get(name);
 		if (token === undefined) {
-			token = model.$relations.startLoad(name);
+			token = model.$relations.startLoad(name, this.tx);
 			tokens.set(name, token);
 		}
 		return token;

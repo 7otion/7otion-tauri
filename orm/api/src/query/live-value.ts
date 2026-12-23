@@ -73,6 +73,11 @@ export class LiveValue<T> implements Live {
 				}
 				continue;
 			}
+			// Deleted and saved again, it shows the values it came back with, not those it was counted with.
+			if (entry.kind === 'deleted' && entry.model.$exists) {
+				asks = true;
+				continue;
+			}
 			const matches = source.matches?.(entry.model);
 			if (matches === false) continue;
 			if (matches === true && source.moved) {

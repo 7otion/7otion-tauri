@@ -38,6 +38,7 @@ import { SelectBuilder } from '../sql/select';
 import { ModelDelete } from '../write/model-delete';
 import { ModelInsert, type InsertOrIgnoreOptions } from '../write/model-insert';
 import { ModelUpdate } from '../write/model-update';
+import { FreshModels } from '../write/fresh-models';
 import {
 	RelationWriter,
 	type RelationMember,
@@ -114,6 +115,7 @@ abstract class BaseModel {
 			);
 			database.history.$connect(new ConnectedModels(database));
 		}
+		if (previous) IdentityMap.of(previous).unpin();
 		previous?.left();
 	}
 
@@ -276,15 +278,14 @@ abstract class BaseModel {
 
 	// writing
 
-	static async create<M extends Model>(
+	static create<M extends Model>(
 		this: ModelClass<M>,
 		data: NoInfer<Patch<M>>,
 		tx?: Transaction,
 	): Promise<M> {
-		const model = new this();
-		model.fill(data);
-		await model.save(tx);
-		return model;
+		return FreshModels.around(this, fresh =>
+			fresh.make().fill(data).save(tx),
+		);
 	}
 
 	/** Each returned model carries its key, in the order given. */
@@ -293,9 +294,11 @@ abstract class BaseModel {
 		rows: readonly NoInfer<Patch<M>>[],
 		tx?: Transaction,
 	): Promise<M[]> {
-		return new ModelInsert(this).write(
-			rows.map(row => new this().fill(row)),
-			tx,
+		return FreshModels.around(this, async fresh =>
+			new ModelInsert(this).write(
+				rows.map(row => fresh.make().fill(row)),
+				tx,
+			),
 		);
 	}
 
@@ -305,12 +308,12 @@ abstract class BaseModel {
 		options: InsertOrIgnoreOptions<ColumnKey<M>> = {},
 		tx?: Transaction,
 	): Promise<M[]> {
-		const models = rows.map(row => new this().fill(row));
-		return new ModelInsert(this, options).write(models, tx, inserted => {
-			// A row left out has no model anyone holds, so its values are no unsaved edits.
-			for (const model of models) if (!model.$exists) model.$discard();
-			return inserted;
-		});
+		return FreshModels.around(this, async fresh =>
+			new ModelInsert(this, options).write(
+				rows.map(row => fresh.make().fill(row)),
+				tx,
+			),
+		);
 	}
 
 	static updateMany<M extends Model>(
@@ -442,6 +445,9 @@ abstract class BaseModel {
 	/** @internal The draft, once asked for. */
 	declare $draft: Model | null;
 
+	/** @internal Set once nobody holds it: see `$abandon`. */
+	declare $isAbandoned: boolean;
+
 	/** @internal What a read of the row depends on. */
 	declare readonly $signals: ModelSignals;
 
@@ -467,6 +473,11 @@ abstract class BaseModel {
 			},
 			$scope: { value: null, writable: true, configurable: true },
 			$draft: { value: null, writable: true, configurable: true },
+			$isAbandoned: {
+				value: false,
+				writable: true,
+				configurable: true,
+			},
 			$signals: { value: new ModelSignals(), configurable: true },
 		});
 
@@ -509,7 +520,37 @@ abstract class BaseModel {
 		this.$edited(this.$attributes.shownChangedSince(before));
 	}
 
-	/** @internal Pins while dirty, and tells the columns the draft now shows differently. */
+	/** @internal Nobody holds it: what its draft says is no unsaved edit, even when a rollback puts it back. */
+	$abandon(): void {
+		this.$discard();
+		this.$isAbandoned = true;
+	}
+
+	/** @internal The other instance of this row a write in `tx` may have gone through: the transaction's own, or for that one the shared one. */
+	$otherIn(tx: Transaction): Model | undefined {
+		const signature = this.$attributes.persistedKeySignature();
+		if (signature === null || !tx.ownsReads) return undefined;
+		const modelClass = this.constructor as unknown as ModelClass;
+		const other = IdentityMap.of(
+			this.$scope ? modelClass.database : tx,
+		).get(modelClass, signature);
+		return other?.$exists ? other : undefined;
+	}
+
+	/** @internal What the row holds in `column` as far as `tx` knows. */
+	$heldIn(tx: Transaction, column: string): unknown {
+		const other = this.$otherIn(tx);
+		if (!other) return this.$attributes.get(column);
+		const own = this.$scope ? this : other;
+		return this.$attributes.heldIn(
+			tx,
+			column,
+			other.$attributes,
+			own.$attributes,
+		);
+	}
+
+	/** @internal Pins while dirty, and tells at once the columns the draft now shows differently. What a write saved or dropped is told with its commit. */
 	$edited(columns: readonly string[]): void {
 		this.$repin();
 		if (columns.length > 0) this.$signals.edited(columns);
@@ -549,6 +590,14 @@ abstract class BaseModel {
 		this.$standsBy = tx ?? null;
 	}
 
+	/** @internal Whether the database it was read from is the one connected, and open. */
+	get $isConnected(): boolean {
+		return (
+			this.$generation === BaseModel.$generation &&
+			BaseModel.$default?.isOpen === true
+		);
+	}
+
 	/** @internal */
 	$assertCurrent(): void {
 		if (this.$generation === BaseModel.$generation) return;
@@ -566,6 +615,7 @@ abstract class BaseModel {
 		const database = BaseModel.$default;
 		if (
 			this.$scope ||
+			this.$isAbandoned ||
 			!database ||
 			this.$generation !== BaseModel.$generation
 		)
@@ -698,7 +748,7 @@ abstract class BaseModel {
 				tx
 					? !modelClass.table
 							.column(column)
-							.storesAs(value, this.$attributes.get(column))
+							.storesAs(value, this.$heldIn(tx, column))
 					: this.$attributes.changes(column, value),
 			),
 		);
@@ -760,7 +810,7 @@ abstract class BaseModel {
 		return WriteLifecycle.around(
 			modelClass,
 			'created',
-			{ tx, oneStatement: true },
+			{ tx, models: [this], oneStatement: true },
 			async lifecycle => {
 				try {
 					// A save that did not wait is inserted by the first one by now.

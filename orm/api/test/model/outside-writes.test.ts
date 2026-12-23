@@ -5,7 +5,7 @@ import { Model } from '../../src/model/model';
 import { FILE, TestBed } from '../../test-kit/database';
 import { rejection } from '../../test-kit/rejection';
 import { LateAnswers } from '../harness/late-answers';
-import { Place, Scene, Tag } from '../harness/story.svelte';
+import { Line, Place, Scene, Tag } from '../harness/story.svelte';
 
 /** Rows written by Rust, or by going through the history, beside the page's own reads and writes of them. */
 describe('rows written elsewhere beside the page’s own work', () => {
@@ -66,6 +66,27 @@ describe('rows written elsewhere beside the page’s own work', () => {
 
 		expect(await second).toBe(place);
 		expect(place.exists).toBe(false);
+	});
+
+	test('a row an undo moves back leaves the list it was in, read before the undo has answered or not', async () => {
+		const database = open();
+		const [one, two] = await Scene.createMany([
+			{ title: '1', position: 'a' },
+			{ title: '2', position: 'b' },
+		]);
+		const line = await Line.create({ scene_id: one!.id, text: 'x' });
+		await line.update({ scene_id: two!.id });
+		await one!.load('lines');
+		await two!.load('lines');
+		const travel = late.keep('|travel');
+		const undoing = database.history.undo();
+		await travel.given;
+		await Line.find(line.id);
+
+		travel.release();
+		await undoing;
+
+		expect([one!.lines.rows, two!.lines.rows]).toEqual([[line], []]);
 	});
 
 	test('a row the page deletes while Rust’s update of it is read stays deleted', async () => {

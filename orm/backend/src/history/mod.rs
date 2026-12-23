@@ -3,11 +3,14 @@
 
 mod carried;
 mod clash;
+mod comparison;
 mod item;
+mod items;
 mod kind;
 mod log;
 mod moves;
 mod net;
+mod outside;
 mod plan;
 mod planner;
 mod pointer;
@@ -20,6 +23,7 @@ mod row_change;
 mod rows;
 mod schema;
 mod shape;
+mod since;
 mod steps;
 mod teller;
 #[cfg(test)]
@@ -32,7 +36,7 @@ pub use rewrite::ConvertRow;
 
 pub(crate) use carried::Carried;
 pub(crate) use clash::Keep;
-pub(crate) use log::WRITTEN_PREFIX;
+pub(crate) use log::{WRITTEN_PREFIX, literal};
 pub(crate) use moves::{Destination, Difference, Direction, Listed, Moved, Relations};
 pub(crate) use position::Position;
 pub(crate) use recorder::Recorder;

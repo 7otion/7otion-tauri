@@ -213,6 +213,50 @@ impl Steps<'_> {
         Ok(route)
     }
 
+    /// The last step both come from, or the one of them the other comes from.
+    pub(crate) async fn fork(&mut self, one: i64, other: i64) -> Result<i64> {
+        let fork = sqlx::query_scalar(
+            "WITH RECURSIVE \
+             one(id) AS ( \
+                 SELECT ?1 UNION ALL \
+                 SELECT s.\"parent_id\" FROM \"_history_steps\" AS s JOIN one ON s.\"id\" = one.id \
+                 WHERE s.\"parent_id\" IS NOT NULL \
+             ), \
+             other(id) AS ( \
+                 SELECT ?2 UNION ALL \
+                 SELECT s.\"parent_id\" FROM \"_history_steps\" AS s JOIN other ON s.\"id\" = other.id \
+                 WHERE s.\"parent_id\" IS NOT NULL \
+             ) \
+             SELECT max(id) FROM one WHERE id IN other",
+        )
+        .bind(one)
+        .bind(other)
+        .fetch_one(&mut *self.0)
+        .await?;
+        Ok(fork)
+    }
+
+    /// Whether a step after `step` gave a row of `table` another key.
+    pub(crate) async fn moved_keys(&mut self, table: &str, step: i64) -> Result<bool> {
+        let moved = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM \"_history_rows\" AS r \
+             JOIN \"_history_values\" AS v ON v.\"row_id\" = r.\"id\" \
+             WHERE r.\"step_id\" > ?2 AND r.\"table_name\" = ?1 AND r.\"kind\" = 'updated' \
+                 AND v.\"column_name\" IN (SELECT name FROM pragma_table_xinfo(?1) WHERE pk > 0) \
+                 AND v.\"before\" IS NOT v.\"after\")",
+        )
+        .bind(table)
+        .bind(step)
+        .fetch_one(&mut *self.0)
+        .await?;
+        Ok(moved)
+    }
+
+    /// The step `step` was made after; itself for the first.
+    pub(crate) async fn before(&mut self, step: i64) -> Result<i64> {
+        Ok(self.node(step).await?.parent_id.unwrap_or(step))
+    }
+
     /// The changes met on `route`, in order, as going that way makes them.
     pub(crate) async fn changes(&mut self, route: &Route) -> Result<Vec<RowChange>> {
         let mut changes = Vec::new();
@@ -267,6 +311,21 @@ impl Steps<'_> {
         )
         .execute(&mut *self.0)
         .await?;
+        Ok(())
+    }
+
+    /// Forgets every step: the file as it is now is the one before the first. The ids go on, so
+    /// none names two steps, and an open transaction keeps the one it was given.
+    pub(crate) async fn clear(&mut self) -> Result<()> {
+        for sql in [
+            "DELETE FROM \"_history_values\"",
+            "DELETE FROM \"_history_rows\"",
+            "DELETE FROM \"_history_steps\" WHERE \"id\" <> 0",
+            "UPDATE \"_history_steps\" SET \"redo_id\" = NULL",
+            "UPDATE \"_history_state\" SET \"current_id\" = 0, \"floor_id\" = 0",
+        ] {
+            sqlx::query(sql).execute(&mut *self.0).await?;
+        }
         Ok(())
     }
 

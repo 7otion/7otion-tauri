@@ -47,11 +47,23 @@ export class ModelDelete<M extends Model> {
 			'deleted',
 			{
 				tx,
+				models,
 				oneStatement: () =>
 					this.rules().length === 0 &&
 					this.keyChunks(models).length === 1,
 			},
 			async lifecycle => result(await this.within(lifecycle, models)),
+		);
+	}
+
+	/** Deletes `models` as a part of the delete whose rule takes them along, in that one's savepoint. */
+	private async takeAlong(
+		models: readonly M[],
+		tx: Transaction,
+	): Promise<void> {
+		await this.within(
+			WriteLifecycle.partOf(this.modelClass, 'deleted', tx),
+			models,
 		);
 	}
 
@@ -90,7 +102,7 @@ export class ModelDelete<M extends Model> {
 					values: () => emptied,
 				}).write(rows, tx);
 			} else {
-				await new ModelDelete(rule.childClass).write(rows, tx);
+				await new ModelDelete(rule.childClass).takeAlong(rows, tx);
 			}
 		}
 	}
@@ -143,7 +155,6 @@ export class ModelDelete<M extends Model> {
 			// Its pending edits go with it: nothing is left to save them on.
 			for (const model of mine) {
 				model.$stands(false, lifecycle.tx);
-				const before = model.$attributes.shownSnapshot();
 				model.$attributes.discard();
 				const giveBack = IdentityMap.holding(model).leave(
 					model,
@@ -151,7 +162,7 @@ export class ModelDelete<M extends Model> {
 					lifecycle.tx,
 				);
 				lifecycle.tx?.onRollback(giveBack);
-				model.$edited(model.$attributes.shownChangedSince(before));
+				model.$repin();
 			}
 			// A row found already gone is in no commit to tell of it.
 			for (const model of mine) {

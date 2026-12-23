@@ -1,12 +1,10 @@
-import type { Value } from '../database/statement';
 import type { Transaction } from '../database/transaction';
 import { OrmError } from '../errors';
 import type { Model } from '../model/model';
 import type { ModelClass, ModelRef } from '../model/types';
-import { ModelQuery } from '../query/model-query';
-import { Column } from '../schema/column';
+import type { Source } from '../query/collection.svelte';
 import type { Table } from '../schema/table';
-import { KeyIndex } from './key-index';
+import { BelongsTo } from './belongs-to';
 import { KeyedRelation, type Related } from './keyed-relation';
 import { onDeleteOf, type OnDelete } from './on-delete';
 import type { AnyRelation, Deliver, EagerConstraint } from './relation';
@@ -21,9 +19,10 @@ export interface MorphToKeys {
 	onDelete?: OnDelete;
 }
 
+/** For the rows of one type, a `belongsTo` of that type's model. */
 export class MorphTo<R extends Model = Model> implements AnyRelation {
 	readonly onDelete: OnDelete | null;
-	private readonly resolved = new Map<string, ModelClass<any>>();
+	private readonly byType = new Map<string, BelongsTo<R>>();
 
 	constructor(
 		private readonly parentClass: ModelRef<any>,
@@ -41,8 +40,8 @@ export class MorphTo<R extends Model = Model> implements AnyRelation {
 	}
 
 	typesOf(table: Table): string[] {
-		return Object.keys(this.keys.types).filter(
-			type => this.target(type)?.table === table,
+		return Object.keys(this.keys.types).filter(type =>
+			this.target(type).table.isSameAs(table),
 		);
 	}
 
@@ -58,98 +57,78 @@ export class MorphTo<R extends Model = Model> implements AnyRelation {
 		constraint?: EagerConstraint,
 		tx?: Transaction,
 	): Promise<void> {
-		const { keyColumn } = this.keys;
-		const parentTable = this.parentClass.table;
-
-		// Taken once: a key assigned while the load runs must not change who gets the row.
-		const aimed = new Map<Model, { type: string; stored: Value } | null>();
-		const wanted = new Map<string, Map<string, Value>>();
+		// Taken once: a type assigned while the load runs must not change who gets the row.
+		const aimed = new Map<BelongsTo<R>, Model[]>();
+		const unmapped = new Set<string>();
 		for (const parent of parents) {
-			const type = this.typeOf(parent);
-			const key = parent.$attributes.get(keyColumn);
-			const signature = parentTable.signature([keyColumn], [key]);
-			if (type === null || signature === null) {
-				aimed.set(parent, null);
+			const relation = this.relationOf(parent);
+			if (!relation) {
+				if (this.isAimed(parent)) unmapped.add(this.typeOf(parent)!);
+				deliver(parent, null);
 				continue;
 			}
-			const stored = parentTable.column(keyColumn).encode(key);
-			aimed.set(parent, { type, stored });
-
-			const keys = wanted.get(type) ?? new Map<string, Value>();
-			keys.set(signature, stored);
-			wanted.set(type, keys);
+			const same = aimed.get(relation);
+			if (same) same.push(parent);
+			else aimed.set(relation, [parent]);
 		}
-
-		const found = new Map<string, KeyIndex<R>>();
-		for (const [type, keys] of wanted) {
-			const target = this.target(type);
-			if (!target) {
-				console.warn(
-					`[orm] No model is mapped for ${this.keys.typeColumn} = ${JSON.stringify(type)}.`,
-				);
-				continue;
-			}
-			found.set(
-				type,
-				await this.rowsOf(
-					target,
-					[...keys.values()],
-					constraint,
-					name,
-					tx,
-				),
+		for (const type of unmapped) {
+			console.warn(
+				`[orm] No model is mapped for ${this.keys.typeColumn} = ${JSON.stringify(type)}.`,
 			);
 		}
 
-		for (const parent of parents) {
-			const aim = aimed.get(parent) ?? null;
-			const target = aim && this.target(aim.type);
-			// Signed as the target's column compares, which is how its rows were signed.
-			const signature =
-				aim && target
-					? target.table.storedSignature(
-							[MorphTo.keyColumnOf(target)],
-							[aim.stored],
-						)
-					: null;
-			deliver(
-				parent,
-				aim === null
-					? null
-					: (found.get(aim.type)?.get(signature)?.[0] ?? null),
-			);
-		}
+		for (const [relation, same] of aimed)
+			await relation.eagerLoad(same, name, deliver, constraint, tx);
 	}
 
-	private async rowsOf(
-		target: ModelClass<any>,
-		stored: readonly Value[],
-		constraint: EagerConstraint | undefined,
+	sourceFor(
+		parent: Model,
 		name: string,
-		tx: Transaction | undefined,
-	): Promise<KeyIndex<R>> {
-		const column = MorphTo.keyColumnOf(target);
-		// In the target's own form: the two sides may declare different codecs.
-		const keys = stored.map(value => [
-			target.table.column(column).decode(Column.asStored(value)),
-		]);
+		constraint?: EagerConstraint,
+	): Source<R> | undefined {
+		return this.relationOf(parent)?.sourceFor(parent, name, constraint);
+	}
 
-		const found = await ModelQuery.forLoad(
-			target,
-			[column],
-			constraint,
-			name,
-		).getForKeys([column], keys, tx);
+	version(
+		parent: Model,
+		name: string,
+		constraint?: EagerConstraint,
+	): number | undefined {
+		return this.relationOf(parent)?.version(parent, name, constraint);
+	}
 
-		const rows = new KeyIndex<R>();
-		for (const row of found) {
-			const signature = target.table.signature(
-				[column],
-				[row.$attributes.get(column)],
+	fromMap(parent: Model, constraint?: EagerConstraint): R | null | undefined {
+		const relation = this.relationOf(parent);
+		return relation ? relation.fromMap(parent, constraint) : null;
+	}
+
+	private isAimed(parent: Model): boolean {
+		const { keyColumn } = this.keys;
+		const key = parent.$attributes.get(keyColumn);
+		return (
+			this.typeOf(parent) !== null &&
+			this.parentClass.table.signature([keyColumn], [key]) !== null
+		);
+	}
+
+	private relationOf(parent: Model): BelongsTo<R> | undefined {
+		const stored = this.typeOf(parent);
+		const type = stored === null ? undefined : this.typeNamed(stored);
+		if (type === undefined) return undefined;
+
+		let relation = this.byType.get(type);
+		if (!relation) {
+			relation = new BelongsTo<R>(
+				this.parentClass,
+				this.keys.types[type]!,
+				{
+					foreignKey: this.keys.keyColumn,
+					ownerKey: MorphTo.keyColumnOf(this.target(type)),
+				},
 			);
-			if (signature !== null) rows.add(signature, row as R);
+			this.byType.set(type, relation);
 		}
-		return rows;
+		return relation;
 	}
 
 	private typeOf(parent: Model): string | null {
@@ -159,18 +138,8 @@ export class MorphTo<R extends Model = Model> implements AnyRelation {
 			: String(type);
 	}
 
-	private target(stored: string): ModelClass<any> | undefined {
-		const type = this.typeNamed(stored);
-		if (type === undefined) return undefined;
-
-		let target = this.resolved.get(type);
-		if (!target) {
-			target = KeyedRelation.resolve(
-				this.keys.types[type]!,
-			) as ModelClass<any>;
-			this.resolved.set(type, target);
-		}
-		return target;
+	private target(type: string): ModelClass<any> {
+		return KeyedRelation.resolve(this.keys.types[type]!) as ModelClass<any>;
 	}
 
 	/** Folds case where the type column is `nocase()`. */

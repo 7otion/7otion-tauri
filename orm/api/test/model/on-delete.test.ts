@@ -27,6 +27,14 @@ class Shelf extends Model<typeof Shelf.schema> {
 	};
 }
 
+/** A second model over the shelves, with less of their rows. */
+class ShelfCard extends Model<typeof ShelfCard.schema> {
+	static readonly schema = this.define({
+		table: 'shelves',
+		columns: { id: Column.integer().primary().generated() },
+	});
+}
+
 class Book extends Model<typeof Book.schema> {
 	static readonly schema = this.define({
 		table: 'books',
@@ -505,6 +513,23 @@ describe('onDelete', () => {
 		expect(await rows('pages')).toBe(0);
 	});
 
+	test('a delete through a second model of the table follows them too', async () => {
+		await open();
+		const shelf = await Shelf.create({ name: 'a' });
+		await Book.create({ shelf_id: shelf.id, title: 'x' });
+		await Sticker.create({
+			owner_kind: 'shelf',
+			owner_id: shelf.id,
+			text: 'x',
+		});
+
+		await (await ShelfCard.findOrFail(shelf.id)).delete();
+
+		expect(await Shelf.query().count()).toBe(0);
+		expect(await Book.query().count()).toBe(0);
+		expect(await Sticker.query().count()).toBe(0);
+	});
+
 	test('a composite foreign key cascades on every column', async () => {
 		await open();
 		const acme = await Rack.create({ tenant: 'acme', number: 1 });
@@ -540,6 +565,20 @@ describe('onDelete', () => {
 			'other',
 		]);
 		expect([child.exists, leaf.exists]).toEqual([false, false]);
+	});
+
+	test('a chain deeper than savepoints nest cascades to its end', async () => {
+		await open();
+		const chain = Array.from({ length: 50 }, (_, index) => ({
+			id: index + 1,
+			parent_id: index || null,
+			name: `level ${index}`,
+		}));
+		const [root] = await Category.createMany(chain);
+
+		await root!.delete();
+
+		expect(await Category.query().count()).toBe(0);
 	});
 
 	test("inside the app's transaction, a rollback brings every cascaded row back", async () => {
@@ -717,6 +756,19 @@ describe('the check on the first statement', () => {
 				"Each foreign key needs onDelete on the belongsTo that follows it: 'cascade', 'nullify' or 'restrict'.",
 		);
 		expect(second).toBe(first);
+	});
+
+	test('is asked again when the database did not answer it', async () => {
+		const database = await bed.databaseWith(LIBRARY);
+		Model.connect(database);
+		bed.crate.failNext('run', {
+			code: 'busy',
+			message: 'database is locked',
+			transactionEnded: false,
+		});
+
+		expect((await rejection(Shelf.all())).code).toBe('busy');
+		expect((await Shelf.all()).length).toBe(0);
 	});
 
 	test('refuses nullify on a NOT NULL column', async () => {

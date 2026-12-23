@@ -11,6 +11,7 @@ import type {
 	Patch,
 } from '../model/types';
 import { HasMany, MorphMany } from '../relations/has';
+import { FreshModels } from './fresh-models';
 import { ModelDelete } from './model-delete';
 import { ModelInsert } from './model-insert';
 import { ModelUpdate } from './model-update';
@@ -65,10 +66,22 @@ export class RelationWriter<R extends Model> {
 		this.relation = relation as HasMany<R>;
 	}
 
-	async sync<const C extends ColumnKey<R> = never>(
+	sync<const C extends ColumnKey<R> = never>(
 		members: readonly RelationMember<R, C>[],
 		options: SyncOptions<C> = {},
 		tx?: Transaction,
+	): Promise<SyncResult> {
+		return FreshModels.around(
+			this.relation.relatedClass() as ModelClass<R>,
+			fresh => this.write(fresh, members, options, tx),
+		);
+	}
+
+	private async write<const C extends ColumnKey<R>>(
+		fresh: FreshModels<R>,
+		members: readonly RelationMember<R, C>[],
+		options: SyncOptions<C>,
+		tx: Transaction | undefined,
 	): Promise<SyncResult> {
 		this.parent.$assertCurrent();
 		const related = this.relation.relatedClass();
@@ -115,7 +128,9 @@ export class RelationWriter<R extends Model> {
 						current.delete(identity);
 
 						if (!model) {
-							create.push(this.build(row, match, owned));
+							create.push(
+								this.fill(fresh.make(), row, match, owned),
+							);
 							continue;
 						}
 						const changed = this.changesFor(model, row, fixed);
@@ -140,8 +155,8 @@ export class RelationWriter<R extends Model> {
 				},
 			);
 		} finally {
-			// A load of the relation still on its way read the rows from before; the loaded value follows the write.
-			this.parent.$relations.supersede(this.name);
+			// A load of the relation still on its way may have read the rows from before.
+			this.parent.$relations.forget(this.name);
 		}
 	}
 
@@ -194,16 +209,16 @@ export class RelationWriter<R extends Model> {
 	}
 
 	/**
-	 * A new related model for a member. The member's values go through `fill()`, so `fillable`
+	 * Makes a new related model that member. The member's values go through `fill()`, so `fillable`
 	 * applies. Match columns are set even when not fillable, since they identify the row, still
 	 * through their mutators. The foreign key pointing at the parent is set directly.
 	 */
-	private build(
+	private fill(
+		model: R,
 		row: Record<string, unknown>,
 		match: readonly string[],
 		owned: Readonly<Record<string, unknown>>,
 	): R {
-		const model = new (this.relation.relatedClass())();
 		// The match columns are left out of `fill`: they are assigned below, fillable or not.
 		model.fill(
 			Object.fromEntries(
@@ -288,7 +303,11 @@ export class RelationWriter<R extends Model> {
 
 		// A member given as a model loses its generated id: that id is the model's own row,
 		// which may belong to another parent. The member is matched by its match columns instead.
-		const row = (member as Model).toObject();
+		const model = member as Model;
+		// One never saved has its values on its draft.
+		const row = model.$exists
+			? model.toObject()
+			: model.$attributes.draftValues();
 		const { generated } = this.relation.relatedClass().table.primaryKey;
 		if (generated !== null && !match.includes(generated))
 			delete row[generated];

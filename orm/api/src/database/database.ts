@@ -100,11 +100,21 @@ export class Database {
 	}
 
 	/** @internal Runs a command of the history, logged by `name` as a statement is. */
-	$ask<T>(name: string, call: (bridge: Bridge) => Promise<T>): Promise<T> {
+	$ask<T>(
+		name: string,
+		call: (bridge: Bridge) => Promise<T>,
+		tx?: Transaction,
+	): Promise<T> {
 		// An edit nobody shows is kept while the rows under it change, as beside any write.
 		return DraftReaders.writing(async () => {
 			const bridge = await this.bridge();
-			return this.attempt(new Statement(name), null, () => call(bridge));
+			const asked = new Statement(name);
+			if (!tx) return this.attempt(asked, null, () => call(bridge));
+
+			tx.assertBelongsTo(this);
+			return tx.during(() =>
+				tx.send(() => this.attempt(asked, tx.id, () => call(bridge))),
+			);
 		});
 	}
 
@@ -134,13 +144,17 @@ export class Database {
 			);
 		}
 
-		const bridge = await this.bridge();
-		if (!tx) {
-			return this.attempt(prepared, null, () =>
-				bridge.send(prepared, null),
-			);
-		}
+		if (tx) return tx.during(() => this.runIn(tx, prepared));
 
+		const bridge = await this.bridge();
+		return this.attempt(prepared, null, () => bridge.send(prepared, null));
+	}
+
+	private async runIn(
+		tx: Transaction,
+		prepared: Statement,
+	): Promise<StatementResult> {
+		const bridge = await this.bridge();
 		tx.assertBelongsTo(this);
 		return tx.send(async () => {
 			try {
@@ -337,7 +351,14 @@ export class Database {
 					this.check = null;
 					this.checking = null;
 				},
-				() => {},
+				error => {
+					// The database did not answer, which says nothing of the models: asked again.
+					if (
+						error instanceof DatabaseError &&
+						this.checking === checking
+					)
+						this.checking = null;
+				},
 			);
 		}
 		// Made after the check: made before, its rejection on a closed database would wait unheld, for ever if the check failed.
@@ -394,10 +415,10 @@ export class Database {
 			return;
 		this.history.$show(notice.rows, notice.position).then(
 			failures => {
-				for (const { error } of failures) Unawaited.report(error);
+				for (const { error } of failures) Unawaited.hand(error);
 			},
 			error => {
-				if (!this.closed) Unawaited.report(error);
+				if (!this.closed) Unawaited.hand(error);
 			},
 		);
 	}

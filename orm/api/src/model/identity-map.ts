@@ -238,10 +238,9 @@ export class IdentityMap {
 	retire(model: Model): void {
 		model.$stands(false);
 		model.$signals.gone([]);
-		const before = model.$attributes.shownSnapshot();
 		model.$attributes.discard();
 		this.leave(model, model.$attributes.persistedKeySignature());
-		model.$edited(model.$attributes.shownChangedSince(before));
+		model.$repin();
 	}
 
 	/** The row `signature` is gone, and no instance was held for it. */
@@ -369,6 +368,11 @@ export class IdentityMap {
 	pin(model: Model, dirty: boolean): void {
 		if (dirty) this.pinned.add(model);
 		else this.pinned.delete(model);
+	}
+
+	/** The models are connected to another database, or none, so what is unsaved here can be saved no more. */
+	unpin(): void {
+		this.pinned.clear();
 	}
 
 	/** Every instance with unsaved edits. */
