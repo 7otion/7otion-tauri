@@ -68,8 +68,11 @@ Keep it short. The app needs sqlx itself for it, in the plugin's version:
 sqlx = { version = "0.8", default-features = false, features = ["sqlite", "runtime-tokio"] }
 ```
 
-JavaScript is not told of a write from Rust: its models and live queries show it
-at their next read.
+The open pages are told which rows Rust wrote, through `lock()`, a model or a
+transaction, once it lets the writer go: their models and live queries show them
+by themselves. That covers the tables the file had when it was opened, and needs
+`core:event:default`, part of `core:default`, in the page's capability. A
+transaction still open when a `lock()` guard drops is rolled back.
 
 `db.back_up("copy.sqlite").await?` writes the database as it stands to a new
 file through SQLite's `VACUUM INTO`, on a reader, so writes go on meanwhile. A
@@ -250,6 +253,57 @@ schema.create("files", |table| {
 and its uniqueness take `A` and `a` as one, for A-Z only. Its model marks the
 column [`nocase()`](../api/docs/models.md#columns) too. It is set when the column
 is added; `change` cannot give it. The schema check does not compare collations.
+
+### Recorded tables
+
+```rust
+schema.create("scenes", |table| {
+    table.id();
+    table.text("title");
+    table.recorded();
+});
+```
+
+`recorded()` keeps every change to the table's rows in the file, for JavaScript's
+[history](../api/docs/history.md) to undo, whoever makes it: a model, raw SQL or
+Rust. What is written between taking the writer and letting it go is one step: one
+transaction, or one statement outside any.
+
+- `schema.alter` takes it too, for a table that exists already; its history begins
+  there. It cannot be taken back.
+- Its integer key becomes `never_reused()`, since a row brought back has its old id.
+- Triggers do the recording, and the schema check refuses a file whose own were
+  changed. The connection has `recursive_triggers` on, so a `REPLACE` is recorded
+  whole.
+- Tables beginning with `_history_` and `_written_` are the crate's.
+
+### Migrating recorded tables
+
+What the file's history holds follows `rename`, `drop` and new columns by itself. A
+migration whose `execute` changes rows of a recorded table, that gives a column
+another type, or that requires a column old rows have no value for, is as far back
+as undo then goes. `convert_history` takes it past:
+
+```rust
+schema.alter("people", |table| {
+    table.text("first").nullable();
+    table.text("last").nullable();
+});
+schema.execute("UPDATE people SET first = …, last = …");
+schema.convert_history("people", |row| {
+    if let Some(name) = row.get::<String>("name") {
+        let (first, last) = name.split_once(' ').unwrap_or((name.as_str(), ""));
+        row.set("first", first);
+        row.set("last", last);
+    }
+});
+schema.alter("people", |table| table.drop("name"));
+```
+
+It meets each row a step changed, as it was before and after: with every column
+where the step created or deleted the row, else with the key and the columns that
+changed. Convert before the old column is dropped, which drops it from the history
+as well.
 
 ### Generated columns
 

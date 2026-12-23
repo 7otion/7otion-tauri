@@ -1,4 +1,7 @@
-const COMMANDS: &[&str] = &["load", "run", "begin", "commit", "rollback", "close"];
+const COMMANDS: &[&str] = &[
+    "load", "run", "begin", "commit", "rollback", "close", "travel", "repeat", "compare",
+    "changes", "steps",
+];
 
 fn main() {
     tauri_plugin::Builder::new(COMMANDS).build();

@@ -7,6 +7,7 @@ pub struct Blueprint {
     pub(crate) changes: Vec<Change>,
     pub(crate) primary: Option<Vec<String>>,
     pub(crate) steps: Vec<Step>,
+    pub(crate) is_recorded: bool,
 }
 
 /// One recorded instruction, in the order given.
@@ -27,6 +28,7 @@ impl Blueprint {
             changes: Vec::new(),
             primary: None,
             steps: Vec::new(),
+            is_recorded: false,
         }
     }
 
@@ -74,6 +76,13 @@ impl Blueprint {
     /// The primary key of a table being created, when it is not `id`.
     pub fn primary(&mut self, columns: &[&str]) {
         self.primary = Some(owned(columns));
+    }
+
+    /// Every change to the table's rows is kept, for undo to take back. An integer key the
+    /// database gives out is [`never_reused`](Column::never_reused) with it: a row brought back
+    /// has its old id. It is not taken back.
+    pub fn recorded(&mut self) {
+        self.is_recorded = true;
     }
 
     pub fn index(&mut self, columns: &[&str]) {

@@ -1,0 +1,139 @@
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use serde::Serialize;
+use sqlx::sqlite::SqliteConnection;
+
+use crate::databases::HandleId;
+use crate::error::Result;
+
+use super::position::Position;
+use super::shape::Shapes;
+use super::steps::Steps;
+use super::watch::Watch;
+use super::written::Written;
+
+/// What open pages are told of a write they did not make.
+#[derive(Clone, Debug, Serialize)]
+pub(crate) struct Notice {
+    database: String,
+    /// The handle of the page that wrote, which knows already; none for Rust.
+    by: Option<HandleId>,
+    rows: Vec<Written>,
+    position: Option<Position>,
+}
+
+pub(crate) type Notify = Arc<dyn Fn(Notice) + Send + Sync>;
+
+/// Knows what an open file records, and tells the open pages what Rust writes to it.
+pub(crate) struct Teller {
+    database: String,
+    pub(crate) shapes: Shapes,
+    pub(crate) has_history: bool,
+    taken: AtomicU64,
+    notify: Option<Notify>,
+}
+
+impl Teller {
+    /// On the writer connection, once the file has its schema.
+    pub(crate) async fn open(
+        connection: &mut SqliteConnection,
+        database: String,
+        notify: Option<Notify>,
+    ) -> Result<Self> {
+        let has_history = Steps(connection).exist().await?;
+        let shapes = Shapes::read(connection).await?;
+        if has_history {
+            // A REPLACE deletes the row in its way, which fires that row's triggers only so.
+            sqlx::query("PRAGMA recursive_triggers = ON")
+                .execute(&mut *connection)
+                .await?;
+        }
+        if notify.is_some() {
+            Watch::install(connection, &shapes).await?;
+        }
+        Ok(Self {
+            database,
+            shapes,
+            has_history,
+            taken: AtomicU64::new(0),
+            notify,
+        })
+    }
+
+    /// Whoever takes the writer next makes a step of its own.
+    pub(crate) async fn begin(&self, connection: &mut SqliteConnection) -> Result<()> {
+        if self.has_history {
+            Steps(connection).close().await?;
+        }
+        Ok(())
+    }
+
+    /// None for a file that keeps no history. One that cannot be read is logged, not an error: the
+    /// write it is asked after has happened.
+    pub(crate) async fn position(&self, connection: &mut SqliteConnection) -> Option<Position> {
+        if !self.has_history {
+            return None;
+        }
+        // Before it is read, so one read beside a write is never taken for the later.
+        let order = self.taken.fetch_add(1, Ordering::Relaxed);
+        match Self::read_position(connection, order).await {
+            Ok(position) => Some(position),
+            Err(error) => {
+                tracing::error!(database = %self.database, %error, "where the history stands could not be read");
+                None
+            }
+        }
+    }
+
+    async fn read_position(connection: &mut SqliteConnection, order: u64) -> Result<Position> {
+        let mut steps = Steps(connection);
+        Ok(Position {
+            order,
+            current: steps.standing().await?.current,
+            undoable: steps.behind().await?.is_some(),
+            redoable: steps.ahead().await?.is_some(),
+        })
+    }
+
+    /// Whether anyone is told.
+    pub(crate) async fn listen(&self, connection: &mut SqliteConnection) -> bool {
+        if self.notify.is_none() {
+            return false;
+        }
+        match Watch::start(connection).await {
+            Ok(()) => true,
+            Err(error) => {
+                tracing::error!(database = %self.database, %error, "open pages are not told of this write");
+                false
+            }
+        }
+    }
+
+    /// Tells what was written since `listen`.
+    pub(crate) async fn tell(&self, connection: &mut SqliteConnection) -> Result<()> {
+        let rows = Watch::stop(connection, &self.shapes).await?;
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let position = self.position(connection).await;
+        self.send(None, rows, position);
+        Ok(())
+    }
+
+    pub(crate) fn send(
+        &self,
+        by: Option<HandleId>,
+        rows: Vec<Written>,
+        position: Option<Position>,
+    ) {
+        if let Some(notify) = &self.notify {
+            notify(Notice {
+                database: self.database.clone(),
+                by,
+                rows,
+                position,
+            });
+        }
+    }
+}

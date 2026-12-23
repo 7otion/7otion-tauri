@@ -12,6 +12,8 @@ import { join, resolve } from 'node:path';
 import type { Call, CrateFailure } from './crate';
 
 const PREFIX = 'plugin:7otion-sqlite|';
+/** What the crate emits of the rows Rust writes. */
+const WRITTEN = '7otion-sqlite://written';
 const ORIGIN = 'http://localhost:1420';
 const BunWebSocket = WebSocket as unknown as new (
 	url: string,
@@ -66,10 +68,14 @@ interface Answer {
 	ok?: unknown;
 	err?: CrateFailure | string;
 	hello?: unknown;
+	event?: { event: string; payload: unknown };
 }
 
 /** The Rust crate itself, in a harness binary's mock app, reached over the socket `tauri-plugin-7otion-ipc` opens. */
 export class CrateProcess {
+	/** Hands the page an event the crate emitted; the preload sets it to Tauri's `emit`. */
+	static hear: (event: string, payload: unknown) => void = () => {};
+
 	readonly calls: Call[] = [];
 
 	private readonly root = mkdtempSync(
@@ -329,7 +335,15 @@ export class CrateProcess {
 			const open = () => {
 				if (socket || !url || !isReady) return;
 				socket = new BunWebSocket(url, { headers: { Origin: ORIGIN } });
-				socket.onopen = () => resolve(socket!);
+				socket.onopen = () => {
+					socket!.send(
+						JSON.stringify({
+							subscribe: WRITTEN,
+							target: { kind: 'Any' },
+						}),
+					);
+					resolve(socket!);
+				};
 				socket.onerror = () =>
 					reject(new Error('[test] The harness refused the socket.'));
 				socket.onmessage = event =>
@@ -372,6 +386,10 @@ export class CrateProcess {
 
 	private settle(answer: Answer): void {
 		if ('hello' in answer) return;
+		if (answer.event) {
+			CrateProcess.hear(answer.event.event, answer.event.payload);
+			return;
+		}
 		const { id, ok, err } = answer;
 		if (id === null || id === undefined) {
 			throw new Error(

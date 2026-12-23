@@ -8,6 +8,7 @@ use crate::error::Failure;
 #[derive(Serialize)]
 pub(crate) struct Begun {
     tx: TxId,
+    step: Option<i64>,
 }
 
 #[tauri::command]
@@ -16,5 +17,6 @@ pub(crate) async fn begin(
     handle: HandleId,
 ) -> Result<Begun, Failure> {
     let tx = databases.begin(handle).await?;
-    Ok(Begun { tx })
+    let step = databases.handle(handle).await?.step_of(handle, tx).await?;
+    Ok(Begun { tx, step })
 }

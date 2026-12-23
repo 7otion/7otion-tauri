@@ -2,9 +2,11 @@ use sqlx::Executor;
 use sqlx::sqlite::SqliteConnection;
 
 use crate::error::{Error, Result};
+use crate::history::{Carried, Rewrite};
 
-use super::Migrations;
+use super::statement::Statement;
 use super::table::{Index, Table};
+use super::{Migrations, Planned};
 
 const LEDGER: &str = "CREATE TABLE \"migrations\" (
     \"name\" TEXT NOT NULL,
@@ -53,7 +55,42 @@ impl Migrations {
     /// Checks that the file holds what the migrations make, and nothing else.
     async fn matches(&self, connection: &mut SqliteConnection, database: &str) -> Result<()> {
         self.verify(connection, database).await?;
+        self.verify_recorders(connection, database).await?;
         self.verify_views(connection, database).await
+    }
+
+    /// A recorded table whose triggers were removed or changed by hand has changes no step holds.
+    async fn verify_recorders(
+        &self,
+        connection: &mut SqliteConnection,
+        database: &str,
+    ) -> Result<()> {
+        let mut held: Vec<(String, String)> = sqlx::query_as(
+            "SELECT name, sql FROM sqlite_schema
+             WHERE type = 'trigger' AND substr(name, 1, 9) = '_history_'",
+        )
+        .fetch_all(&mut *connection)
+        .await?;
+        let mut wanted: Vec<(String, String)> = self
+            .layout
+            .tables
+            .values()
+            .flat_map(Table::triggers)
+            .collect();
+        held.sort();
+        wanted.sort();
+        if held == wanted {
+            return Ok(());
+        }
+        let changed = held
+            .iter()
+            .find(|trigger| !wanted.contains(trigger))
+            .or_else(|| wanted.iter().find(|trigger| !held.contains(trigger)));
+        let (name, _) = changed.expect("two lists of different triggers differ in one");
+        Err(Error::SchemaDrift {
+            database: database.to_owned(),
+            difference: format!("trigger {name}, which records changes, was changed by hand"),
+        })
     }
 
     /// The migrations the file has run, in order; None for a file that keeps no record of any.
@@ -106,17 +143,13 @@ impl Migrations {
         let applied = recorded.unwrap_or_default();
         self.check_applied(&applied, database)?;
 
+        let mut carried = Carried::default();
         for migration in &self.planned[applied.len()..] {
-            for statement in &migration.statements {
-                (&mut *connection)
-                    .execute(sqlx::raw_sql(statement))
-                    .await
-                    .map_err(|source| Error::Migration {
-                        database: database.to_owned(),
-                        migration: migration.name.to_owned(),
-                        source,
-                    })?;
-            }
+            carried.begin(connection).await?;
+            Self::migrate(connection, migration, database).await?;
+            carried
+                .past(connection, &migration.converted, &migration.retyped)
+                .await?;
             sqlx::query("INSERT INTO migrations (name) VALUES (?)")
                 .bind(migration.name)
                 .execute(&mut *connection)
@@ -124,6 +157,19 @@ impl Migrations {
             tracing::info!(database, migration = migration.name, "migrated");
         }
 
+        for table in self
+            .layout
+            .tables
+            .values()
+            .filter(|table| table.is_recorded)
+        {
+            for column in table.columns.iter().filter(|column| !column.nullable) {
+                carried
+                    .require(connection, &table.name, &column.name, column.fills_itself())
+                    .await?;
+            }
+        }
+        carried.settle(connection, database).await?;
         self.read_views(connection, database).await?;
 
         let broken: Option<(String, String)> =
@@ -144,8 +190,33 @@ impl Migrations {
         Ok(())
     }
 
+    async fn migrate(
+        connection: &mut SqliteConnection,
+        migration: &Planned,
+        database: &str,
+    ) -> Result<()> {
+        for statement in &migration.statements {
+            match statement {
+                Statement::Sql(sql) => {
+                    (&mut *connection)
+                        .execute(sqlx::raw_sql(sql))
+                        .await
+                        .map_err(|source| Error::Migration {
+                            database: database.to_owned(),
+                            migration: migration.name.to_owned(),
+                            source,
+                        })?;
+                }
+                Statement::Convert { table, convert } => {
+                    Rewrite::convert(connection, table, *convert).await?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     async fn read_views(&self, connection: &mut SqliteConnection, database: &str) -> Result<()> {
-        for view in &self.views {
+        for view in &self.layout.views {
             let sql = format!("SELECT * FROM {} LIMIT 0", super::quote(&view.name));
             (&mut *connection)
                 .execute(sqlx::raw_sql(&sql))
@@ -165,6 +236,7 @@ impl Migrations {
                 .fetch_all(&mut *connection)
                 .await?;
         let mut wanted: Vec<(String, String)> = self
+            .layout
             .views
             .iter()
             .map(|view| (view.name.clone(), view.create_sql()))
@@ -212,12 +284,13 @@ impl Migrations {
         let held: Vec<(String, bool)> = sqlx::query_as(
             "SELECT name, strict FROM pragma_table_list
              WHERE schema = 'main' AND type = 'table'
-               AND substr(name, 1, 7) <> 'sqlite_' AND name <> 'migrations'",
+               AND substr(name, 1, 7) <> 'sqlite_' AND substr(name, 1, 9) <> '_history_'
+               AND name <> 'migrations'",
         )
         .fetch_all(&mut *connection)
         .await?;
         for (name, strict) in &held {
-            if !self.tables.contains_key(name) {
+            if !self.layout.tables.contains_key(name) {
                 return Err(drift(format!(
                     "table {name} is in the file but no migration made it"
                 )));
@@ -227,6 +300,7 @@ impl Migrations {
             }
         }
         if let Some(missing) = self
+            .layout
             .tables
             .keys()
             .find(|name| !held.iter().any(|(held, _)| held == *name))
@@ -234,7 +308,7 @@ impl Migrations {
             return Err(drift(format!("table {missing} is missing from the file")));
         }
 
-        for table in self.tables.values() {
+        for table in self.layout.tables.values() {
             let columns: Vec<Reported> = sqlx::query_as(
                 "SELECT name, type, \"notnull\", dflt_value, pk, hidden FROM pragma_table_xinfo(?)
                  WHERE hidden IN (0, 2, 3) ORDER BY cid",
@@ -288,7 +362,7 @@ impl Migrations {
                 .columns
                 .iter()
                 .filter_map(|column| {
-                    let key = table.referenced_key(column, &self.tables)?;
+                    let key = table.referenced_key(column, &self.layout.tables)?;
                     Some((
                         column.name.clone(),
                         column.references.clone()?,

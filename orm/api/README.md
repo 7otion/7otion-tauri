@@ -18,6 +18,8 @@ It is built for that one setup and is not database-agnostic.
 - **Events.** `before`, `after` and `committed` hooks for every kind of write.
 - **Transactions** with savepoints. Models are restored on rollback, and reads
   never wait for writes.
+- **Undo and redo** for the tables you mark, kept in the file, with a way back to
+  any earlier step.
 - **Svelte reactivity.** `{post.title}` updates when that column changes,
   `bind:value={draft.title}` edits it.
 - **Stores.** Classes using `$state` and `$derived`, with live queries, async
@@ -124,14 +126,15 @@ refetching.
 - [Relationships](docs/relationships.md)
 - [Model events](docs/events.md)
 - [Transactions](docs/transactions.md)
+- [History](docs/history.md)
 - [Svelte](docs/svelte.md)
 - [State](docs/state.md)
 - [Testing an app](docs/testing.md)
 
 ## Limitations
 
-- Changes made outside the ORM (raw SQL, triggers, `ON DELETE CASCADE`) only
-  show up on the next read.
+- Changes a page makes outside its models (raw SQL, triggers, `ON DELETE
+CASCADE`) only show up on the next read. Writes from Rust show by themselves.
 - Inside a transaction, pass `tx` to reads as well as writes.
 - `belongsToMany` and `morphTo` don't support composite keys.
 - Integers larger than 2^53 are rejected rather than rounded.

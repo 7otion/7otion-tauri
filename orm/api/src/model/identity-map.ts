@@ -34,6 +34,17 @@ export class IdentityMap {
 	/** Per class and key, the writes not yet settled that passed it on, in order. */
 	private readonly passed = new Map<object, Map<string, Passed[]>>();
 
+	/** The instances whose rows were deleted, for a row that comes back to be the same object. */
+	private readonly departed = new Map<object, Map<string, WeakRef<Model>>>();
+	private readonly departedCollected = new FinalizationRegistry<Slot>(
+		slot => {
+			const rows = this.departed.get(slot.modelClass);
+			if (rows?.get(slot.signature)?.deref() === undefined) {
+				rows?.delete(slot.signature);
+			}
+		},
+	);
+
 	/** Drops a slot once its instance was collected, so a stale key is never handed out. */
 	private readonly collected = new FinalizationRegistry<Slot>(slot => {
 		const rows = this.held.get(slot.modelClass);
@@ -110,7 +121,58 @@ export class IdentityMap {
 		)
 			return () => {};
 		this.forget(model, signature);
+		this.depart(model, signature);
 		return this.pass(constructor, signature, model);
+	}
+
+	/** Its row is gone, by no write of its own: it says so, keeps no edits, and is held no more. */
+	retire(model: Model): void {
+		model.$exists = false;
+		model.$signals.gone([]);
+		const before = model.$attributes.shownSnapshot();
+		model.$attributes.discard();
+		const signature = model.$attributes.persistedKeySignature();
+		this.forget(model, signature);
+		if (signature !== null) this.depart(model, signature);
+		model.$edited(model.$attributes.shownChangedSince(before));
+	}
+
+	/** The instance the row `signature` had when it was deleted, held for it again; none once it was collected. */
+	revive<M extends Model>(
+		modelClass: ModelClass<M>,
+		signature: string,
+	): M | undefined {
+		const rows = this.departed.get(modelClass);
+		const model = rows?.get(signature)?.deref() as M | undefined;
+		rows?.delete(signature);
+		// A write that was rolled back, or that gave the row another key, left it with a row.
+		if (!model || model.$exists) return undefined;
+		this.register(model);
+		return model;
+	}
+
+	private depart(model: Model, signature: string): void {
+		const modelClass = model.constructor;
+		let rows = this.departed.get(modelClass);
+		if (!rows) {
+			rows = new Map();
+			this.departed.set(modelClass, rows);
+		}
+		rows.set(signature, new WeakRef(model));
+		this.departedCollected.register(model, { modelClass, signature });
+	}
+
+	/** The classes an instance is or was held of. */
+	classes(): object[] {
+		return [...this.held.keys()];
+	}
+
+	/** Whether an instance of `modelClass` is held, or was when its row was deleted. */
+	holds(modelClass: object): boolean {
+		return (
+			(this.held.get(modelClass)?.size ?? 0) > 0 ||
+			(this.departed.get(modelClass)?.size ?? 0) > 0
+		);
 	}
 
 	private pass(

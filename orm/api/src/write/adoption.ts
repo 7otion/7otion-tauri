@@ -28,7 +28,7 @@ export class Adoption {
 		this.strays = this.straysAmong(entries);
 		const lives = this.livesIn(entries);
 
-		for (const { model } of this.strays) this.retire(model);
+		for (const { model } of this.strays) this.map.retire(model);
 		for (const life of lives.filter(Adoption.isOver)) this.end(life);
 		this.carryOn(lives.filter(life => !Adoption.isOver(life)));
 	}
@@ -90,7 +90,7 @@ export class Adoption {
 	private end(life: Life): void {
 		let { shared } = life;
 		if (shared) {
-			this.retire(shared);
+			this.map.retire(shared);
 		} else {
 			shared = new (life.own.constructor as ModelClass)();
 			shared.$attributes.accept(life.own.$attributes.all());
@@ -133,16 +133,6 @@ export class Adoption {
 		);
 		if (holder === this.heldAt(shared, signature, at))
 			this.map.register(shared);
-	}
-
-	/** Its row is gone: it says so, keeps no edits, and leaves the map. */
-	private retire(model: Model): void {
-		model.$exists = false;
-		model.$signals.gone([]);
-		const before = model.$attributes.shownSnapshot();
-		model.$attributes.discard();
-		this.map.forget(model, model.$attributes.persistedKeySignature());
-		model.$edited(model.$attributes.shownChangedSince(before));
 	}
 
 	private tell(life: Life, shared: Model): void {

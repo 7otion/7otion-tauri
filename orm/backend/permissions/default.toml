@@ -1,7 +1,7 @@
 "$schema" = "schemas/schema.json"
 
 [default]
-description = "Allows loading, reading, writing and closing databases, and running transactions."
+description = "Allows loading, reading, writing and closing databases, running transactions, and going back and forth in their history."
 permissions = [
   "allow-load",
   "allow-run",
@@ -9,4 +9,9 @@ permissions = [
   "allow-commit",
   "allow-rollback",
   "allow-close",
+  "allow-travel",
+  "allow-repeat",
+  "allow-compare",
+  "allow-changes",
+  "allow-steps",
 ]

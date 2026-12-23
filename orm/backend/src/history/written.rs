@@ -1,0 +1,77 @@
+use serde::Serialize;
+use serde_json::Value as JsonValue;
+
+use crate::error::Result;
+use crate::model::SqlValue;
+
+use super::clash::object;
+use super::kind::Kind;
+use super::row_change::RowChange;
+use super::rows::StoredRow;
+use super::shape::{Shape, Shapes};
+
+/// A row that was written, as an open page is told of it.
+#[derive(Clone, Debug, Serialize)]
+pub(crate) struct Written {
+    table: String,
+    kind: Kind,
+    /// The key's values by column.
+    key: JsonValue,
+    /// The columns an update changed.
+    columns: Vec<String>,
+}
+
+impl Written {
+    pub(crate) fn new(shape: &Shape, kind: Kind, key: &[SqlValue]) -> Result<Self> {
+        Ok(Self {
+            table: shape.name.clone(),
+            kind,
+            key: key_object(shape, key)?,
+            columns: Vec::new(),
+        })
+    }
+
+    pub(crate) fn updated<'c>(
+        shape: &Shape,
+        key: &[SqlValue],
+        columns: impl IntoIterator<Item = &'c String>,
+    ) -> Result<Self> {
+        let mut written = Self::new(shape, Kind::Updated, key)?;
+        written.columns = columns.into_iter().cloned().collect();
+        Ok(written)
+    }
+
+    /// The rows of `changes`. One whose key changed is a row gone and one come.
+    pub(crate) fn all(shapes: &Shapes, changes: &[RowChange]) -> Result<Vec<Self>> {
+        let mut written = Vec::with_capacity(changes.len());
+        for change in changes {
+            let Some(shape) = shapes.get(&change.table) else {
+                continue;
+            };
+            let (key, after) = (change.key(&shape.primary), change.key_after(&shape.primary));
+            if key != after {
+                written.push(Self::new(shape, Kind::Deleted, &key)?);
+                written.push(Self::new(shape, Kind::Created, &after)?);
+            } else if change.kind == Kind::Updated {
+                let columns = change
+                    .columns
+                    .keys()
+                    .filter(|column| !shape.primary.contains(column));
+                written.push(Self::updated(shape, &key, columns)?);
+            } else {
+                written.push(Self::new(shape, change.kind, &key)?);
+            }
+        }
+        Ok(written)
+    }
+}
+
+pub(crate) fn key_object(shape: &Shape, key: &[SqlValue]) -> Result<JsonValue> {
+    let key: StoredRow = shape
+        .primary
+        .iter()
+        .cloned()
+        .zip(key.iter().cloned())
+        .collect();
+    object(&key)
+}

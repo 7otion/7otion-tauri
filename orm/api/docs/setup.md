@@ -107,7 +107,8 @@ await db.run(
 ```
 
 Rows changed by raw SQL are not reflected in models already loaded until they
-are read again.
+are read again. Rows Rust writes are: the page listens for the crate's event,
+which `core:default` in its capability allows.
 
 ## Errors
 
@@ -118,6 +119,7 @@ Every error extends `OrmError`.
 | `DatabaseError`      | SQLite or the plugin rejected a statement. Has `code` and `statement`.                        |
 | `QueryError`         | A query could not be built, e.g. an unknown operator.                                         |
 | `TransactionError`   | A transaction handle was misused.                                                             |
+| `ClashError`         | An undo, redo or `goTo` met a row outside the history in its way. Has `clashes`.              |
 | `ModelNotFoundError` | `findOrFail` and `firstOrFail`.                                                               |
 | `AfterCommitError`   | The write committed, but a `:committed` handler, or a live value read again after it, failed. |
 | `StoreError`         | A store was misused, e.g. created with `new`.                                                 |

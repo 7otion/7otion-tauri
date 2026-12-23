@@ -59,6 +59,11 @@ function archive(post: Post, tx?: Transaction) {
 }
 ```
 
+## One step of the history
+
+A transaction is one step to undo ([History](history.md)). `tx.step` is that
+step's id, for a table of the app's own to name it by.
+
 ## Models read inside a transaction
 
 A model read with `tx` may show uncommitted data, so it is a separate instance

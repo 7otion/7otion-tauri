@@ -254,6 +254,11 @@ impl Column {
         sql
     }
 
+    /// Whether a row written without the column has a value in it all the same.
+    pub(crate) fn fills_itself(&self) -> bool {
+        self.default.is_some() || self.generated.is_some()
+    }
+
     /// The default as `PRAGMA table_xinfo` reports it: an expression without its parentheses.
     pub(crate) fn reported_default(&self) -> Option<String> {
         self.default.as_ref().map(|default| match default {

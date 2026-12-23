@@ -89,7 +89,7 @@ export class StatementLogger {
 
 	private static isResult(result: unknown): result is StatementResult {
 		return (
-			typeof result === 'object' && result !== null && 'rows' in result
+			typeof result === 'object' && result !== null && 'timing' in result
 		);
 	}
 

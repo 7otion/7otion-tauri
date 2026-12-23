@@ -1,4 +1,5 @@
 import type { Statement } from './database/statement';
+import type { Clash } from './history/types';
 
 export class OrmError extends Error {
 	constructor(message: string, options?: ErrorOptions) {
@@ -69,6 +70,16 @@ export class AfterCommitError extends OrmError {
 							`${source}: ${error instanceof Error ? error.message : String(error)}`,
 					)
 					.join('; '),
+		);
+	}
+}
+
+export class ClashError extends OrmError {
+	constructor(readonly clashes: readonly Clash[]) {
+		super(
+			`[orm] The history cannot go there as it was: ${clashes.length} change(s) no longer fit, in ` +
+				`${[...new Set(clashes.map(({ table }) => table))].join(', ')}. Go on without them ` +
+				'with { leaveOut: true }, or put right what is in their way.',
 		);
 	}
 }

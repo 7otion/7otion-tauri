@@ -3,9 +3,9 @@ use base64::engine::general_purpose::STANDARD;
 use serde_json::{Number, Value as JsonValue, json};
 use sqlx::query::Query;
 use sqlx::sqlite::{Sqlite, SqliteArguments, SqliteValueRef};
-use sqlx::{TypeInfo, Value, ValueRef};
 
 use crate::error::{Error, Result};
+use crate::model::SqlValue;
 
 pub(crate) type SqliteQuery<'q> = Query<'q, Sqlite, SqliteArguments<'q>>;
 
@@ -48,27 +48,23 @@ pub(crate) fn bind(query: SqliteQuery<'_>, value: JsonValue) -> Result<SqliteQue
 
 /// Decoded by the value's own storage class, not the column's declared type.
 pub(crate) fn to_json(value: SqliteValueRef<'_>) -> Result<JsonValue> {
-    if value.is_null() {
-        return Ok(JsonValue::Null);
-    }
+    from_sql(&SqlValue::read(value)?)
+}
 
-    let storage = value.type_info().name().to_owned();
-    let owned = ValueRef::to_owned(&value);
-
-    Ok(match storage.as_str() {
-        "INTEGER" => {
-            let integer = owned.try_decode::<i64>()?;
-            if !(-MAX_SAFE_INTEGER..=MAX_SAFE_INTEGER).contains(&integer) {
-                return Err(Error::IntegerRange(integer));
+pub(crate) fn from_sql(value: &SqlValue) -> Result<JsonValue> {
+    Ok(match value {
+        SqlValue::Null => JsonValue::Null,
+        SqlValue::Integer(integer) => {
+            if !(-MAX_SAFE_INTEGER..=MAX_SAFE_INTEGER).contains(integer) {
+                return Err(Error::IntegerRange(*integer));
             }
-            JsonValue::from(integer)
+            JsonValue::from(*integer)
         }
         // JSON has no infinity; SQLite never stores NaN.
-        "REAL" => {
-            let real = owned.try_decode::<f64>()?;
-            JsonValue::Number(Number::from_f64(real).ok_or(Error::NotFinite(real))?)
+        SqlValue::Real(real) => {
+            JsonValue::Number(Number::from_f64(*real).ok_or(Error::NotFinite(*real))?)
         }
-        "BLOB" => json!({ "blob": STANDARD.encode(owned.try_decode::<Vec<u8>>()?) }),
-        _ => JsonValue::String(owned.try_decode::<String>()?),
+        SqlValue::Text(text) => JsonValue::String(text.clone()),
+        SqlValue::Blob(bytes) => json!({ "blob": STANDARD.encode(bytes) }),
     })
 }

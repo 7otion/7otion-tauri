@@ -1,7 +1,8 @@
 use std::collections::BTreeMap;
 
-use super::column::Column;
+use super::column::{Column, Type};
 use super::quote;
+use crate::history::Recorder;
 
 /// Every table the migrations so far have made, by name.
 pub(crate) type Tables = BTreeMap<String, Table>;
@@ -32,6 +33,8 @@ pub(crate) struct Table {
     pub(crate) primary: Vec<String>,
     /// Declared with `index` and `unique`; a unique column and a foreign key add their own.
     pub(crate) indexes: Vec<Declared>,
+    /// Its changes are kept in the file's history.
+    pub(crate) is_recorded: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -122,6 +125,39 @@ impl Table {
             }
         }
         indexes
+    }
+
+    /// Keeps the table's changes. A key SQLite would give out again is no longer: history names
+    /// rows by key after they are gone. One that points at another table is never given out.
+    pub(crate) fn record(&mut self) {
+        self.is_recorded = true;
+        if let [key] = self.primary.as_slice() {
+            let key = key.clone();
+            if let Some(column) = self.column_mut(&key)
+                && column.kind == Type::Integer
+                && column.references.is_none()
+            {
+                column.never_reused = true;
+            }
+        }
+    }
+
+    /// The name and SQL of the triggers that record the table; none when nothing does.
+    pub(crate) fn triggers(&self) -> Vec<(String, String)> {
+        if !self.is_recorded {
+            return Vec::new();
+        }
+        Recorder {
+            table: &self.name,
+            columns: self
+                .columns
+                .iter()
+                .filter(|column| column.generated.is_none())
+                .map(|column| column.name.clone())
+                .collect(),
+            primary: &self.primary,
+        }
+        .triggers()
     }
 
     pub(crate) fn never_reuses_keys(&self) -> bool {

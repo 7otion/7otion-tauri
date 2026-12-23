@@ -50,6 +50,7 @@ import { Attributes, type Checkpoint } from './attributes';
 import { Drafts } from './draft';
 import { IdentityMap } from './identity-map';
 import { LoadedRelations } from '../relations/loaded-relations';
+import { ConnectedModels } from '../history/connected-models';
 import type {
 	Changes,
 	ColumnKey,
@@ -106,7 +107,10 @@ abstract class BaseModel {
 		BaseModel.$default = database;
 		BaseModel.$generation++;
 		if (database) {
-			database.$checkBeforeUse(send => DeleteRules.check(database, send));
+			database.$checkBeforeUse((send, recorded) =>
+				DeleteRules.check(database, send, recorded),
+			);
+			database.history.$connect(new ConnectedModels(database));
 		}
 		previous?.left();
 	}

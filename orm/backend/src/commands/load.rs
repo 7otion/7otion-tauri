@@ -7,11 +7,15 @@ use crate::CLIENT_HEADER;
 use crate::config::DatabaseConfig;
 use crate::databases::{Databases, HandleId};
 use crate::error::Failure;
+use crate::history::Position;
 
 #[derive(Serialize)]
 pub(crate) struct Loaded {
     handle: HandleId,
     path: String,
+    /// The tables the file keeps the changes of.
+    recorded: Vec<String>,
+    position: Option<Position>,
 }
 
 #[tauri::command]
@@ -42,5 +46,7 @@ pub(crate) async fn load<R: Runtime>(
     Ok(Loaded {
         handle,
         path: database.id().to_owned(),
+        recorded: database.recorded(),
+        position: database.position().await?,
     })
 }

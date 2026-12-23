@@ -1,7 +1,11 @@
+use std::collections::BTreeSet;
+
 use super::blueprint::{Blueprint, Step};
 use super::column::{Column, DefaultValue, Type};
-use super::quote;
+use super::statement::Statement;
 use super::table::{Declared, Index, Table, Tables, View, Views};
+use super::{Layout, Planned, quote};
+use crate::history::{ConvertRow, PREFIX, Recorder, Rewrite, TABLES, WRITTEN_PREFIX};
 
 /// What a migration's `up` is given: the schema as the migrations before it left it.
 /// A declaration that cannot hold panics, naming the migration, when the set is built.
@@ -11,34 +15,50 @@ pub struct Schema {
     views: Views,
     views_before: Views,
     reshaped: bool,
-    statements: Vec<String>,
+    has_history: bool,
+    statements: Vec<Statement>,
+    converted: BTreeSet<String>,
+    retyped: BTreeSet<String>,
 }
 
 impl Schema {
-    pub(crate) fn new(migration: &'static str, tables: Tables, views: Views) -> Self {
+    pub(super) fn new(migration: &'static str, layout: Layout) -> Self {
         Self {
             migration,
-            tables,
-            views_before: views.clone(),
-            views,
+            tables: layout.tables,
+            views_before: layout.views.clone(),
+            views: layout.views,
             reshaped: false,
+            has_history: layout.has_history,
             statements: Vec::new(),
+            converted: BTreeSet::new(),
+            retyped: BTreeSet::new(),
         }
     }
 
-    pub(crate) fn finish(self) -> (Tables, Views, Vec<String>) {
-        let wrapped = self.reshaped || self.views != self.views_before;
-        if !wrapped {
-            return (self.tables, self.views, self.statements);
+    pub(super) fn finish(self) -> (Layout, Planned) {
+        let mut statements = self.statements;
+        if self.reshaped || self.views != self.views_before {
+            let drops = self.views_before.iter().map(View::drop_sql);
+            let creates = self.views.iter().map(View::create_sql);
+            statements = drops
+                .map(Statement::Sql)
+                .chain(statements)
+                .chain(creates.map(Statement::Sql))
+                .collect();
         }
-        let statements = self
-            .views_before
-            .iter()
-            .map(View::drop_sql)
-            .chain(self.statements)
-            .chain(self.views.iter().map(View::create_sql))
-            .collect();
-        (self.tables, self.views, statements)
+        let layout = Layout {
+            tables: self.tables,
+            views: self.views,
+            has_history: self.has_history,
+        };
+        let planned = Planned {
+            name: self.migration,
+            statements,
+            converted: self.converted,
+            retyped: self.retyped,
+        };
+        (layout, planned)
     }
 
     pub fn view(&mut self, name: &str, select: &str) {
@@ -86,6 +106,7 @@ impl Schema {
             columns: Vec::new(),
             primary: blueprint.primary.clone().unwrap_or_default(),
             indexes: Vec::new(),
+            is_recorded: false,
         };
         for step in &blueprint.steps {
             match step {
@@ -132,11 +153,16 @@ impl Schema {
             }
         }
 
-        self.statements
-            .push(created.create_sql(table, &self.tables));
-        for index in created.indexes() {
-            self.statements.push(index.create_sql(table));
+        if blueprint.is_recorded {
+            self.keep_history();
+            created.record();
         }
+
+        self.push(created.create_sql(table, &self.tables));
+        for index in created.indexes() {
+            self.push(index.create_sql(table));
+        }
+        self.record(&created);
         self.tables.insert(table.to_owned(), created);
     }
 
@@ -159,6 +185,15 @@ impl Schema {
         let mut physical = before.clone();
         let mut target = before.clone();
         let mut held: Vec<Index> = before.indexes();
+
+        if blueprint.is_recorded && !before.is_recorded {
+            self.keep_history();
+            target.record();
+        }
+        // SQLite refuses to drop a column a trigger names; they are made again at the end.
+        if before.is_recorded {
+            self.stop_recording(table);
+        }
 
         for step in &blueprint.steps {
             if meets_deferred(step, &blueprint, &physical, &target) {
@@ -197,6 +232,9 @@ impl Schema {
                         self.fail(format!("table {table} already has column {to}"));
                     }
                     rename_column(&mut target, from, to);
+                    if before.is_recorded {
+                        self.push(Rewrite::rename_column(table, from, to));
+                    }
                     if physical.column(from).is_some() {
                         self.push(format!(
                             "ALTER TABLE {} RENAME COLUMN {} TO {}",
@@ -232,6 +270,11 @@ impl Schema {
                         ));
                     }
                     target.columns.retain(|column| &column.name != name);
+                    if before.is_recorded {
+                        for sql in Rewrite::drop_column(table, name) {
+                            self.push(sql);
+                        }
+                    }
 
                     // SQLite drops a column in place once no index holds it, unless it is a
                     // foreign key.
@@ -240,7 +283,7 @@ impl Schema {
                         .is_some_and(|column| column.references.is_none());
                     if in_place {
                         for index in held.iter().filter(|index| index.columns.contains(name)) {
-                            self.statements.push(index.drop_sql());
+                            self.push(index.drop_sql());
                         }
                         held.retain(|index| !index.columns.contains(name));
                         self.push(format!(
@@ -255,8 +298,12 @@ impl Schema {
                     let Some(column) = target.column_mut(name) else {
                         self.fail(format!("table {table} has no column {name}"));
                     };
+                    let kind = column.kind;
                     blueprint.changes[*at].apply(column);
                     let column = column.clone();
+                    if before.is_recorded && column.kind.sql() != kind.sql() {
+                        self.retyped.insert(table.to_owned());
+                    }
                     if target.primary.contains(name)
                         && (column.nullable || column.generated.is_some())
                     {
@@ -296,12 +343,13 @@ impl Schema {
         } else {
             let wanted = target.indexes();
             for index in held.iter().filter(|index| !wanted.contains(index)) {
-                self.statements.push(index.drop_sql());
+                self.push(index.drop_sql());
             }
             for index in wanted.iter().filter(|index| !held.contains(index)) {
-                self.statements.push(index.create_sql(table));
+                self.push(index.create_sql(table));
             }
         }
+        self.record(&target);
         self.tables.insert(table.to_owned(), target);
     }
 
@@ -318,6 +366,15 @@ impl Schema {
         }
         self.reshaped = true;
 
+        if table.is_recorded {
+            self.stop_recording(from);
+            self.push(Rewrite::rename_table(from, to));
+            for tables in [&mut self.converted, &mut self.retyped] {
+                if tables.remove(from) {
+                    tables.insert(to.to_owned());
+                }
+            }
+        }
         self.push(format!(
             "ALTER TABLE {} RENAME TO {}",
             quote(from),
@@ -333,11 +390,12 @@ impl Schema {
         // SQLite renames the table under its indexes, but not the indexes, which carry its name.
         let wanted = table.indexes();
         for index in held.iter().filter(|index| !wanted.contains(index)) {
-            self.statements.push(index.drop_sql());
+            self.push(index.drop_sql());
         }
         for index in wanted.iter().filter(|index| !held.contains(index)) {
-            self.statements.push(index.create_sql(to));
+            self.push(index.create_sql(to));
         }
+        self.record(&table);
 
         self.tables.remove(from);
         for other in self.tables.values_mut() {
@@ -362,8 +420,33 @@ impl Schema {
             self.fail(format!("table {table} is referenced by {other}.{column}"));
         }
         self.reshaped = true;
+        if self.tables[table].is_recorded {
+            for sql in Rewrite::drop_table(table) {
+                self.push(sql);
+            }
+        }
         self.push(format!("DROP TABLE {}", quote(table)));
         self.tables.remove(table);
+    }
+
+    /// Gives the rows the history keeps of a recorded table the shape this migration gives the
+    /// table's own, so undo goes on past it. `convert` meets each row a step changed, as it was
+    /// before and after. Without it, undo stops at a migration whose `execute` changed them.
+    pub fn convert_history(&mut self, table: &str, convert: ConvertRow) {
+        if !self
+            .tables
+            .get(table)
+            .is_some_and(|table| table.is_recorded)
+        {
+            self.fail(format!(
+                "table {table} is not recorded, so it has no history to convert"
+            ));
+        }
+        self.converted.insert(table.to_owned());
+        self.statements.push(Statement::Convert {
+            table: table.to_owned(),
+            convert,
+        });
     }
 
     /// SQL run as written, for changes to data: filling a column, moving values.
@@ -510,14 +593,39 @@ impl Schema {
         let reserved = table.is_empty()
             || table == "migrations"
             || table.starts_with("sqlite_")
-            || table.starts_with("_rebuild_");
+            || table.starts_with("_rebuild_")
+            || table.starts_with(PREFIX)
+            || table.starts_with(WRITTEN_PREFIX);
         if reserved {
             self.fail(format!("{table:?} cannot name a table"));
         }
     }
 
+    /// The history's own tables, made with the first table recorded.
+    fn keep_history(&mut self) {
+        if self.has_history {
+            return;
+        }
+        self.has_history = true;
+        for sql in TABLES {
+            self.push((*sql).to_owned());
+        }
+    }
+
+    fn record(&mut self, table: &Table) {
+        for (_, sql) in table.triggers() {
+            self.push(sql);
+        }
+    }
+
+    fn stop_recording(&mut self, table: &str) {
+        for sql in Recorder::drop_sql(table) {
+            self.push(sql);
+        }
+    }
+
     fn push(&mut self, sql: String) {
-        self.statements.push(sql);
+        self.statements.push(Statement::Sql(sql));
     }
 
     fn fail(&self, message: String) -> ! {

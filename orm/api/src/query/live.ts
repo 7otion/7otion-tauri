@@ -135,6 +135,28 @@ export class LiveRegistry {
 		this.collected.register(live, { refs, ref });
 	}
 
+	/** The classes a value was registered under. */
+	classes(): object[] {
+		return [...this.held.keys()];
+	}
+
+	/** Whether a value held now goes by the rows of `modelClass`, itself or through a view. */
+	follows(modelClass: object): boolean {
+		if (this.under(modelClass).length > 0) return true;
+		return this.views().some(
+			viewClass =>
+				viewDeciders(viewClass).some(
+					decider => decider.modelClass === modelClass,
+				) && this.under(viewClass).length > 0,
+		);
+	}
+
+	private views(): object[] {
+		return [...this.held.keys()].filter(
+			modelClass => (modelClass as { table?: Table }).table?.isView,
+		);
+	}
+
 	/** Stops putting `live` right, under every class it was added for. */
 	remove(live: Live): void {
 		for (const refs of this.held.values()) {
@@ -190,9 +212,7 @@ export class LiveRegistry {
 			else byClass.set(modelClass, [entry]);
 		}
 
-		const views = [...this.held.keys()].filter(viewClass => {
-			const { table } = viewClass as { table?: Table };
-			if (!table?.isView) return false;
+		const views = this.views().filter(viewClass => {
 			const read = viewDeciders(viewClass);
 			return entries.some(entry => decides(read, entry));
 		});

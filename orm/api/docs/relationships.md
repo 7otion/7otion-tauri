@@ -133,6 +133,9 @@ post: this.belongsTo(() => Post, { foreignKey: 'post_id', onDelete: 'cascade' })
 it. A model counts once its file is imported, so import them all where you
 connect. The parent's `delete:before` runs first and still sees its children.
 
+From a [recorded](history.md) table, `cascade` may only reach recorded ones: undo
+could not bring back the rows of another.
+
 ## Loaded relations stay up to date
 
 Once loaded, a relation follows every write made through the ORM: related rows

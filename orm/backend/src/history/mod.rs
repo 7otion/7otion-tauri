@@ -1,0 +1,42 @@
+//! The changes a file keeps of its recorded tables, step by step, in the file itself: what undo,
+//! redo and going back to an earlier step are made of.
+
+mod carried;
+mod clash;
+mod item;
+mod kind;
+mod log;
+mod moves;
+mod net;
+mod plan;
+mod planner;
+mod pointer;
+mod position;
+mod recorded_row;
+mod recorder;
+mod remover;
+mod rewrite;
+mod row_change;
+mod rows;
+mod schema;
+mod shape;
+mod steps;
+mod teller;
+#[cfg(test)]
+mod tests;
+mod watch;
+mod written;
+
+pub use recorded_row::RecordedRow;
+pub use rewrite::ConvertRow;
+
+pub(crate) use carried::Carried;
+pub(crate) use clash::Keep;
+pub(crate) use log::WRITTEN_PREFIX;
+pub(crate) use moves::{Destination, Difference, Direction, Listed, Moved, Relations};
+pub(crate) use position::Position;
+pub(crate) use recorder::Recorder;
+pub(crate) use rewrite::Rewrite;
+pub(crate) use schema::{PREFIX, TABLES};
+pub(crate) use steps::Steps;
+pub(crate) use teller::{Notice, Notify, Teller};

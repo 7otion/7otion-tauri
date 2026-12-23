@@ -149,6 +149,27 @@ pub enum Error {
         difference: String,
     },
 
+    #[error(
+        "{0} keeps no history: mark the tables undo covers with recorded() in a migration, and \
+         open the file under it"
+    )]
+    NoHistory(String),
+
+    #[error("the history has no step {0}")]
+    UnknownStep(i64),
+
+    #[error("step {0} is from before an update of the app that undo cannot go past")]
+    ClosedStep(i64),
+
+    #[error(
+        "a row of {child} points at a row of {parent} that is not there, so the step cannot win \
+         here: keep what is there now, or bring the row of {parent} back first"
+    )]
+    PointsNowhere { child: String, parent: String },
+
+    #[error("a row of {parent} cannot be taken away: a row of {child} points at it")]
+    StillPointedAt { child: String, parent: String },
+
     #[error("no migrations are registered under {0:?}")]
     UnknownMigrations(String),
 
@@ -167,7 +188,9 @@ impl Error {
     pub fn code(&self) -> Code {
         match self {
             Self::Sql(error) | Self::Migration { source: error, .. } => Self::sql_code(error),
-            Self::ForeignKeyCheck { .. } => Code::ForeignKey,
+            Self::ForeignKeyCheck { .. }
+            | Self::PointsNowhere { .. }
+            | Self::StillPointedAt { .. } => Code::ForeignKey,
             Self::WriterBusy { .. } => Code::Busy,
             Self::Unbindable(_)
             | Self::ParamCount { .. }
@@ -188,6 +211,9 @@ impl Error {
             | Self::MigrationOrder { .. }
             | Self::SchemaDrift { .. }
             | Self::BrokenView { .. }
+            | Self::NoHistory(_)
+            | Self::UnknownStep(_)
+            | Self::ClosedStep(_)
             | Self::UnknownMigrations(_)
             | Self::MigrationsMismatch { .. } => Code::Misuse,
             _ => Code::Unknown,

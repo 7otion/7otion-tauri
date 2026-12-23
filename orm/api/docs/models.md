@@ -120,7 +120,7 @@ hand.
 `reads` is what makes a model a view's. Without it the model is taken for a
 table: no write reaches it, so nothing of it follows any commit. Name the model
 of every table the view reads, those read through a join, a subquery or another
-view included; a table left out, or written outside the ORM, is not followed. A
+view included; a table left out, or written with raw SQL, is not followed. A
 model over another view may be named instead of that view's tables: it stands
 for what its own `reads` names.
 

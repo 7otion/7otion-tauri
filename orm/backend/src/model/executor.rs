@@ -2,11 +2,12 @@ use std::future::Future;
 
 use sqlx::sqlite::{SqliteConnection, SqliteRow};
 use sqlx::{Column, Row as _};
-use tokio::sync::{Mutex, OwnedMutexGuard};
+use tokio::sync::Mutex;
 
 use super::field::{Field, SqlValue};
-use crate::database::{Database, Writer};
+use crate::database::Database;
 use crate::error::{Error, Result};
+use crate::held_writer::HeldWriter;
 
 pub struct Row {
     table: &'static str,
@@ -101,16 +102,20 @@ impl Executor for Database {
         params: Vec<SqlValue>,
     ) -> Result<Vec<Row>> {
         if Database::needs_writer(sql) {
-            let mut writer = self.acquire_writer().await?;
-            return fetch(writer.open(self.id())?, table, sql, params).await;
+            let mut writer = self.hold_writer().await?;
+            let rows = fetch(opened(&mut writer, self)?, table, sql, params).await;
+            writer.let_go().await;
+            return rows;
         }
         let mut reader = self.reader().await?;
         fetch(&mut reader, table, sql, params).await
     }
 
     async fn execute(&self, sql: &str, params: Vec<SqlValue>) -> Result<u64> {
-        let mut writer = self.acquire_writer().await?;
-        run(writer.open(self.id())?, sql, params).await
+        let mut writer = self.hold_writer().await?;
+        let changed = run(opened(&mut writer, self)?, sql, params).await;
+        writer.let_go().await;
+        changed
     }
 
     async fn begin(&self) -> Result<Option<Transaction<'_>>> {
@@ -118,9 +123,10 @@ impl Executor for Database {
     }
 }
 
+/// Dropped before its commit, it is rolled back as its writer is let go.
 pub struct Transaction<'a> {
     database: &'a Database,
-    writer: Mutex<Option<OwnedMutexGuard<Writer>>>,
+    writer: Mutex<Option<HeldWriter>>,
 }
 
 impl Database {
@@ -128,7 +134,7 @@ impl Database {
         // Made before BEGIN is sent, so a call dropped while it waits is rolled back.
         let transaction = Transaction {
             database: self,
-            writer: Mutex::new(Some(self.acquire_writer().await?)),
+            writer: Mutex::new(Some(self.hold_writer().await?)),
         };
         transaction.execute("BEGIN IMMEDIATE", Vec::new()).await?;
         Ok(transaction)
@@ -148,27 +154,12 @@ impl Transaction<'_> {
         let Some(mut writer) = self.writer.lock().await.take() else {
             return Ok(());
         };
-        let connection = writer.open(self.database.id())?;
+        let connection = opened(&mut writer, self.database)?;
         let result = sqlx::query(sql).execute(&mut *connection).await;
-        if result.is_err() {
-            let _ = sqlx::query("ROLLBACK").execute(&mut *connection).await;
-        }
+        // One that failed to end is rolled back as the writer is let go.
+        writer.let_go().await;
         result?;
         Ok(())
-    }
-}
-
-impl Drop for Transaction<'_> {
-    fn drop(&mut self) {
-        let Some(mut writer) = self.writer.get_mut().take() else {
-            return;
-        };
-        let id = self.database.id().to_owned();
-        tauri::async_runtime::spawn(async move {
-            if let Ok(connection) = writer.open(&id) {
-                let _ = sqlx::query("ROLLBACK").execute(&mut *connection).await;
-            }
-        });
     }
 }
 
@@ -183,7 +174,7 @@ impl Executor for Transaction<'_> {
         let writer = guard
             .as_mut()
             .ok_or_else(|| Error::Closed(self.database.id().to_owned()))?;
-        fetch(writer.open(self.database.id())?, table, sql, params).await
+        fetch(opened(writer, self.database)?, table, sql, params).await
     }
 
     async fn execute(&self, sql: &str, params: Vec<SqlValue>) -> Result<u64> {
@@ -191,6 +182,12 @@ impl Executor for Transaction<'_> {
         let writer = guard
             .as_mut()
             .ok_or_else(|| Error::Closed(self.database.id().to_owned()))?;
-        run(writer.open(self.database.id())?, sql, params).await
+        run(opened(writer, self.database)?, sql, params).await
     }
+}
+
+fn opened<'w>(writer: &'w mut HeldWriter, database: &Database) -> Result<&'w mut SqliteConnection> {
+    writer
+        .connection_mut()
+        .ok_or_else(|| Error::Closed(database.id().to_owned()))
 }

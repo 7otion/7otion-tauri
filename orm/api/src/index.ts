@@ -15,6 +15,7 @@ export { Transaction } from './database/transaction';
 
 export {
 	AfterCommitError,
+	ClashError,
 	DatabaseError,
 	ModelNotFoundError,
 	OrmError,
@@ -23,6 +24,17 @@ export {
 	Unawaited,
 	type ErrorCode,
 } from './errors';
+
+export type { History } from './history/history';
+export type {
+	Choice,
+	Clash,
+	MovedRow,
+	Repeated,
+	RowDifference,
+	RowRef,
+	Step,
+} from './history/types';
 
 export { Model } from './model/model';
 export type {

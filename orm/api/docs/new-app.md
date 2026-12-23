@@ -253,6 +253,6 @@ let mut connection = database.lock().await?;
 sqlx::query("DELETE FROM sessions").execute(&mut *connection).await?;
 ```
 
-`lock()` holds the writer, so keep it short. A write from Rust updates nothing on
-screen; what it changed shows on the next read. See
+`lock()` holds the writer, so keep it short. The rows it wrote show on screen once
+it lets go. See
 [the crate's README](../../backend/README.md#using-it-from-rust).

@@ -47,7 +47,21 @@ export class Transaction {
 	constructor(
 		private readonly database: Database,
 		readonly id: number,
+		private readonly made: number | null,
 	) {}
+
+	/**
+	 * The step this transaction makes in the database's history, to name it by in a table of the
+	 * app's own. It is made once a recorded row changes. Should the transaction roll back, the id
+	 * may be another's.
+	 */
+	get step(): number {
+		if (this.made !== null) return this.made;
+		throw new TransactionError(
+			'[orm] This database keeps no history, so a transaction makes no step. Mark the tables ' +
+				'undo covers with recorded() in a migration.',
+		);
+	}
 
 	get isOpen(): boolean {
 		return this.open;

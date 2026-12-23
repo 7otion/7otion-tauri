@@ -1,6 +1,11 @@
 pub(crate) mod begin;
+pub(crate) mod changes;
 pub(crate) mod close;
 pub(crate) mod commit;
+pub(crate) mod compare;
 pub(crate) mod load;
+pub(crate) mod repeat;
 pub(crate) mod rollback;
 pub(crate) mod run;
+pub(crate) mod steps;
+pub(crate) mod travel;

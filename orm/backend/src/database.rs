@@ -16,6 +16,8 @@ use tokio::time::timeout;
 use crate::config::DatabaseConfig;
 use crate::databases::HandleId;
 use crate::error::{Error, Failure, Result};
+use crate::held_writer::HeldWriter;
+use crate::history::{Notify, Position, Steps, Teller};
 use crate::migrate::Migrations;
 use crate::value;
 
@@ -32,6 +34,7 @@ pub struct Database {
     id: String,
     config: DatabaseConfig,
     writer: Arc<Mutex<Writer>>,
+    teller: Arc<Teller>,
     readers: Readers,
     transactions: Mutex<HashMap<TxId, Arc<Pinned>>>,
     /// Handles that may still begin a transaction. Changed only while `transactions` is locked,
@@ -41,12 +44,14 @@ pub struct Database {
 
 /// None once the database is closed.
 pub(crate) struct Writer {
-    connection: Option<SqliteConnection>,
+    pub(crate) connection: Option<SqliteConnection>,
 }
 
 /// A transaction: the writer, held from BEGIN until COMMIT or ROLLBACK.
 struct Pinned {
     handle: HandleId,
+    /// The step it makes once it changes a recorded row; none in a file that keeps no history.
+    step: Option<i64>,
     /// Locked for each statement, so the statements of one transaction run one at a time.
     writer: Mutex<OwnedMutexGuard<Writer>>,
 }
@@ -62,6 +67,10 @@ pub(crate) struct Answer {
     pub(crate) rows_affected: u64,
     /// The statement carried a `tx` and left the connection outside any transaction.
     pub(crate) transaction_ended: bool,
+    /// Where the history stands after a statement on the writer; none inside a transaction, and
+    /// for a file that keeps none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) position: Option<Position>,
     /// Spent waiting for a connection: a reader from the pool, or the writer.
     pub(crate) waited_ms: f64,
     /// Spent in SQLite running the statement and reading its rows.
@@ -76,12 +85,14 @@ impl Database {
         path: &Path,
         config: DatabaseConfig,
         migrations: Option<&Migrations>,
+        notify: Option<Notify>,
     ) -> Result<Self> {
         // The writer first: it creates the file and puts it in WAL mode, which a reader cannot.
         let mut writer = config.connect(path, false).await?;
         if let Some(migrations) = migrations {
             migrations.apply(&mut writer, &id).await?;
         }
+        let teller = Teller::open(&mut writer, id.clone(), notify).await?;
 
         let mut readers = Vec::with_capacity(config.reader_count());
         for _ in 0..config.reader_count() {
@@ -94,6 +105,7 @@ impl Database {
             writer: Arc::new(Mutex::new(Writer {
                 connection: Some(writer),
             })),
+            teller: Arc::new(teller),
             readers: Readers::new(readers),
             transactions: Mutex::new(HashMap::new()),
             live: std::sync::Mutex::new(HashSet::new()),
@@ -115,7 +127,7 @@ impl Database {
 
     /// The writer connection, held until the guard drops; every write and transaction waits.
     pub async fn lock(&self) -> Result<WriterGuard> {
-        Ok(WriterGuard(self.acquire_writer().await?))
+        Ok(WriterGuard(self.hold_writer().await?))
     }
 
     /// Writes the database as it stands to `into`, a file that must not exist yet, through
@@ -191,7 +203,10 @@ impl Database {
                 result?;
                 return Err(Error::LeftOpen.into());
             }
-            return Ok(Self::timed(result?, waited, ran));
+            return Ok(Answer {
+                position: self.teller.position(connection).await,
+                ..Self::timed(result?, waited, ran)
+            });
         };
 
         let pinned = self.pinned(handle, tx).await?;
@@ -235,6 +250,16 @@ impl Database {
             .execute(&mut *writer.open(&self.id)?)
             .await?;
 
+        let step = match self.open_step(writer.open(&self.id)?).await {
+            Ok(step) => step,
+            Err(error) => {
+                let _ = sqlx::query("ROLLBACK")
+                    .execute(&mut *writer.open(&self.id)?)
+                    .await;
+                return Err(error);
+            }
+        };
+
         let tx = NEXT_TRANSACTION.fetch_add(1, Ordering::Relaxed);
 
         let mut transactions = self.transactions.lock().await;
@@ -257,16 +282,35 @@ impl Database {
             tx,
             Arc::new(Pinned {
                 handle,
+                step,
                 writer: Mutex::new(writer),
             }),
         );
         Ok(tx)
     }
 
-    pub(crate) async fn commit(&self, handle: HandleId, tx: TxId) -> Result<()> {
+    async fn open_step(&self, connection: &mut SqliteConnection) -> Result<Option<i64>> {
+        if !self.teller.has_history {
+            return Ok(None);
+        }
+        Steps(connection).open().await.map(Some)
+    }
+
+    /// The step the transaction makes, for the app to name it by.
+    pub(crate) async fn step_of(&self, handle: HandleId, tx: TxId) -> Result<Option<i64>> {
+        Ok(self.pinned(handle, tx).await?.step)
+    }
+
+    /// Where the history stands after it.
+    pub(crate) async fn commit(&self, handle: HandleId, tx: TxId) -> Result<Option<Position>> {
         tracing::debug!(database = %self.id, handle, tx, "commit");
         let pinned = self.take(handle, tx).await?;
-        Self::finish(&pinned, "COMMIT", &self.id).await
+        Self::finish(&pinned, "COMMIT", &self.id).await?;
+        let mut writer = pinned.writer.lock().await;
+        Ok(match writer.connection.as_mut() {
+            Some(connection) => self.teller.position(connection).await,
+            None => None,
+        })
     }
 
     pub(crate) async fn rollback(&self, handle: HandleId, tx: TxId) -> Result<()> {
@@ -348,17 +392,31 @@ impl Database {
 
     pub(crate) async fn acquire_writer(&self) -> Result<OwnedMutexGuard<Writer>> {
         let wait = self.config.writer_wait_duration();
-        let writer = timeout(wait, self.writer.clone().lock_owned())
+        let mut writer = timeout(wait, self.writer.clone().lock_owned())
             .await
             .map_err(|_| Error::WriterBusy {
                 database: self.id.clone(),
                 waited_ms: wait.as_millis() as u64,
             })?;
 
-        if writer.connection.is_none() {
-            return Err(Error::Closed(self.id.clone()));
-        }
+        self.teller.begin(writer.open(&self.id)?).await?;
         Ok(writer)
+    }
+
+    /// The writer for Rust code, whose writes the open pages are told of.
+    pub(crate) async fn hold_writer(&self) -> Result<HeldWriter> {
+        let mut writer = self.acquire_writer().await?;
+        let has_pages = !self
+            .live
+            .lock()
+            .expect("no handle is attached while panicking")
+            .is_empty();
+        let is_heard = has_pages && self.teller.listen(writer.open(&self.id)?).await;
+        Ok(HeldWriter::new(writer, self.teller.clone(), is_heard))
+    }
+
+    pub(crate) fn teller(&self) -> &Teller {
+        &self.teller
     }
 
     async fn pinned(&self, handle: HandleId, tx: TxId) -> Result<Arc<Pinned>> {
@@ -437,6 +495,7 @@ impl Database {
             rows,
             rows_affected: 0,
             transaction_ended: false,
+            position: None,
             waited_ms: 0.0,
             ran_ms: 0.0,
             plugin_ms: 0.0,
@@ -499,6 +558,7 @@ impl Database {
             rows: Vec::new(),
             rows_affected: 0,
             transaction_ended: false,
+            position: None,
             waited_ms: 0.0,
             ran_ms: 0.0,
             plugin_ms: 0.0,
@@ -681,7 +741,7 @@ impl Database {
     }
 
     /// Whether the connection is outside any transaction; None when that cannot be asked.
-    async fn ended(connection: &mut SqliteConnection) -> Option<bool> {
+    pub(crate) async fn ended(connection: &mut SqliteConnection) -> Option<bool> {
         let mut handle = connection.lock_handle().await.ok()?;
         // SAFETY: the handle is locked, so the connection's worker is not using it meanwhile.
         let autocommit =
@@ -794,16 +854,16 @@ impl DerefMut for Reader<'_> {
     }
 }
 
-/// Exclusive use of the writer connection; every write and transaction waits until it drops.
-pub struct WriterGuard(OwnedMutexGuard<Writer>);
+/// Exclusive use of the writer connection; every write and transaction waits until it drops. What
+/// it wrote is one step of the history, and a transaction it leaves open is rolled back.
+pub struct WriterGuard(HeldWriter);
 
 impl Deref for WriterGuard {
     type Target = SqliteConnection;
 
     fn deref(&self) -> &SqliteConnection {
         self.0
-            .connection
-            .as_ref()
+            .connection()
             .expect("a guard is only made for an open connection")
     }
 }
@@ -811,8 +871,7 @@ impl Deref for WriterGuard {
 impl DerefMut for WriterGuard {
     fn deref_mut(&mut self) -> &mut SqliteConnection {
         self.0
-            .connection
-            .as_mut()
+            .connection_mut()
             .expect("a guard is only made for an open connection")
     }
 }

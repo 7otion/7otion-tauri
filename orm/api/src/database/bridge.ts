@@ -1,18 +1,27 @@
 import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 
 import { DatabaseError, OrmError, type ErrorCode } from '../errors';
-import type {
-	Row,
-	Statement,
-	StatementResult,
-	StoredValue,
-	Value,
-} from './statement';
+import type { Step } from '../history/types';
+import {
+	decodeWire,
+	encodeBytes,
+	type Destination,
+	type Direction,
+	type Keep,
+	type Position,
+	type Wire,
+	type WireDifference,
+	type WireMoved,
+	type WireNotice,
+	type WireRelations,
+} from '../history/wire';
+import type { Row, Statement, StatementResult, Value } from './statement';
 
 const PLUGIN = 'plugin:7otion-sqlite';
 
-/** Bytes per `String.fromCharCode` call, under every engine's argument limit. */
-const BASE64_CHUNK = 0x8000;
+/** The crate's event for rows written by anyone but the page it reaches. */
+const WRITTEN = '7otion-sqlite://written';
 
 /** `protocol` is this file's own, for an answer it cannot read. */
 const CODES: ReadonlySet<string> = new Set<ErrorCode>([
@@ -27,7 +36,18 @@ const CODES: ReadonlySet<string> = new Set<ErrorCode>([
 	'unknown',
 ]);
 
-type Command = 'load' | 'run' | 'begin' | 'commit' | 'rollback' | 'close';
+type Command =
+	| 'load'
+	| 'run'
+	| 'begin'
+	| 'commit'
+	| 'rollback'
+	| 'close'
+	| 'travel'
+	| 'repeat'
+	| 'compare'
+	| 'changes'
+	| 'steps';
 
 export interface BridgeOptions {
 	/** The migration set the file runs when it opens, by the name the plugin registered it under. */
@@ -42,26 +62,43 @@ export interface BridgeOptions {
 	readers?: number;
 }
 
-type Wire = null | boolean | number | string | { blob: string };
-
 interface WireAnswer {
 	columns: string[];
 	rows: Wire[][];
 	rowsAffected: number;
 	transactionEnded: boolean;
+	/** Absent inside a transaction, and for a file that keeps no history. */
+	position?: Position;
 	waitedMs: number;
 	ranMs: number;
 	pluginMs: number;
 }
 
+interface Loaded {
+	handle: number;
+	path: string;
+	recorded: string[];
+	position: Position | null;
+}
+
 export class Bridge {
 	private constructor(
-		private readonly handle: number,
+		readonly handle: number,
 		readonly path: string,
+		/** The tables the file keeps the changes of. */
+		readonly recorded: ReadonlySet<string>,
+		private readonly stand: (position: Position | null) => void,
 	) {}
 
-	/** Without options it attaches to whatever the file was opened with; options must match that exactly. */
-	static async load(path: string, options: BridgeOptions): Promise<Bridge> {
+	/**
+	 * Without options it attaches to whatever the file was opened with; options must match that
+	 * exactly. `stand` is told where the file's history stands, now and after every statement.
+	 */
+	static async load(
+		path: string,
+		options: BridgeOptions,
+		stand: (position: Position | null) => void,
+	): Promise<Bridge> {
 		if (options.key !== undefined) {
 			console.warn(
 				'[orm] An encryption key passed from JavaScript crosses IPC and stays in webview ' +
@@ -69,15 +106,40 @@ export class Bridge {
 			);
 		}
 
-		const loaded = await Bridge.call<{ handle: number; path: string }>(
-			'load',
-			{
-				path,
-				migrations: options.migrations ?? null,
-				config: Bridge.config(options),
-			},
+		const loaded = await Bridge.call<Loaded>('load', {
+			path,
+			migrations: options.migrations ?? null,
+			config: Bridge.config(options),
+		});
+		stand(loaded.position);
+		return new Bridge(
+			loaded.handle,
+			loaded.path,
+			new Set(loaded.recorded),
+			stand,
 		);
-		return new Bridge(loaded.handle, loaded.path);
+	}
+
+	/**
+	 * Hears of the writes others make, to any database, until the function it answers is called.
+	 * Without the permission to listen, they show at the next read.
+	 */
+	static async listen(
+		hear: (notice: WireNotice) => void,
+	): Promise<() => void> {
+		try {
+			const stop = await listen<WireNotice>(WRITTEN, ({ payload }) =>
+				hear(payload),
+			);
+			return () => void stop();
+		} catch (error) {
+			console.warn(
+				'[orm] Rows written by Rust will not show by themselves: the page may not listen to ' +
+					"events. Add 'core:event:default' to its capability.",
+				error,
+			);
+			return () => {};
+		}
 	}
 
 	async send(
@@ -90,6 +152,7 @@ export class Bridge {
 			params: statement.params.map(Bridge.encode),
 			tx,
 		});
+		this.stand(answer.position ?? null);
 		return {
 			rows: Bridge.rows(answer),
 			affected: answer.rowsAffected,
@@ -102,15 +165,18 @@ export class Bridge {
 		};
 	}
 
-	async begin(): Promise<number> {
-		const { tx } = await Bridge.call<{ tx: number }>('begin', {
-			handle: this.handle,
-		});
-		return tx;
+	/** The transaction, and the step it makes once it changes a recorded row. */
+	begin(): Promise<{ tx: number; step: number | null }> {
+		return Bridge.call('begin', { handle: this.handle });
 	}
 
-	async commit(tx: number): Promise<void> {
-		await Bridge.call('commit', { handle: this.handle, tx });
+	/** Where the history stands after it. */
+	async commit(tx: number): Promise<Position | null> {
+		const { position } = await Bridge.call<{ position: Position | null }>(
+			'commit',
+			{ handle: this.handle, tx },
+		);
+		return position;
 	}
 
 	async rollback(tx: number): Promise<void> {
@@ -119,6 +185,46 @@ export class Bridge {
 
 	async close(): Promise<void> {
 		await Bridge.call('close', { handle: this.handle });
+	}
+
+	travel(
+		to: Destination,
+		relations: WireRelations,
+		leavesOut: boolean,
+	): Promise<WireMoved> {
+		return Bridge.call('travel', {
+			handle: this.handle,
+			to,
+			relations,
+			leavesOut,
+		});
+	}
+
+	repeat(
+		step: number,
+		direction: Direction,
+		relations: WireRelations,
+		choices: Readonly<Record<string, Keep>>,
+	): Promise<WireMoved> {
+		return Bridge.call('repeat', {
+			handle: this.handle,
+			step,
+			direction,
+			relations,
+			choices,
+		});
+	}
+
+	compare(from: number, to: number): Promise<WireDifference[]> {
+		return Bridge.call('compare', { handle: this.handle, from, to });
+	}
+
+	changes(step: number): Promise<WireDifference[]> {
+		return Bridge.call('changes', { handle: this.handle, step });
+	}
+
+	steps(): Promise<Step[]> {
+		return Bridge.call('steps', { handle: this.handle });
 	}
 
 	private static async call<T>(
@@ -175,15 +281,7 @@ export class Bridge {
 	}
 
 	private static encode(value: Value): Wire {
-		if (value instanceof Uint8Array) {
-			let binary = '';
-			for (let at = 0; at < value.length; at += BASE64_CHUNK) {
-				binary += String.fromCharCode(
-					...value.subarray(at, at + BASE64_CHUNK),
-				);
-			}
-			return { blob: btoa(binary) };
-		}
+		if (value instanceof Uint8Array) return encodeBytes(value);
 
 		// JSON writes these as null, which would store NULL without a word.
 		if (typeof value === 'number' && !Number.isFinite(value)) {
@@ -206,18 +304,6 @@ export class Bridge {
 		);
 	}
 
-	private static decode(value: Wire): StoredValue {
-		if (typeof value === 'object' && value !== null) {
-			const binary = atob(value.blob);
-			const bytes = new Uint8Array(binary.length);
-			for (let at = 0; at < binary.length; at++) {
-				bytes[at] = binary.charCodeAt(at);
-			}
-			return bytes;
-		}
-		return typeof value === 'boolean' ? Number(value) : value;
-	}
-
 	/** On a column name shared by two result columns, the later one wins. */
 	private static rows({ columns, rows }: WireAnswer): Row[] {
 		return rows.map(values => {
@@ -231,7 +317,7 @@ export class Bridge {
 
 			const row: Row = {};
 			columns.forEach((column, index) => {
-				const value = Bridge.decode(values[index]!);
+				const value = decodeWire(values[index]!);
 				if (column !== '__proto__') {
 					row[column] = value;
 					return;

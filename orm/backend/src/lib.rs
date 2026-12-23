@@ -6,6 +6,8 @@ mod config;
 mod database;
 mod databases;
 mod error;
+mod held_writer;
+mod history;
 mod key;
 pub mod migrate;
 pub mod model;
@@ -27,14 +29,18 @@ pub use key::Key;
 
 use tauri::plugin::TauriPlugin;
 use tauri::webview::PageLoadEvent;
-use tauri::{AppHandle, Listener, Manager, RunEvent, Runtime, WindowEvent};
+use tauri::{AppHandle, Emitter, Listener, Manager, RunEvent, Runtime, WindowEvent};
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
+use history::Notice;
 use migrate::Migrations;
 
 pub(crate) const CLIENT_HEADER: &str = "x-7otion-client";
 const CLIENT_CLOSED: &str = "7otion-ipc://client-closed";
+/// Tells the open pages which rows were written by anyone but themselves.
+const WRITTEN: &str = "7otion-sqlite://written";
 
 pub fn init<R: Runtime>() -> TauriPlugin<R> {
     Builder::new().build()
@@ -73,9 +79,23 @@ impl Builder {
                 commands::commit::commit,
                 commands::rollback::rollback,
                 commands::close::close,
+                commands::travel::travel,
+                commands::repeat::repeat,
+                commands::compare::compare,
+                commands::changes::changes,
+                commands::steps::steps,
             ])
             .setup(move |app, _api| {
-                app.manage(Databases::new(app.path().app_data_dir().ok(), migrations));
+                let teller = app.clone();
+                let notify = move |notice: Notice| {
+                    if let Err(error) = teller.emit(WRITTEN, notice) {
+                        tracing::error!(%error, "telling the open pages of a write failed");
+                    }
+                };
+                app.manage(
+                    Databases::new(app.path().app_data_dir().ok(), migrations)
+                        .notifying(Arc::new(notify)),
+                );
                 let handle = app.clone();
                 app.listen(CLIENT_CLOSED, move |event| {
                     let Ok(client) = serde_json::from_str::<String>(event.payload()) else {

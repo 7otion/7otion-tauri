@@ -7,6 +7,7 @@ use tokio::sync::Mutex;
 use crate::config::DatabaseConfig;
 use crate::database::{Database, TxId};
 use crate::error::{Error, Result};
+use crate::history::Notify;
 use crate::migrate::Migrations;
 
 /// Identifies one JavaScript `load` of a database.
@@ -16,6 +17,7 @@ pub(crate) type HandleId = u64;
 pub struct Databases {
     data_directory: Option<PathBuf>,
     migrations: HashMap<String, Migrations>,
+    notify: Option<Notify>,
     registry: Mutex<Registry>,
 }
 
@@ -47,12 +49,19 @@ impl Databases {
         Self {
             data_directory,
             migrations,
+            notify: None,
             registry: Mutex::new(Registry {
                 databases: HashMap::new(),
                 handles: HashMap::new(),
                 next_handle: 1,
             }),
         }
+    }
+
+    /// Has `notify` told of every write a page did not make itself.
+    pub(crate) fn notifying(mut self, notify: Notify) -> Self {
+        self.notify = Some(notify);
+        self
     }
 
     /// Opens `path`, running the named migrations, or attaches to its open connections, and keeps
@@ -240,8 +249,14 @@ impl Databases {
                 ),
                 None => None,
             };
-            let database =
-                Database::open(id.clone(), &path, config.unwrap_or_default(), set).await?;
+            let database = Database::open(
+                id.clone(),
+                &path,
+                config.unwrap_or_default(),
+                set,
+                self.notify.clone(),
+            )
+            .await?;
             tracing::info!(database = %id, "opened");
             registry.databases.insert(
                 id.clone(),

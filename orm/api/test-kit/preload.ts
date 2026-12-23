@@ -4,6 +4,7 @@ import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
 
 import { crate } from './crate';
+import { CrateProcess } from './crate-process';
 import './storage';
 
 /** Where the run started: the app's root, whose copies of the shared packages every module is given. */
@@ -149,11 +150,33 @@ const mocks = (await import(
 	fromRoot('@tauri-apps/api/mocks')
 )) as typeof import('@tauri-apps/api/mocks');
 mocks.mockIPC(routed, { shouldMockEvents: true });
+// The mock forgets a listener by `id`, and Tauri names it `eventId`: it would be called on for ever.
+const internals = (
+	globalThis as unknown as {
+		__TAURI_INTERNALS__: {
+			invoke(command: string, args?: object): Promise<unknown>;
+		};
+	}
+).__TAURI_INTERNALS__;
+const mocked = internals.invoke;
+internals.invoke = (command, args) =>
+	mocked(
+		command,
+		command === 'plugin:event|unlisten'
+			? { ...args, id: (args as { eventId: number }).eventId }
+			: args,
+	);
 mocks.mockWindows('main');
 mocks.mockConvertFileSrc(
 	process.platform === 'win32' ? 'windows' : process.platform,
 );
 Object.assign(globalThis, { isTauri: true });
+
+// The webview would carry the crate's events to the page.
+const { emit } = (await import(
+	fromRoot('@tauri-apps/api/event')
+)) as typeof import('@tauri-apps/api/event');
+CrateProcess.hear = (event, payload) => void emit(event, payload);
 
 /**
  * Gives the app's code and the library's `exports` in place of the same names `specifier`

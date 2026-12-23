@@ -101,7 +101,8 @@ preload takes the app's packages from the directory `bun test` runs in. It:
 - loads `@tauri-apps/api` as it is, every module and export, over Tauri's own
   mocks: `invoke` sends a command of the SQLite plugin to the harness and any
   other to `crate.answer` when the app set one, else to the harness as well;
-  `emit` reaches `listen` within the run; `getCurrentWindow()` is the window
+  `emit` reaches `listen` within the run, and so does what the crate tells of rows
+  Rust writes; `getCurrentWindow()` is the window
   `main`; `convertFileSrc` gives the address the platform's webview would
   (`http://asset.localhost/…` on Windows); `isTauri()` is true;
 - compiles `.svelte.ts` files with runes, as the app's Vite plugin does;

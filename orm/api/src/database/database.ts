@@ -3,7 +3,10 @@ import {
 	DatabaseError,
 	OrmError,
 	QueryError,
+	Unawaited,
 } from '../errors';
+import { History } from '../history/history';
+import type { WireNotice } from '../history/wire';
 import { DraftReaders } from '../model/draft-readers';
 import { Bridge, type BridgeOptions } from './bridge';
 import { Clock } from './clock';
@@ -25,6 +28,7 @@ export interface DatabaseOptions extends BridgeOptions {
 
 type CheckBeforeUse = (
 	send: (statement: Statement) => Promise<StatementResult>,
+	recorded: ReadonlySet<string>,
 ) => Promise<void>;
 
 const FORGOTTEN_HANDLE =
@@ -38,6 +42,8 @@ export class Database {
 	private readonly options: BridgeOptions;
 	readonly path: string;
 	readonly namespace: string;
+	/** The steps its recorded tables went through: undo, redo, and back to any of them. */
+	readonly history = new History(this);
 	private readonly logger = new StatementLogger();
 	private readonly leaving: (() => void)[] = [];
 
@@ -46,6 +52,7 @@ export class Database {
 	private openTransactions = 0;
 	private check: CheckBeforeUse | null = null;
 	private checking: Promise<void> | null = null;
+	private unlisten: (() => void) | null = null;
 
 	constructor(options: DatabaseOptions) {
 		const { path, loggerEnabled, namespace, ...bridge } = options;
@@ -90,6 +97,15 @@ export class Database {
 
 	async $ready(): Promise<void> {
 		await this.bridge();
+	}
+
+	/** @internal Runs a command of the history, logged by `name` as a statement is. */
+	$ask<T>(name: string, call: (bridge: Bridge) => Promise<T>): Promise<T> {
+		// An edit nobody shows is kept while the rows under it change, as beside any write.
+		return DraftReaders.writing(async () => {
+			const bridge = await this.bridge();
+			return this.attempt(new Statement(name), null, () => call(bridge));
+		});
 	}
 
 	get loggerEnabled(): boolean {
@@ -160,12 +176,17 @@ export class Database {
 
 		const bridge = await this.bridge();
 
+		let step: number | null = null;
 		const id = await this.attempt(
 			new Statement('BEGIN IMMEDIATE'),
 			null,
-			() => bridge.begin(),
+			async () => {
+				const begun = await bridge.begin();
+				step = begun.step;
+				return begun.tx;
+			},
 		);
-		const tx = new Transaction(this, id);
+		const tx = new Transaction(this, id, step);
 
 		let result: T;
 		let committing = false;
@@ -179,9 +200,10 @@ export class Database {
 			tx.assertIntact();
 
 			committing = true;
-			await this.attempt(new Statement('COMMIT'), id, () =>
-				bridge.commit(id),
-			);
+			await this.attempt(new Statement('COMMIT'), id, async () => {
+				const position = await bridge.commit(id);
+				tx.notify(() => this.history.$stand(position));
+			});
 			tx.settledAt = Clock.tick();
 		} catch (error) {
 			// A failed COMMIT, and a transaction SQLite ended, are already rolled back.
@@ -218,6 +240,8 @@ export class Database {
 			failed = true;
 		}
 
+		this.unlisten?.();
+		this.unlisten = null;
 		const connection = this.connection;
 		this.connection = null;
 		try {
@@ -295,10 +319,12 @@ export class Database {
 		if (!this.checking) {
 			const loaded = this.loaded();
 			const checking = loaded.then(bridge =>
-				check(statement =>
-					this.attempt(statement, null, () =>
-						bridge.send(statement, null),
-					),
+				check(
+					statement =>
+						this.attempt(statement, null, () =>
+							bridge.send(statement, null),
+						),
+					bridge.recorded,
 				),
 			);
 			this.checking = checking;
@@ -328,14 +354,51 @@ export class Database {
 		}
 
 		if (!this.connection) {
-			const connection = Bridge.load(this.path, this.options).catch(
-				error => {
-					if (this.connection === connection) this.connection = null;
-					throw error;
-				},
-			);
+			const connection = this.open().catch(error => {
+				if (this.connection === connection) this.connection = null;
+				throw error;
+			});
 			this.connection = connection;
 		}
 		return this.connection;
+	}
+
+	/** Listens before the file is open, so no write made elsewhere falls in between. */
+	private async open(): Promise<Bridge> {
+		let bridge: Bridge | null = null;
+		const early: WireNotice[] = [];
+		const unlisten = await Bridge.listen(notice => {
+			if (bridge) this.hear(notice, bridge);
+			else early.push(notice);
+		});
+		try {
+			bridge = await Bridge.load(this.path, this.options, position =>
+				this.history.$stand(position),
+			);
+		} catch (error) {
+			unlisten();
+			throw error;
+		}
+		if (this.closed) unlisten();
+		else this.unlisten = unlisten;
+		for (const notice of early) this.hear(notice, bridge);
+		return bridge;
+	}
+
+	private hear(notice: WireNotice, bridge: Bridge): void {
+		if (
+			this.closed ||
+			notice.database !== bridge.path ||
+			notice.by === bridge.handle
+		)
+			return;
+		this.history.$show(notice.rows, notice.position).then(
+			failures => {
+				for (const { error } of failures) Unawaited.report(error);
+			},
+			error => {
+				if (!this.closed) Unawaited.report(error);
+			},
+		);
 	}
 }

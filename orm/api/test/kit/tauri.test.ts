@@ -1,6 +1,6 @@
 /** What an app's code finds in `@tauri-apps/api` under the kit's preload: Tauri's modules whole, over the harness. */
 
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { Channel, convertFileSrc, invoke, isTauri } from '@tauri-apps/api/core';
 import * as dpi from '@tauri-apps/api/dpi';
 import { emit, listen } from '@tauri-apps/api/event';
@@ -57,6 +57,18 @@ describe('Tauri’s modules in a test', () => {
 		await stop();
 
 		expect(heard).toEqual([1]);
+	});
+
+	test('a listener that stopped is forgotten', async () => {
+		const warned = spyOn(console, 'warn').mockImplementation(() => {});
+		try {
+			const stop = await listen('ticked', () => {});
+			await stop();
+			await emit('ticked', 1);
+			expect(warned).not.toHaveBeenCalled();
+		} finally {
+			warned.mockRestore();
+		}
 	});
 
 	test('an export replaced in the preload is what the app’s code reads, the others kept', async () => {

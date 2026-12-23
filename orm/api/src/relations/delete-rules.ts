@@ -6,6 +6,7 @@ import {
 } from '../database/statement';
 import type { Transaction } from '../database/transaction';
 import { OrmError } from '../errors';
+import type { WirePointer, WireRelations } from '../history/wire';
 import type { Model } from '../model/model';
 import type { ModelClass } from '../model/types';
 import type { ModelQuery } from '../query/model-query';
@@ -60,6 +61,83 @@ export class DeleteRules {
 
 	static register(modelClass: ModelClass<any>): void {
 		DeleteRules.classes.push(modelClass);
+	}
+
+	/** The models that define `table`, in the order they were loaded. */
+	static classesOver(table: string): ModelClass<any>[] {
+		return DeleteRules.classes.filter(
+			modelClass =>
+				!modelClass.table.isView &&
+				DeleteRules.lower(modelClass.table.name) ===
+					DeleteRules.lower(table),
+		);
+	}
+
+	/** Every rule between the tables of `database`, and the columns its models stamp. */
+	static relations(database: Database): WireRelations {
+		const present = DeleteRules.present.get(database);
+		const pointers = new Map<string, WirePointer>();
+		const stamps: Record<string, string[]> = {};
+		for (const parentClass of DeleteRules.classes) {
+			const { table } = parentClass;
+			if (
+				table.isView ||
+				(present && !present.has(DeleteRules.lower(table.name)))
+			)
+				continue;
+			const stamp = table.timestamps.columns?.updatedAt;
+			if (stamp) stamps[table.name] = [stamp];
+			for (const rule of DeleteRules.pointingAt(parentClass, database)) {
+				const pointer = DeleteRules.pointer(rule, parentClass);
+				// Two models of one table declare it twice.
+				pointers.set(JSON.stringify(pointer), pointer);
+			}
+		}
+		return { pointers: [...pointers.values()], stamps };
+	}
+
+	private static pointer(
+		rule: DeleteRule,
+		parentClass: ModelClass<any>,
+	): WirePointer {
+		return {
+			child: rule.childClass.table.name,
+			columns: rule.columns,
+			parent: parentClass.table.name,
+			parentColumns: rule.parentColumns,
+			emptied: rule.emptied,
+			kind:
+				rule.typeColumn === null
+					? null
+					: [rule.typeColumn, String(rule.typeValue)],
+			onDelete: rule.onDelete,
+		};
+	}
+
+	/** Refuses a delete that would take rows undo could not bring back. */
+	private static checkRecorded(
+		database: Database,
+		recorded: ReadonlySet<string>,
+	): void {
+		if (recorded.size === 0) return;
+		const names = new Set([...recorded].map(DeleteRules.lower));
+		const lost = DeleteRules.relations(database).pointers.filter(
+			({ child, parent, onDelete }) =>
+				onDelete === 'cascade' &&
+				names.has(DeleteRules.lower(parent)) &&
+				!names.has(DeleteRules.lower(child)),
+		);
+		if (lost.length === 0) return;
+		throw new OrmError(
+			'[orm] Deleting a recorded row would delete rows undo cannot bring back:\n' +
+				lost
+					.map(
+						({ child, columns, parent }) =>
+							`  ${child}.${columns.join(', ')} cascades from ${parent}, and ${child} is not recorded.`,
+					)
+					.join('\n') +
+				'\nMark the table with recorded() in a migration, or give the relation another onDelete.',
+		);
 	}
 
 	static pointingAt(
@@ -137,6 +215,7 @@ export class DeleteRules {
 	static async check(
 		database: Database,
 		send: (statement: Statement) => Promise<StatementResult>,
+		recorded: ReadonlySet<string>,
 	): Promise<void> {
 		const { rows } = await send(SCHEMA);
 		const tables = new Map<string, Map<string, ColumnInfo>>();
@@ -148,7 +227,10 @@ export class DeleteRules {
 			...[...keys.values()].flatMap(key => DeleteRules.unruled(key)),
 			...DeleteRules.unfit(tables),
 		];
-		if (problems.length === 0) return;
+		if (problems.length === 0) {
+			DeleteRules.checkRecorded(database, recorded);
+			return;
+		}
 
 		const places =
 			problems.length === 1 ? 'one place' : `${problems.length} places`;

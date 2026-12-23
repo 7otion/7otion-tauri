@@ -307,6 +307,18 @@
           "markdownDescription": "Denies the begin command without any pre-configured scope."
         },
         {
+          "description": "Enables the changes command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-changes",
+          "markdownDescription": "Enables the changes command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the changes command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-changes",
+          "markdownDescription": "Denies the changes command without any pre-configured scope."
+        },
+        {
           "description": "Enables the close command without any pre-configured scope.",
           "type": "string",
           "const": "allow-close",
@@ -331,6 +343,18 @@
           "markdownDescription": "Denies the commit command without any pre-configured scope."
         },
         {
+          "description": "Enables the compare command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-compare",
+          "markdownDescription": "Enables the compare command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the compare command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-compare",
+          "markdownDescription": "Denies the compare command without any pre-configured scope."
+        },
+        {
           "description": "Enables the load command without any pre-configured scope.",
           "type": "string",
           "const": "allow-load",
@@ -341,6 +365,18 @@
           "type": "string",
           "const": "deny-load",
           "markdownDescription": "Denies the load command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the repeat command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-repeat",
+          "markdownDescription": "Enables the repeat command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the repeat command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-repeat",
+          "markdownDescription": "Denies the repeat command without any pre-configured scope."
         },
         {
           "description": "Enables the rollback command without any pre-configured scope.",
@@ -367,10 +403,34 @@
           "markdownDescription": "Denies the run command without any pre-configured scope."
         },
         {
-          "description": "Allows loading, reading, writing and closing databases, and running transactions.\n#### This default permission set includes:\n\n- `allow-load`\n- `allow-run`\n- `allow-begin`\n- `allow-commit`\n- `allow-rollback`\n- `allow-close`",
+          "description": "Enables the steps command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-steps",
+          "markdownDescription": "Enables the steps command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the steps command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-steps",
+          "markdownDescription": "Denies the steps command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the travel command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-travel",
+          "markdownDescription": "Enables the travel command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the travel command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-travel",
+          "markdownDescription": "Denies the travel command without any pre-configured scope."
+        },
+        {
+          "description": "Allows loading, reading, writing and closing databases, running transactions, and going back and forth in their history.\n#### This default permission set includes:\n\n- `allow-load`\n- `allow-run`\n- `allow-begin`\n- `allow-commit`\n- `allow-rollback`\n- `allow-close`\n- `allow-travel`\n- `allow-repeat`\n- `allow-compare`\n- `allow-changes`\n- `allow-steps`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Allows loading, reading, writing and closing databases, and running transactions.\n#### This default permission set includes:\n\n- `allow-load`\n- `allow-run`\n- `allow-begin`\n- `allow-commit`\n- `allow-rollback`\n- `allow-close`"
+          "markdownDescription": "Allows loading, reading, writing and closing databases, running transactions, and going back and forth in their history.\n#### This default permission set includes:\n\n- `allow-load`\n- `allow-run`\n- `allow-begin`\n- `allow-commit`\n- `allow-rollback`\n- `allow-close`\n- `allow-travel`\n- `allow-repeat`\n- `allow-compare`\n- `allow-changes`\n- `allow-steps`"
         }
       ]
     }

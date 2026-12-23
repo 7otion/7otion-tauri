@@ -1,6 +1,6 @@
 ## Default Permission
 
-Allows loading, reading, writing and closing databases, and running transactions.
+Allows loading, reading, writing and closing databases, running transactions, and going back and forth in their history.
 
 #### This default permission set includes the following:
 
@@ -10,6 +10,11 @@ Allows loading, reading, writing and closing databases, and running transactions
 - `allow-commit`
 - `allow-rollback`
 - `allow-close`
+- `allow-travel`
+- `allow-repeat`
+- `allow-compare`
+- `allow-changes`
+- `allow-steps`
 
 ## Permission Table
 
@@ -42,6 +47,32 @@ Enables the begin command without any pre-configured scope.
 <td>
 
 Denies the begin command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`7otion-sqlite:allow-changes`
+
+</td>
+<td>
+
+Enables the changes command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`7otion-sqlite:deny-changes`
+
+</td>
+<td>
+
+Denies the changes command without any pre-configured scope.
 
 </td>
 </tr>
@@ -101,6 +132,32 @@ Denies the commit command without any pre-configured scope.
 <tr>
 <td>
 
+`7otion-sqlite:allow-compare`
+
+</td>
+<td>
+
+Enables the compare command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`7otion-sqlite:deny-compare`
+
+</td>
+<td>
+
+Denies the compare command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `7otion-sqlite:allow-load`
 
 </td>
@@ -120,6 +177,32 @@ Enables the load command without any pre-configured scope.
 <td>
 
 Denies the load command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`7otion-sqlite:allow-repeat`
+
+</td>
+<td>
+
+Enables the repeat command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`7otion-sqlite:deny-repeat`
+
+</td>
+<td>
+
+Denies the repeat command without any pre-configured scope.
 
 </td>
 </tr>
@@ -172,6 +255,58 @@ Enables the run command without any pre-configured scope.
 <td>
 
 Denies the run command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`7otion-sqlite:allow-steps`
+
+</td>
+<td>
+
+Enables the steps command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`7otion-sqlite:deny-steps`
+
+</td>
+<td>
+
+Denies the steps command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`7otion-sqlite:allow-travel`
+
+</td>
+<td>
+
+Enables the travel command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`7otion-sqlite:deny-travel`
+
+</td>
+<td>
+
+Denies the travel command without any pre-configured scope.
 
 </td>
 </tr>
