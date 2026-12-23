@@ -354,6 +354,44 @@ fn a_write_whose_row_the_model_cannot_hold_is_taken_back() {
 }
 
 #[test]
+fn a_list_longer_than_sqlite_takes_params_is_one_statement() {
+    const EXTREMES: [&str; 5] = ["it's \"x\"", "\u{0}", "a\u{0}b", "\u{1f600}\\", ""];
+
+    let directory = TempDirectory::new("long-list");
+    run(async {
+        let db = database(&directory).await;
+        db.execute(
+            "WITH RECURSIVE numbers (number) AS ( \
+                 SELECT 1 UNION ALL SELECT number + 1 FROM numbers WHERE number < 40000) \
+             INSERT INTO variables (ref) SELECT 'v' || number FROM numbers",
+            Vec::new(),
+        )
+        .await
+        .unwrap();
+        for extreme in EXTREMES {
+            Variable::create(&*db, crate::values! { r#ref: extreme })
+                .await
+                .unwrap();
+        }
+        db.execute(
+            "INSERT INTO saves VALUES (9223372036854775807, NULL, 'auto', 0, '{}', 0, 0)",
+            Vec::new(),
+        )
+        .await
+        .unwrap();
+
+        let ids = (0..40_000).chain([i64::MAX]);
+        let saves = Save::query().where_in("id", ids).count(&*db).await.unwrap();
+        assert_eq!(saves, 1);
+        let refs = std::iter::repeat_n("other", 2000).chain(EXTREMES);
+        let found = Variable::query().where_in("ref", refs).count(&*db).await;
+        assert_eq!(found.unwrap(), 5);
+        let all = Variable::query().all(&*db).await.unwrap();
+        assert_eq!(Variable::delete_many(&*db, &all).await.unwrap(), 40_005);
+    });
+}
+
+#[test]
 fn an_unknown_column_is_refused() {
     let directory = TempDirectory::new("unknown");
     run(async {
