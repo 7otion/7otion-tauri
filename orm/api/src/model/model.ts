@@ -711,7 +711,7 @@ abstract class BaseModel {
 		return WriteLifecycle.around(
 			modelClass,
 			'created',
-			{ tx, oneStatement: true },
+			{ tx, models: [this], oneStatement: true },
 			async lifecycle => {
 				try {
 					// A save that did not wait is inserted by the first one by now.

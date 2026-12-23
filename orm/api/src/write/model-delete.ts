@@ -47,6 +47,7 @@ export class ModelDelete<M extends Model> {
 			'deleted',
 			{
 				tx,
+				models,
 				oneStatement: () =>
 					this.rules().length === 0 &&
 					this.keyChunks(models).length === 1,

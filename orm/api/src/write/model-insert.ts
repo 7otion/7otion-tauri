@@ -61,7 +61,11 @@ export class ModelInsert<M extends Model> {
 			WriteLifecycle.around(
 				this.modelClass,
 				'created',
-				{ tx, oneStatement: () => this.statements(sent) === 1 },
+				{
+					tx,
+					models: sent,
+					oneStatement: () => this.statements(sent) === 1,
+				},
 				async lifecycle => result(await this.within(lifecycle, sent)),
 			),
 		);

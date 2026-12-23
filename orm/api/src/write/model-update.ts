@@ -1,7 +1,6 @@
 import type { Row, Value } from '../database/statement';
 import type { Transaction } from '../database/transaction';
 import { OrmError } from '../errors';
-import { UPDATE_VERBS } from '../events/events';
 import { Drafts } from '../model/draft';
 import { DraftReaders } from '../model/draft-readers';
 import type { Flight } from '../model/flights';
@@ -98,7 +97,11 @@ export class ModelUpdate<M extends Model> {
 					'updated',
 					// One row, not one statement: an UPDATE of two rows may write one and find the other
 					// missing, and the written one must then be rolled back, which needs a transaction.
-					{ tx, oneStatement: changed.length === 1 },
+					{
+						tx,
+						models: changed,
+						oneStatement: changed.length === 1,
+					},
 					async lifecycle =>
 						result(await this.within(lifecycle, changed)),
 				),
@@ -143,11 +146,7 @@ export class ModelUpdate<M extends Model> {
 		for (const { model, sent } of rows)
 			model.$attributes.carry(this.flights.get(model)!, sent);
 
-		const { missing, computed } = await this.send(
-			rows,
-			stamp,
-			lifecycle.tx,
-		);
+		const { missing, computed } = await this.send(rows, stamp, lifecycle);
 		lifecycle.answered();
 		if (missing.length > 0) throw this.missingError(missing, rows.length);
 
@@ -327,7 +326,7 @@ export class ModelUpdate<M extends Model> {
 	private async send(
 		rows: readonly PlannedRow<M>[],
 		stamp: Record<string, unknown>,
-		tx: Transaction | undefined,
+		{ tx, hadBeforeHandler }: WriteLifecycle<M>,
 	): Promise<{ missing: M[]; computed: Map<M, Record<string, unknown>> }> {
 		const { table, database } = this.modelClass;
 		const stamped = table.encode(stamp);
@@ -373,7 +372,7 @@ export class ModelUpdate<M extends Model> {
 		// Past a `:before` handler, which may have changed what it matches, the rows go by their keys.
 		if (
 			matching &&
-			!this.modelClass.$events.has(UPDATE_VERBS, ['before']) &&
+			!hadBeforeHandler &&
 			rows.every(({ rekeyed, edited }) => !rekeyed && !edited)
 		) {
 			const answer = await database.run(

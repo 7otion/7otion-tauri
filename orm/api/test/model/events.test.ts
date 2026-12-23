@@ -513,6 +513,24 @@ describe('model events', () => {
 		expect(await User.query().count()).toBe(0);
 	});
 
+	test('a handler registered or removed by another one of the same write counts from the next write', async () => {
+		await orm.open();
+		const seen: string[] = [];
+		User.registerEvent('save:before', () => {
+			log(seen, 'create:before');
+			log(seen, 'save:after');
+			User.registerEvent('create:after', null);
+		});
+		log(seen, 'create:after');
+
+		await User.create({ name: 'Ann' });
+		expect(seen).toEqual(['create:after']);
+
+		seen.length = 0;
+		await User.create({ name: 'Bob' });
+		expect(seen).toEqual(['create:before', 'save:after']);
+	});
+
 	test('a handler registered while a write runs leaves that write alone, and its :committed handler still runs', async () => {
 		await orm.open();
 		const seen: string[] = [];
