@@ -567,6 +567,20 @@ describe('onDelete', () => {
 		expect([child.exists, leaf.exists]).toEqual([false, false]);
 	});
 
+	test('a chain deeper than savepoints nest cascades to its end', async () => {
+		await open();
+		const chain = Array.from({ length: 50 }, (_, index) => ({
+			id: index + 1,
+			parent_id: index || null,
+			name: `level ${index}`,
+		}));
+		const [root] = await Category.createMany(chain);
+
+		await root!.delete();
+
+		expect(await Category.query().count()).toBe(0);
+	});
+
 	test("inside the app's transaction, a rollback brings every cascaded row back", async () => {
 		await open();
 		const { shelf, books } = await shelfWithBooks();

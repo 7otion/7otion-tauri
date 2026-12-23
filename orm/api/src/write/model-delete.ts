@@ -56,6 +56,17 @@ export class ModelDelete<M extends Model> {
 		);
 	}
 
+	/** Deletes `models` as a part of the delete whose rule takes them along, in that one's savepoint. */
+	private async takeAlong(
+		models: readonly M[],
+		tx: Transaction,
+	): Promise<void> {
+		await this.within(
+			WriteLifecycle.partOf(this.modelClass, 'deleted', tx),
+			models,
+		);
+	}
+
 	private rules(): DeleteRule[] {
 		return DeleteRules.pointingAt(
 			this.modelClass,
@@ -91,7 +102,7 @@ export class ModelDelete<M extends Model> {
 					values: () => emptied,
 				}).write(rows, tx);
 			} else {
-				await new ModelDelete(rule.childClass).write(rows, tx);
+				await new ModelDelete(rule.childClass).takeAlong(rows, tx);
 			}
 		}
 	}
