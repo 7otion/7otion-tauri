@@ -10,14 +10,22 @@ import { LiveRegistry, type Entry, type Live } from '../query/live';
 import type { KeyedRelation } from './keyed-relation';
 import type { EagerConstraint } from './relation';
 
+/** A loaded value of the relation: a list, or a to-one's row. */
+interface Follower extends Live {
+	readonly rows: readonly Model[];
+}
+
 export interface Reach {
+	/** Null when any key may be concerned. */
 	keys: readonly string[] | null;
 	asks: boolean;
+	/** The row, when the key it had is not known: what holds it is concerned too. */
+	leaves?: Model;
 }
 
 interface Place {
 	key: string;
-	ref: WeakRef<Live>;
+	ref: WeakRef<Follower>;
 }
 
 interface Waiting<R> {
@@ -36,7 +44,7 @@ export class LiveRelation<R extends Model> implements Live {
 		WeakMap<KeyedRelation<any>, Held>
 	>();
 
-	private readonly members = new Map<string, Set<WeakRef<Live>>>();
+	private readonly members = new Map<string, Set<WeakRef<Follower>>>();
 	private readonly places = new WeakMap<Live, Place>();
 	private readonly collected = new FinalizationRegistry<Place>(place =>
 		this.drop(place),
@@ -45,6 +53,7 @@ export class LiveRelation<R extends Model> implements Live {
 	readonly also: readonly Decider[];
 	private readonly classes: readonly object[];
 	private readonly bounded: boolean;
+	private readonly shifts: boolean;
 	/** False for rows that are copies, which no write reaches: any write to one asks for them again. */
 	private readonly keyed: boolean;
 	private asking: Map<Model, Waiting<R>[]> | null = null;
@@ -58,6 +67,7 @@ export class LiveRelation<R extends Model> implements Live {
 		this.decidingColumns = relation.decidingColumns(name, constraint);
 		this.also = relation.others(name, constraint);
 		this.bounded = relation.bounded(name, constraint);
+		this.shifts = relation.shifts(name, constraint);
 		this.keyed = relation.keyed(name, constraint);
 		this.classes = [
 			...new Set<object>([
@@ -123,6 +133,7 @@ export class LiveRelation<R extends Model> implements Live {
 	async reconcile(entries: readonly Entry[], write: number): Promise<void> {
 		const reached = new Map<Live, Entry[]>();
 		const asked = new Set<Live>();
+		let holders: Map<Model, Follower[]> | undefined;
 
 		for (const entry of entries) {
 			if (decidedElsewhere(this, entry)) {
@@ -138,11 +149,20 @@ export class LiveRelation<R extends Model> implements Live {
 			const related = entry.model.constructor === this.modelClass;
 			if (related && this.unmoved(entry)) continue;
 
-			const { keys, asks } = this.relation.reach(entry);
-			const lives =
-				keys === null || (related && this.decidingColumns === null)
+			const { keys, asks, leaves } = this.relation.reach(entry);
+			const isAnyones =
+				keys === null ||
+				(related && this.decidingColumns === null) ||
+				(leaves && this.shifts);
+			const lives = new Set(
+				isAnyones
 					? this.everyone()
-					: keys.flatMap(key => this.under(key));
+					: keys.flatMap(key => this.under(key)),
+			);
+			if (leaves && !isAnyones) {
+				holders ??= this.holders();
+				for (const live of holders.get(leaves) ?? []) lives.add(live);
+			}
 			for (const live of lives) {
 				if (asks) {
 					asked.add(live);
@@ -217,7 +237,7 @@ export class LiveRelation<R extends Model> implements Live {
 	}
 
 	private join(
-		live: Live,
+		live: Follower,
 		key: string | null,
 		seen: number | undefined,
 	): () => void {
@@ -251,18 +271,33 @@ export class LiveRelation<R extends Model> implements Live {
 		if (refs.size === 0) this.members.delete(key);
 	}
 
-	private under(key: string): Live[] {
+	private under(key: string): Follower[] {
 		return LiveRelation.alive(this.members.get(key));
 	}
 
-	private everyone(): Live[] {
+	private everyone(): Follower[] {
 		return [...this.members.values()].flatMap(refs =>
 			LiveRelation.alive(refs),
 		);
 	}
 
-	private static alive(refs: ReadonlySet<WeakRef<Live>> | undefined): Live[] {
-		const lives: Live[] = [];
+	/** By each row held, the values that hold it. */
+	private holders(): Map<Model, Follower[]> {
+		const holders = new Map<Model, Follower[]>();
+		for (const live of this.everyone()) {
+			for (const row of live.rows) {
+				const same = holders.get(row);
+				if (same) same.push(live);
+				else holders.set(row, [live]);
+			}
+		}
+		return holders;
+	}
+
+	private static alive(
+		refs: ReadonlySet<WeakRef<Follower>> | undefined,
+	): Follower[] {
+		const lives: Follower[] = [];
 		for (const ref of refs ?? []) {
 			const live = ref.deref();
 			if (live) lives.push(live);

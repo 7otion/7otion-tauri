@@ -138,26 +138,24 @@ export class BelongsToMany<R extends Model, RC = unknown> extends KeyedRelation<
 		}
 
 		const { foreignPivotKey, relatedPivotKey } = this.keys;
-		const changes = entry.changes as Record<
-			string,
-			{ from: unknown } | undefined
-		>;
 		if (
 			entry.kind === 'updated' &&
-			!changes[foreignPivotKey] &&
-			!changes[relatedPivotKey]
+			!(foreignPivotKey in entry.changes) &&
+			!(relatedPivotKey in entry.changes)
 		) {
 			return { keys: [], asks: true };
 		}
 
-		const linked = [entry.model.$attributes.get(foreignPivotKey)];
-		if (entry.kind === 'updated' && changes[foreignPivotKey]) {
-			linked.push(changes[foreignPivotKey].from);
-		}
+		const { now, before } = KeyedRelation.keysIn(entry, [foreignPivotKey]);
+		const linked = [...now, ...before];
+		// Not read, it may link any of them.
+		if (linked.includes(undefined)) return { keys: null, asks: true };
+
+		const column = pivot.table.column(foreignPivotKey);
 		const keys = linked.map(value =>
 			this.parentClass.table.storedSignature(
 				[this.parentKey],
-				[pivot.table.column(foreignPivotKey).encode(value)],
+				[column.encode(value)],
 			),
 		);
 		return {

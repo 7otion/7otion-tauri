@@ -30,6 +30,10 @@ export class LiveLookup<M extends Model> implements Live {
 		return this.held;
 	}
 
+	get rows(): readonly M[] {
+		return this.held ? [this.held] : [];
+	}
+
 	get modelClass(): ModelClass<M> {
 		return this.source.modelClass;
 	}
@@ -50,10 +54,12 @@ export class LiveLookup<M extends Model> implements Live {
 
 		let heldGone = false;
 		let ask = false;
-		const candidates: M[] = [];
+		const candidates = new Set<M>();
 		for (const entry of entries) {
 			const row = entry.model as M;
 			if (entry.kind === 'deleted') {
+				// Created and deleted in the same commit, it is no candidate.
+				candidates.delete(row);
 				if (row === held) heldGone = true;
 				else if (this.source.bounded) ask = true;
 				continue;
@@ -68,22 +74,18 @@ export class LiveLookup<M extends Model> implements Live {
 			}
 			const matches = this.source.matches?.(row);
 			if (matches === undefined) ask = true;
-			else if (matches && row !== held && !candidates.includes(row))
-				candidates.push(row);
-			else if (!matches && row === held) ask = true;
+			else if (matches && row !== held) candidates.add(row);
+			// Deleted before in this commit, it was saved again.
+			else if (matches) heldGone = false;
+			else if (row === held && !heldGone) ask = true;
 		}
-		// A row created and deleted in the same commit is no candidate.
-		const standing = candidates.filter(row => row.$exists);
-		if (
-			(heldGone && !unique) ||
-			(held && !heldGone && standing.length > 0 && !unique)
-		)
-			ask = true;
+		const [candidate] = candidates;
+		if ((heldGone || (held && candidate)) && !unique) ask = true;
 
 		let next: M | null;
 		if (ask) next = (await this.source.fetch())[0] ?? null;
-		else if (heldGone) next = standing[0] ?? null;
-		else if (!held && standing.length > 0) next = standing[0]!;
+		else if (heldGone) next = candidate ?? null;
+		else if (!held && candidate) next = candidate;
 		else return;
 
 		await this.take(next);

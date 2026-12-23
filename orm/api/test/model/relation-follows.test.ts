@@ -195,6 +195,83 @@ describe('a loaded relation follows the database', () => {
 		expect(ann.profile).toBe(made);
 	});
 
+	test('a row deleted and saved again in one transaction stays where it is pointed at', async () => {
+		const db = await open();
+		const post = (await Post.query()
+			.with('author')
+			.where('id', 1)
+			.first())!;
+		const ann = post.author!;
+		await ann.load('profile');
+		const profile = ann.profile!;
+
+		await db.transaction(async tx => {
+			await ann.delete(tx);
+			await ann.save(tx);
+			await profile.delete(tx);
+			await profile.save(tx);
+		});
+
+		expect(post.author).toBe(ann);
+		expect(ann.profile).toBe(profile);
+	});
+
+	test('a row deleted and saved again under another parent leaves the list of the first', async () => {
+		const db = await open();
+		const [ann, bob] = (await User.query()
+			.with('posts')
+			.orderBy('id')
+			.toArray()) as [User, User, User];
+		const post = ann.posts.at(0)!;
+		await post.load('author');
+
+		await db.transaction(async tx => {
+			await post.delete(tx);
+			post.draft().user_id = 2;
+			await post.save(tx);
+		});
+
+		expect(ann.posts.pluck('title')).toEqual(['A2']);
+		expect(bob.posts.pluck('title').sort()).toEqual(['A1', 'B1']);
+		expect(post.author).toBe(bob);
+	});
+
+	test('a row deleted and saved again under another key is no longer pointed at', async () => {
+		const db = await open();
+		const post = (await Post.query()
+			.with('author')
+			.where('id', 1)
+			.first())!;
+		const ann = post.author!;
+
+		await db.transaction(async tx => {
+			await ann.delete(tx);
+			ann.draft().id = 9;
+			await ann.save(tx);
+		});
+
+		expect(post.author).toBeNull();
+	});
+
+	test('a row moved by one read without its foreign key leaves the list it was in', async () => {
+		const db = await open();
+		const [ann, bob] = (await User.query()
+			.with('posts')
+			.orderBy('id')
+			.toArray()) as [User, User, User];
+
+		await db.transaction(async tx => {
+			const post = await Post.query()
+				.select('id', 'title')
+				.where('id', 1)
+				.firstOrFail(tx);
+			await post.update({ user_id: 2 }, tx);
+		});
+
+		expect(ann.posts.pluck('title')).toEqual(['A2']);
+		expect(bob.posts.pluck('title').sort()).toEqual(['A1', 'B1']);
+	});
+
 	test('a to-one pointed at a row held without some of its columns holds it whole', async () => {
 		const db = await open();
 		const post = (await Post.query()

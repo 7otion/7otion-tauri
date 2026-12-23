@@ -216,6 +216,8 @@ export class WriteLifecycle<M extends Model> {
 			model,
 			kind,
 			changes,
+			was:
+				kind === 'deleted' ? { ...model.$attributes.all() } : undefined,
 			key: WriteLifecycle.keyBefore(model, changes),
 			at,
 		}));

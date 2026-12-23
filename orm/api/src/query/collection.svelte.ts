@@ -176,7 +176,10 @@ export interface Source<M extends Model> extends Decided {
 	judge?: Judge<M>;
 	/** `LiveRegistry.version` of the model when the rows were read; left out when read in a turn. */
 	seen?: number;
-	follow?(live: Live, seen: number | undefined): () => void;
+	follow?(
+		live: Live & { readonly rows: readonly M[] },
+		seen: number | undefined,
+	): () => void;
 }
 
 export interface Judge<M extends Model> {

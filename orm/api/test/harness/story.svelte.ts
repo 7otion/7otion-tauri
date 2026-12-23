@@ -78,6 +78,7 @@ export class Line extends Model<typeof Line.schema> {
 
 	declare scene: Scene | null;
 	declare shot: Shot | null;
+	declare pictures: Collection<Picture>;
 
 	static readonly relations = {
 		scene: this.belongsTo(() => Scene, {
@@ -85,6 +86,11 @@ export class Line extends Model<typeof Line.schema> {
 			onDelete: 'cascade',
 		}),
 		shot: this.hasOne(() => Shot, { foreignKey: 'line_id' }),
+		pictures: this.belongsToMany(() => Picture, {
+			pivot: () => Shot,
+			foreignPivotKey: 'line_id',
+			relatedPivotKey: 'picture_id',
+		}),
 	};
 }
 

@@ -75,6 +75,11 @@ export abstract class KeyedRelation<
 		return this.shaped(name, constraint).builder.hasLimitOrOffset;
 	}
 
+	/** Under an offset: a row that is not held may leave and move the others up. */
+	shifts(name: string, constraint: EagerConstraint | undefined): boolean {
+		return this.shaped(name, constraint).builder.skipsRows;
+	}
+
 	/** Whether the rows are the shared instances, which `constraint` may select too few columns for. */
 	keyed(name: string, constraint: EagerConstraint | undefined): boolean {
 		return this.shaped(name, constraint).selectsKey();
@@ -176,30 +181,41 @@ export abstract class KeyedRelation<
 	reach(entry: Entry): Reach {
 		const { relatedColumns } = this.matching;
 		const { table } = this.relatedClass();
-		const changes = entry.changes as Record<
-			string,
-			{ from: unknown } | undefined
-		>;
-		const now = KeyedRelation.valuesOf(entry.model, relatedColumns);
-		const keys = [table.signature(relatedColumns, now)];
-		if (
-			entry.kind === 'updated' &&
-			relatedColumns.some(column => changes[column])
-		) {
-			keys.push(
-				table.signature(
-					relatedColumns,
-					relatedColumns.map((column, index) =>
-						changes[column] ? changes[column].from : now[index],
-					),
-				),
-			);
-		}
+		const { now, before } = KeyedRelation.keysIn(entry, relatedColumns);
+		// Not read, it may be any.
+		if (entry.kind !== 'deleted' && now.includes(undefined))
+			return { keys: null, asks: false };
+
+		const keys = [now, before].map(values =>
+			table.signature(relatedColumns, values),
+		);
 		return {
 			keys: [
 				...new Set(keys.filter((key): key is string => key !== null)),
 			],
 			asks: false,
+			leaves: before.includes(undefined) ? entry.model : undefined,
+		};
+	}
+
+	/** The row's values in `columns` after the write and before it, undefined where they are not known. */
+	protected static keysIn(
+		entry: Entry,
+		columns: readonly string[],
+	): { now: unknown[]; before: unknown[] } {
+		const values = entry.was ?? entry.model.$attributes.all();
+		const now = columns.map(column => values[column]);
+		if (entry.kind !== 'updated') return { now, before: now };
+		const changes = entry.changes as Record<
+			string,
+			{ from: unknown } | undefined
+		>;
+		return {
+			now,
+			before: columns.map((column, index) => {
+				const change = changes[column];
+				return change ? change.from : now[index];
+			}),
 		};
 	}
 
