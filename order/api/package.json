@@ -1,0 +1,36 @@
+{
+	"name": "@7otion-tauri/order",
+	"version": "0.0.1",
+	"author": "Burak Kartal",
+	"description": "Lists the user puts in order, kept as text keys that sort in it: moving a row changes that row alone.",
+	"type": "module",
+	"files": [
+		"src",
+		"README.md",
+		"LICENSE"
+	],
+	"keywords": [
+		"order",
+		"position",
+		"fractional-indexing",
+		"list",
+		"tauri"
+	],
+	"license": "MIT",
+	"exports": {
+		".": {
+			"types": "./src/index.ts",
+			"default": "./src/index.ts"
+		}
+	},
+	"scripts": {
+		"check": "tsgo && bun run test",
+		"test": "bun test",
+		"format": "prettier --write ."
+	},
+	"devDependencies": {
+		"@types/bun": "^1.3.14",
+		"@typescript/native-preview": "^7.0.0-dev.20260707.2",
+		"prettier": "^3"
+	}
+}

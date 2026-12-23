@@ -65,6 +65,14 @@ another.
 
 - [`drag/api`](drag/api): the TypeScript package (`@7otion-tauri/drag`)
 
+## order
+
+Lists the user puts in order, kept as short text keys that sort in it, so that
+moving a row changes that row alone. The keys stay short however many rows are
+written one after another.
+
+- [`order/api`](order/api): the TypeScript package (`@7otion-tauri/order`)
+
 ## Status
 
 Early and not yet published to npm or crates.io. Use it from source; APIs may
