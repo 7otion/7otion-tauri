@@ -231,6 +231,12 @@ export class ModelDelete<M extends Model> {
 		const { table, database } = this.modelClass;
 		const keyColumns = table.primaryKey.columns;
 		const removed = new Set<string | null>();
+		const sent = new Map(
+			models.map(model => [
+				model,
+				model.$attributes.persistedKeySignature(),
+			]),
+		);
 
 		for (const chunk of this.keyChunks(models)) {
 			const result = await database.run(
@@ -247,9 +253,17 @@ export class ModelDelete<M extends Model> {
 			}
 		}
 
-		return models.filter(model =>
-			removed.has(model.$attributes.persistedKeySignature()),
+		const isRemoved = (model: M) => removed.has(sent.get(model)!);
+		// Given another key by a transaction it waited for, a row is where its model says now.
+		const moved = models.filter(
+			model =>
+				!isRemoved(model) &&
+				model.$attributes.persistedKeySignature() !== sent.get(model),
 		);
+		return [
+			...models.filter(isRemoved),
+			...(moved.length > 0 ? await this.send(moved, tx) : []),
+		];
 	}
 
 	/** The models' keys, split so no statement binds more values than SQLite allows. */
