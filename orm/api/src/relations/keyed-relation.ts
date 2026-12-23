@@ -210,12 +210,11 @@ export abstract class KeyedRelation<
 		constraint?: EagerConstraint,
 	): Source<R> {
 		const { many } = this.matching;
-		return LiveRelation.of(this, name, constraint).sourceFor(parent, {
+		const key = this.memberKey(parent);
+		return LiveRelation.of(this, name, constraint).sourceFor(parent, key, {
 			unique: !many && this.keyedByPrimary,
 			matches:
-				constraint || many
-					? undefined
-					: row => this.accepts(row) && this.sameKey(parent, row),
+				constraint || many ? undefined : row => this.matches(row, key),
 		});
 	}
 
@@ -241,18 +240,24 @@ export abstract class KeyedRelation<
 			related,
 			wanted.signature,
 		);
-		return held && this.accepts(held) ? held : undefined;
+		return held && this.matches(held, wanted.signature) ? held : undefined;
 	}
 
-	private sameKey(parent: Model, row: R): boolean {
-		const wanted = this.keyOf(parent);
-		if (wanted === null) return false;
+	/** Whether `row` is what `key` points at; undefined when it was read without some of its columns, which a load brings. */
+	private matches(row: R, key: string | null): boolean | undefined {
 		const { relatedColumns } = this.matching;
-		const signature = this.relatedClass().table.signature(
-			relatedColumns,
-			KeyedRelation.valuesOf(row, relatedColumns),
+		const { table } = this.relatedClass();
+		const values = row.$attributes.all();
+		if ([...table.columns.keys()].some(column => !(column in values)))
+			return undefined;
+		return (
+			key !== null &&
+			this.accepts(row) &&
+			table.signature(
+				relatedColumns,
+				KeyedRelation.valuesOf(row, relatedColumns),
+			) === key
 		);
-		return signature === wanted.signature;
 	}
 
 	/** `parent`'s key as the related side stores and signs it; null when unset. */

@@ -159,6 +159,33 @@ describe('a loaded relation follows the database', () => {
 		expect(user.posts.pluck('title')).toEqual(['D1']);
 	});
 
+	test('a to-one pointed at a row held without some of its columns holds it whole', async () => {
+		const db = await open();
+		const post = (await Post.query()
+			.with('author')
+			.where('id', 1)
+			.first())!;
+		const [bob] = await User.query().select('id').where('id', 2).toArray();
+
+		await db.transaction(async tx => {
+			await Post.query().where('id', 1).update({ user_id: 2 }, tx);
+		});
+
+		expect(post.author).toBe(bob!);
+		expect(post.author!.name).toBe('Bob');
+	});
+
+	test('a to-one takes up a row held without some of its columns whole', async () => {
+		await open();
+		const cy = (await User.query().with('profile').where('id', 3).first())!;
+		const [profile] = await Profile.query().select('id').toArray();
+
+		await profile!.update({ user_id: 3 });
+
+		expect(cy.profile).toBe(profile!);
+		expect(cy.profile!.bio).toBe('ann bio');
+	});
+
 	test('a hasOne whose held row is deleted reads the other row that still matches', async () => {
 		const db = await open();
 		await orm.seed(db, [

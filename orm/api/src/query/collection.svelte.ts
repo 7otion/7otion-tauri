@@ -169,8 +169,8 @@ export interface Source<M extends Model> extends Decided {
 	shifts?: boolean;
 	/** At most one row can match, found by its primary key. */
 	unique?: boolean;
-	/** Whether `row` is one this source would fetch, when that is known without a query. */
-	matches?(row: M): boolean;
+	/** Whether `row` is one this source would fetch; undefined when only a query can tell. */
+	matches?(row: M): boolean | undefined;
 	/** Loads beneath rows that joined what the value was loaded with beneath it. */
 	complete?(rows: readonly M[]): Promise<void>;
 	judge?: Judge<M>;

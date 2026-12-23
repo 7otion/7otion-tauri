@@ -107,9 +107,9 @@ export class LiveRelation<R extends Model> implements Live {
 
 	sourceFor(
 		parent: Model,
+		key: string | null,
 		own: Pick<Source<R>, 'unique' | 'matches'>,
 	): Source<R> {
-		const key = this.relation.memberKey(parent);
 		return {
 			...own,
 			modelClass: this.modelClass,
