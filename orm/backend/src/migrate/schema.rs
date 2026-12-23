@@ -656,11 +656,11 @@ fn meets_deferred(step: &Step, blueprint: &Blueprint, physical: &Table, target: 
                     .as_ref()
                     .is_some_and(|generated| generated.expression.contains(name))
             };
-            adds_in_place(column)
-                && (physical.column(&column.name).is_some()
-                    || target.columns.iter().any(|wanted| {
+            physical.column(&column.name).is_some()
+                || adds_in_place(column)
+                    && target.columns.iter().any(|wanted| {
                         physical.column(&wanted.name).is_none() && computed_from(&wanted.name)
-                    }))
+                    })
         }
         Step::Rename(_, to) => physical.column(to).is_some(),
         Step::Drop(_) => physical.columns.iter().any(|held| {

@@ -13,6 +13,8 @@ use super::{DateStorage, Migration, Migrations, Schema};
 use crate::database::Database;
 use crate::{Code, Databases, Error};
 
+mod altering;
+
 struct TempDirectory(PathBuf);
 
 impl TempDirectory {
