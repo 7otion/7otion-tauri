@@ -1,6 +1,7 @@
 //! What the crate promises the JavaScript side, and what it does around the edges.
 
 mod placeholders;
+mod scripts;
 
 use std::collections::HashMap;
 use std::future::Future;

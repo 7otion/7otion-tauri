@@ -1,5 +1,4 @@
 use std::collections::{HashMap, HashSet};
-use std::ffi::{CStr, CString};
 use std::ops::{Deref, DerefMut};
 use std::path::Path;
 use std::sync::Arc;
@@ -163,6 +162,9 @@ impl Database {
         tx: Option<TxId>,
     ) -> std::result::Result<Answer, Failure> {
         tracing::debug!(database = %self.id, handle, tx, sql, params = params.len(), "run");
+        if sql.contains('\0') {
+            return Err(Error::NulInStatement.into());
+        }
 
         let Some(tx) = tx else {
             if !Self::needs_writer(sql) {
@@ -517,9 +519,7 @@ impl Database {
         params: Vec<JsonValue>,
     ) -> Result<Answer> {
         let returns_rows = !(&mut *connection).prepare(sql).await?.columns().is_empty();
-        let writes = Self::inspect(connection, sql)
-            .await
-            .is_some_and(|statement| !statement.readonly);
+        let writes = !Self::inspect(connection, sql).await?.readonly;
         // A PRAGMA may refuse to run inside a transaction, as `journal_mode` does.
         let pragma = Self::first_word(sql)
             .get(..6)
@@ -585,9 +585,7 @@ impl Database {
             .await?;
 
         // One statement answers its rows; a script of several answers none.
-        let alone = Self::inspect(connection, sql)
-            .await
-            .is_some_and(|statement| statement.alone);
+        let alone = Self::inspect(connection, sql).await?.alone;
         let answer = if params.is_empty() && !alone {
             Self::run_script(connection, sql).await?
         } else {
@@ -641,33 +639,22 @@ impl Database {
             .any(|keyword| word.eq_ignore_ascii_case(keyword))
     }
 
-    /// Past leading whitespace and comments, so a keyword cannot hide behind one.
+    /// Past what SQLite skips before a statement, so a keyword cannot hide behind it: whitespace,
+    /// comments, semicolons and byte order marks.
     fn first_word(sql: &str) -> &str {
-        let mut rest = sql.trim_start();
+        let mut rest = sql;
         loop {
-            if let Some(after) = rest.strip_prefix("--") {
-                rest = after
-                    .find('\n')
-                    .map_or("", |at| &after[at + 1..])
-                    .trim_start();
+            rest = rest.trim_start_matches(|character: char| {
+                character.is_whitespace() || matches!(character, ';' | '\u{feff}')
+            });
+            rest = if let Some(after) = rest.strip_prefix("--") {
+                after.find('\n').map_or("", |at| &after[at + 1..])
             } else if let Some(after) = rest.strip_prefix("/*") {
-                rest = after
-                    .find("*/")
-                    .map_or("", |at| &after[at + 2..])
-                    .trim_start();
+                after.find("*/").map_or("", |at| &after[at + 2..])
             } else {
                 return rest;
-            }
+            };
         }
-    }
-
-    /// Nothing but whitespace, comments and semicolons.
-    fn only_separators(sql: &str) -> bool {
-        let mut rest = Self::first_word(sql);
-        while let Some(after) = rest.strip_prefix(';') {
-            rest = Self::first_word(after);
-        }
-        rest.is_empty()
     }
 
     /// Whether SQLite will only read, asked of the connection the statement would run on.
@@ -676,38 +663,41 @@ impl Database {
     async fn reads_only(connection: &mut SqliteConnection, sql: &str) -> bool {
         Self::inspect(connection, sql)
             .await
-            .is_some_and(|statement| statement.alone && statement.readonly)
+            .is_ok_and(|statement| statement.alone && statement.readonly)
     }
 
-    /// The first statement of `sql`, prepared on `connection` without running it; None when it
-    /// cannot be prepared there.
-    async fn inspect(connection: &mut SqliteConnection, sql: &str) -> Option<Inspected> {
-        let text = CString::new(sql).ok()?;
-        let mut handle = connection.lock_handle().await.ok()?;
+    /// The first statement of `sql`, prepared on `connection` without running it.
+    async fn inspect(connection: &mut SqliteConnection, sql: &str) -> Result<Inspected> {
+        // SQLite refuses a text long before it is this long.
+        let length = i32::try_from(sql.len()).unwrap_or(i32::MAX);
+        let mut handle = connection.lock_handle().await?;
 
-        // SAFETY: the handle is locked, so the connection's worker is not using it meanwhile.
+        // SAFETY: the handle is locked, so the connection's worker is not using it meanwhile, and
+        // SQLite reads the `length` bytes it is given and leaves `tail` among them.
         unsafe {
             let database = handle.as_raw_handle().as_ptr();
             let mut statement = std::ptr::null_mut();
             let mut tail = std::ptr::null();
             let code = libsqlite3_sys::sqlite3_prepare_v2(
                 database,
-                text.as_ptr(),
-                -1,
+                sql.as_ptr().cast(),
+                length,
                 &mut statement,
                 &mut tail,
             );
-            if code != libsqlite3_sys::SQLITE_OK || statement.is_null() {
-                return None;
+            if code != libsqlite3_sys::SQLITE_OK {
+                let reason = handle.last_error().expect("SQLite refused the statement");
+                return Err(sqlx::Error::from(reason).into());
             }
 
-            let alone = tail.is_null()
-                || CStr::from_ptr(tail)
-                    .to_str()
-                    .is_ok_and(Self::only_separators);
+            // Of a text that holds no statement `statement` is null, which these take.
             let readonly = libsqlite3_sys::sqlite3_stmt_readonly(statement) != 0;
             libsqlite3_sys::sqlite3_finalize(statement);
-            Some(Inspected { alone, readonly })
+            let past = tail.cast::<u8>().offset_from_unsigned(sql.as_ptr());
+            Ok(Inspected {
+                alone: Self::first_word(&sql[past..]).is_empty(),
+                readonly,
+            })
         }
     }
 

@@ -105,6 +105,12 @@ pub enum Error {
     )]
     ScriptPlaceholder,
 
+    #[error(
+        "the statement holds a NUL character, where SQLite stops reading: bind the text that has \
+         it as a param"
+    )]
+    NulInStatement,
+
     #[error("relative path {0} needs the app data directory, which is unavailable")]
     NoDataDirectory(String),
 
@@ -203,7 +209,8 @@ impl Error {
             | Self::WholeNumberRange(_)
             | Self::NotFinite(_)
             | Self::FieldType { .. }
-            | Self::ScriptPlaceholder => Code::Value,
+            | Self::ScriptPlaceholder
+            | Self::NulInStatement => Code::Value,
             Self::UnknownColumn { .. }
             | Self::LimitedDelete { .. }
             | Self::UnknownHandle(_)
