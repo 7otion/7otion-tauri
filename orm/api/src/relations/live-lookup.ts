@@ -5,8 +5,7 @@ import { LiveRegistry, type Entry, type Live } from '../query/live';
 
 /** A loaded to-one relation, registered with its database so each commit can put it right. */
 export class LiveLookup<M extends Model> implements Live {
-	/** @internal */
-	released = false;
+	private isReleased = false;
 	private readonly leave: (() => void) | undefined;
 
 	constructor(
@@ -29,8 +28,13 @@ export class LiveLookup<M extends Model> implements Live {
 		return this.source.modelClass;
 	}
 
+	/** @internal */
+	get released(): boolean {
+		return this.isReleased || this.source.isHeld?.() === false;
+	}
+
 	release(): void {
-		this.released = true;
+		this.isReleased = true;
 		this.leave?.();
 	}
 

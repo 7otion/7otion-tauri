@@ -1,5 +1,3 @@
-import { tick } from 'svelte';
-
 import { Clock } from '../database/clock';
 import type { Database } from '../database/database';
 import type { AfterCommitTask, Transaction } from '../database/transaction';
@@ -8,7 +6,6 @@ import type { CommitHandler } from '../events/events';
 import { IdentityMap } from '../model/identity-map';
 import type { ModelClass } from '../model/types';
 import { LiveRegistry, type Entry } from '../query/live';
-import { Notices } from '../reactivity/notices';
 import { Adoption } from './adoption';
 
 /** A `:committed` handler, queued when its write began; `entries` are filled in once the write landed. */
@@ -23,7 +20,7 @@ const ENTRIES = { journal: 'settlement entries' };
 const HANDLERS = { journal: 'settlement handlers' };
 
 /**
- * After a commit: the models are made true, in a turn, while the notices are held; then the
+ * After a commit: the models are made true and shown at once, in a turn; then the
  * `:committed` handlers run. Journaled on the transaction, so a savepoint rollback drops its part.
  */
 export class Settlement {
@@ -94,7 +91,7 @@ export class Settlement {
 	}
 
 	record(entries: readonly Entry[]): void {
-		this.entries.push(...entries);
+		for (const entry of entries) this.entries.push(entry);
 	}
 
 	queue(
@@ -115,20 +112,16 @@ export class Settlement {
 		}
 	}
 
-	/** Settles a write with no transaction, whose lifecycle held the notices once it had landed. */
+	/** Settles a write with no transaction. */
 	async run(): Promise<AfterCommitFailure[]> {
-		let handle: () => Promise<AfterCommitFailure[]>;
-		try {
-			handle = await this.settle();
-		} finally {
-			Notices.release();
-		}
-		// What reads the models has run again before a handler does.
-		await tick();
+		const handle = await LiveRegistry.of(this.database).commit(() => {
+			for (const { model } of this.entries) model.$signals.settled();
+			return this.settle();
+		});
 		return handle();
 	}
 
-	/** Makes the models true, with the notices held by the caller; what it returns runs the `:committed` handlers. */
+	/** Makes the models true, in the commit's turn; what it returns runs the `:committed` handlers. */
 	async settle(): Promise<() => Promise<AfterCommitFailure[]>> {
 		const failures: AfterCommitFailure[] = [];
 		const handlers = this.handlers.splice(0);
@@ -156,47 +149,47 @@ export class Settlement {
 		};
 	}
 
-	/** Makes the shared instances, loaded relations and collections show this commit, after every earlier commit of the database. */
-	private madeTrue(
+	/** Makes the shared instances, loaded relations and collections show this commit. */
+	private async madeTrue(
 		failures: AfterCommitFailure[],
 	): Promise<{ shared: (entry: Entry) => Entry }> {
+		const written = this.entries.splice(0);
+		const adoption = new Adoption(this.database, written);
+		const shared = (entry: Entry) => adoption.shared(entry);
+		const entries = [...written.map(shared), ...adoption.strays];
+
+		for (const entry of entries) {
+			const signals = entry.model.$signals;
+			const { table } = entry.model.constructor as ModelClass;
+			if (entry.kind === 'deleted') {
+				signals.gone(table.columns.keys());
+				signals.dropped();
+			} else if (entry.kind === 'created')
+				signals.created(Object.keys(entry.changes));
+			else signals.committed(Object.keys(entry.changes));
+		}
+
+		// A write loaded its model's relations again as it landed. The shared instance a
+		// transaction's own one stands for saw no write, so its relations follow here.
+		for (const [index, entry] of entries.entries()) {
+			if (
+				entry.kind === 'deleted' ||
+				!entry.model.$exists ||
+				entry.model === written[index]!.model
+			)
+				continue;
+			try {
+				await entry.model.$relations.followKeys(
+					Object.keys(entry.changes),
+				);
+			} catch (error) {
+				failures.push({ source: 'loaded relations', error });
+			}
+		}
 		const registry = LiveRegistry.of(this.database);
-		return registry.turn(async () => {
-			const written = this.entries.splice(0);
-			const adoption = new Adoption(this.database, written);
-			const shared = (entry: Entry) => adoption.shared(entry);
-			const entries = [...written.map(shared), ...adoption.strays];
-
-			for (const entry of entries) {
-				const signals = entry.model.$signals;
-				const { table } = entry.model.constructor as ModelClass;
-				if (entry.kind === 'deleted')
-					signals.gone(table.columns.keys());
-				else if (entry.kind === 'created') signals.created();
-				else signals.committed(Object.keys(entry.changes));
-			}
-
-			// A write loaded its model's relations again as it landed. The shared instance a
-			// transaction's own one stands for saw no write, so its relations follow here.
-			for (const [index, entry] of entries.entries()) {
-				if (
-					entry.kind === 'deleted' ||
-					!entry.model.$exists ||
-					entry.model === written[index]!.model
-				)
-					continue;
-				try {
-					await entry.model.$relations.followKeys(
-						Object.keys(entry.changes),
-					);
-				} catch (error) {
-					failures.push({ source: 'loaded relations', error });
-				}
-			}
-			for (const error of await registry.reconcile(entries, this.write)) {
-				failures.push({ source: 'collections', error });
-			}
-			return { shared };
-		});
+		for (const error of await registry.reconcile(entries, this.write)) {
+			failures.push({ source: 'collections', error });
+		}
+		return { shared };
 	}
 }

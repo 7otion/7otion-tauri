@@ -11,9 +11,13 @@ export class Signal {
 		void this.#version;
 	}
 
+	/** Shown with the commit being put right, if one is. */
 	bump(): void {
-		Notices.send(() => {
-			this.#version = ++Signal.last;
-		});
+		Notices.send(() => this.tell());
+	}
+
+	/** Shown at once. */
+	tell(): void {
+		this.#version = ++Signal.last;
 	}
 }

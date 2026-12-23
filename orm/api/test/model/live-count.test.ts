@@ -36,6 +36,25 @@ describe('a live count follows the rows it counts', () => {
 		expect(shown.seen).toEqual([2, 3, 4, 3]);
 	});
 
+	test('a row deleted and saved again with another value in one transaction is counted as it came back', async () => {
+		const db = await open();
+		const active = await User.query().where('active', true).liveCount();
+		const ann = (await User.find(1))!;
+		const cy = (await User.find(3))!;
+		const comeBack = (user: User, isActive: boolean) =>
+			db.transaction(async tx => {
+				await user.delete(tx);
+				user.draft().active = isActive;
+				await user.save(tx);
+			});
+
+		await comeBack(ann, false);
+		expect(active.current).toBe(1);
+
+		await comeBack(cy, true);
+		expect(active.current).toBe(2);
+	});
+
 	test('a change to a column the query does not filter on asks for nothing', async () => {
 		await open();
 		const active = await User.query()

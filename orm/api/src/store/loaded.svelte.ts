@@ -1,6 +1,8 @@
 import { tick, untrack } from 'svelte';
 
+import type { Database } from '../database/database';
 import { Unawaited } from '../errors';
+import { Model } from '../model/model';
 import type { ModelClass } from '../model/types';
 import type { Decider } from '../query/collection.svelte';
 import { LiveRegistry, type Entry, type Live } from '../query/live';
@@ -19,19 +21,24 @@ export interface LoadedOptions {
 /** Bumped after each commit that wrote what its deciders name; one commit bumps once. */
 class Writes implements Live {
 	readonly signal = new Signal();
-	readonly modelClass: object;
-	private readonly registries: LiveRegistry[] = [];
+	readonly modelClass: ModelClass<any>;
+	private registry: LiveRegistry | null = null;
 	private readonly pause: Pause | null;
 
 	constructor(private readonly deciders: readonly Decider[]) {
 		this.modelClass = deciders[0]!.modelClass;
 		this.pause = Pause.of(() => this.signal.bump());
-		for (const { modelClass } of deciders) {
-			const registry = LiveRegistry.of(modelClass.database);
+		this.follow(this.modelClass.database);
+	}
+
+	/** Follows the writes of `database`, and no longer those of the one before. */
+	follow(database: Database): void {
+		const registry = LiveRegistry.of(database);
+		if (registry === this.registry) return;
+		this.release();
+		this.registry = registry;
+		for (const { modelClass } of this.deciders)
 			registry.add(this, modelClass);
-			if (!this.registries.includes(registry))
-				this.registries.push(registry);
-		}
 	}
 
 	async reconcile(entries: readonly Entry[]): Promise<void> {
@@ -44,7 +51,7 @@ class Writes implements Live {
 	}
 
 	release(): void {
-		for (const registry of this.registries) registry.remove(this);
+		this.registry?.remove(this);
 	}
 }
 
@@ -72,6 +79,8 @@ export class Loaded<T> {
 		try {
 			$effect(() => {
 				writes?.signal.read();
+				// What it reads from here on is the database connected now.
+				if (Model.$default) writes?.follow(Model.$default);
 				// Called here, so what it reads before its first await is what the effect follows.
 				const running = Loaded.start(load);
 				untrack(() => {
@@ -123,7 +132,7 @@ export class Loaded<T> {
 		} catch (error) {
 			if (sequence !== this.#sequence) return;
 			this.#error = error;
-			Unawaited.report(error);
+			Unawaited.hand(error);
 		} finally {
 			if (sequence === this.#sequence) this.#loading = false;
 		}

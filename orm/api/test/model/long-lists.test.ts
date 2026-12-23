@@ -139,6 +139,24 @@ describe('a list longer than SQLite takes in one statement', () => {
 		expect(users.made.collection.pluck('id')).toEqual([3, 5, 7, 9, 11]);
 	});
 
+	test('a relation to that many rows is loaded in the order it asks for', async () => {
+		const db = await orm.open();
+		await User.create({ name: 'Ann' });
+		await orm.seed(db, [
+			`WITH RECURSIVE n(id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM n WHERE id < ${ids.length})
+				INSERT INTO roles (id, name) SELECT id, printf('%06d', ${ids.length} - id) FROM n`,
+			'INSERT INTO user_roles (user_id, role_id) SELECT 1, id FROM roles',
+		]);
+
+		const [ann] = await User.query()
+			.with({ roles: roles => roles.orderBy('name') })
+			.toArray();
+
+		const names = ann!.roles.pluck('name');
+		expect(names).toHaveLength(ids.length);
+		expect(names.every((name, at) => Number(name) === at)).toBe(true);
+	});
+
 	test('several columns matched together bind as one value too', async () => {
 		const db = await open();
 		const tuples = ids.map(id => [`user ${id}`, id % 2]);

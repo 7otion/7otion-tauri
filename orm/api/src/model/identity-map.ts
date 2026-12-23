@@ -129,12 +129,11 @@ export class IdentityMap {
 	retire(model: Model): void {
 		model.$exists = false;
 		model.$signals.gone([]);
-		const before = model.$attributes.shownSnapshot();
 		model.$attributes.discard();
 		const signature = model.$attributes.persistedKeySignature();
 		this.forget(model, signature);
 		if (signature !== null) this.depart(model, signature);
-		model.$edited(model.$attributes.shownChangedSince(before));
+		model.$repin();
 	}
 
 	/** The instance the row `signature` had when it was deleted, held for it again; none once it was collected. */

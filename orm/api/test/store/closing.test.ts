@@ -11,7 +11,7 @@ import { rejection } from '../../test-kit/rejection';
 import { reported } from '../../test-kit/unawaited';
 import { mounted } from '../../test-kit/watch.svelte';
 import { Held } from '../harness/held';
-import { Post, SCHEMA, User } from '../harness/models';
+import { Comment, Post, SCHEMA, User } from '../harness/models';
 import { OrmBed } from '../harness/orm';
 import { Ages, Census, Named, Users } from '../harness/stores.svelte';
 
@@ -243,6 +243,42 @@ describe('a commit put right while the owners of what it puts right end', () => 
 		reads.release();
 		await reads.settled();
 		await turn();
+
+		expect(await writing).not.toBeInstanceOf(Error);
+		expect(errors).toEqual([]);
+	});
+
+	test('a loaded relation read again after an awaited save reports nothing once the database is left', async () => {
+		await orm.open();
+		await User.create({ name: 'Ann' });
+		Post.registerEvent('create:after', async (written, tx) => {
+			for (const [post] of written)
+				await Comment.create({ post_id: post.id, body: 'first' }, tx);
+		});
+		const post = new Post().fill({ title: 'Draft', user_id: 1 });
+		await post.load('comments');
+		await post.save();
+
+		await Model.disconnect();
+		await turn();
+
+		expect(errors).toEqual([]);
+	});
+
+	test('a loaded relation that was reading for its new key as the database was left does not fail the write', async () => {
+		await orm.open();
+		const ann = await User.create({ name: 'Ann' });
+		const bob = await User.create({ name: 'Bob' });
+		const post = await Post.create({ user_id: ann.id, title: 'p' });
+		await post.load('author');
+		const reads = (held = new Held(orm.crate, sql =>
+			sql.startsWith('SELECT'),
+		));
+
+		const writing = rejection(post.update({ user_id: bob.id }));
+		await reads.reached(1);
+		await Model.disconnect();
+		reads.release();
 
 		expect(await writing).not.toBeInstanceOf(Error);
 		expect(errors).toEqual([]);

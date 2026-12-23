@@ -158,6 +158,22 @@ describe('a stored value kept in another backend', () => {
 		expect(first.kept.get('view')).toBe('"list"');
 	});
 
+	test('a value the backend refused is not held, and is kept when assigned again', () => {
+		const rows = new Rows();
+		Stored.backend = rows;
+		const view = new Stored('view', 'grid');
+		rows.write = () => {
+			throw new Error('locked');
+		};
+
+		expect(() => (view.current = 'list')).toThrow('locked');
+		expect(view.current).toBe('grid');
+
+		rows.write = Rows.prototype.write;
+		view.current = 'list';
+		expect(rows.kept.get('view')).toBe('"list"');
+	});
+
 	test('the default is localStorage', () => {
 		expect(Stored.backend).toBe(Stored.local);
 

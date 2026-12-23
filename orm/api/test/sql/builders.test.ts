@@ -390,6 +390,15 @@ const cases: Case[] = [
 		params: [1, 1, 5, 1, 2, 6, 1, 1, 1, 2],
 	},
 	{
+		name: 'an undefined value in a long list is refused',
+		statement: () =>
+			SelectBuilder.from('users').whereIn('a', [
+				...Array.from({ length: 1001 }, (_, at) => at),
+				undefined as never,
+			]),
+		refused: true,
+	},
+	{
 		name: 'an undefined param is refused',
 		statement: () =>
 			SelectBuilder.from('users').where('a', undefined as never),

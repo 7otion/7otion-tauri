@@ -82,12 +82,12 @@ export class SqlWriter {
 		);
 	}
 
-	/** JSON holds no bytes, and writes a number that is not finite as null. */
+	/** JSON holds no bytes, and writes undefined and a number that is not finite as null. */
 	private static jsonable(values: readonly Value[]): boolean {
 		return values.every(value =>
 			typeof value === 'number'
 				? Number.isFinite(value)
-				: !(value instanceof Uint8Array),
+				: value !== undefined && !(value instanceof Uint8Array),
 		);
 	}
 

@@ -67,6 +67,17 @@ describe('query regressions', () => {
 		expect(await grouped.exists()).toBe(true);
 	});
 
+	test('pluck() and value() read a raw selection whatever case its name is written in', async () => {
+		await orm.open();
+		await User.createMany([{ name: 'Ann' }, { name: 'Bob' }]);
+		const shouted = User.query()
+			.selectRaw('upper(name) AS NAME')
+			.orderBy('id');
+
+		expect(await shouted.pluck('name')).toEqual(['ANN', 'BOB']);
+		expect(await shouted.value('name')).toBe('ANN');
+	});
+
 	test('a datetime column matches what CURRENT_TIMESTAMP wrote', async () => {
 		const db = await open();
 		await db.run(

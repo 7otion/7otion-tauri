@@ -148,7 +148,6 @@ export class ModelUpdate<M extends Model> {
 			stamp,
 			lifecycle.tx,
 		);
-		lifecycle.answered();
 		if (missing.length > 0) throw this.missingError(missing, rows.length);
 
 		const landed: Landed<M>[] = rows.map(({ model, sent, rekeyed }) => {
@@ -161,7 +160,6 @@ export class ModelUpdate<M extends Model> {
 				...sent,
 				...supplied,
 			});
-			const shown = model.$attributes.shownSnapshot();
 			// Marks as saved what the statement carried. A column the app assigned while it
 			// was running was not carried, so it stays unsaved.
 			model.$attributes.written(sent, supplied, lifecycle.tx);
@@ -174,7 +172,7 @@ export class ModelUpdate<M extends Model> {
 				const giveBack = [map.leave(model, before), map.take(model)];
 				for (const undo of giveBack) lifecycle.tx?.onRollback(undo);
 			}
-			model.$edited(model.$attributes.shownChangedSince(shown));
+			model.$repin();
 			return { model, changes };
 		});
 

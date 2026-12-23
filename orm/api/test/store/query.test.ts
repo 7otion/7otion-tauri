@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { flushSync } from 'svelte';
 
+import { QueryError, Unawaited } from '../../src/errors';
 import { Count } from '../../src/store/count.svelte';
+import { Loaded } from '../../src/store/loaded.svelte';
 import { Query } from '../../src/store/query.svelte';
 import { Model } from '../../src/model/model';
 import { User } from '../harness/models';
@@ -306,5 +308,81 @@ describe('a query', () => {
 		expect(orm.crate.calls).toHaveLength(1);
 		expect(users.error).toBeInstanceOf(Error);
 		expect(errors).toHaveLength(2);
+	});
+
+	test('a query whose build throws is a failed load, and what else changed still runs', async () => {
+		await orm.open();
+		await User.create({ name: 'Ann' });
+		const offset = new State(0);
+		const page = query(() => ({
+			users: new Query(() =>
+				User.query().orderBy('id').limit(5).offset(offset.value),
+			),
+			label: new Loaded(async () => `from ${offset.value}`, ''),
+		}));
+		await page.users.settled();
+
+		offset.value = -5;
+		await page.users.settled();
+
+		expect(page.users.error).toBeInstanceOf(QueryError);
+		expect(errors).toEqual([page.users.error]);
+		expect(page.users.rows.length).toBe(1);
+		expect(await page.label.settled()).toBe('from -5');
+
+		offset.value = 0;
+		await page.users.settled();
+		expect(page.users.error).toBeNull();
+		expect(errors).toHaveLength(1);
+	});
+
+	test('a build that throws drops the load it overtook', async () => {
+		await orm.open();
+		await User.create({ name: 'Ann' });
+		const offset = new State(0);
+		const users = query(
+			() =>
+				new Query(() =>
+					User.query().orderBy('id').limit(5).offset(offset.value),
+				),
+		);
+
+		offset.value = -5;
+		await users.settled();
+		await new Promise(resolve => setTimeout(resolve, 20));
+
+		expect(users.loaded).toBe(false);
+		expect(users.error).toBeInstanceOf(QueryError);
+	});
+
+	test('a report that throws is left uncaught with the error, and the query loads again', async () => {
+		await orm.open();
+		await User.create({ name: 'Ann' });
+		const { uncaught } = Unawaited;
+		const left: unknown[] = [];
+		Unawaited.uncaught = error => void left.push(error);
+		const thrown = new Error('no toaster yet');
+		Unawaited.report = () => {
+			throw thrown;
+		};
+		const isBroken = new State(true);
+		const users = query(
+			() =>
+				new Query(() =>
+					isBroken.value
+						? User.query().whereRaw('no_such_column = 1')
+						: User.query(),
+				),
+		);
+		try {
+			await users.settled();
+			expect(left).toEqual([users.error, thrown]);
+
+			isBroken.value = false;
+			await users.settled();
+			expect(users.rows.length).toBe(1);
+		} finally {
+			Unawaited.uncaught = uncaught;
+		}
 	});
 });

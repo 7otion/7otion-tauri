@@ -14,7 +14,6 @@ import type { Checkpoint } from '../model/attributes';
 import type { Model } from '../model/model';
 import type { Changes, ModelClass, Written } from '../model/types';
 import type { Entry, WriteKind } from '../query/live';
-import { Notices } from '../reactivity/notices';
 import { Settlement } from './settlement';
 
 /**
@@ -48,7 +47,6 @@ export class WriteLifecycle<M extends Model> {
 	private readonly verbs: readonly EventVerb[];
 	/** Handed to every handler of this write, and to no other write's. */
 	private readonly shared: object = {};
-	private isHolding = false;
 
 	private constructor(
 		private readonly modelClass: ModelClass<M>,
@@ -131,15 +129,13 @@ export class WriteLifecycle<M extends Model> {
 			// Failed after its row landed, as by a relation it could not load again: still settled.
 			if (lifecycle.recorded.length > 0) {
 				for (const failure of await lifecycle.settlement.run())
-					Unawaited.report(failure.error);
+					Unawaited.hand(failure.error);
 				throw error;
 			}
 			lifecycle.settlement.drop();
-			if (lifecycle.isHolding) Notices.release();
 			throw error;
 		}
 
-		lifecycle.answered();
 		// No transaction to settle after: the write's own statement was its commit.
 		const failures = await lifecycle.settlement.run();
 		if (failures.length > 0) throw new AfterCommitError(result, failures);
@@ -186,16 +182,6 @@ export class WriteLifecycle<M extends Model> {
 			await this.fire(verb, 'before', announced);
 	}
 
-	/**
-	 * The statement has answered. Without a transaction, what the write tells is held from here,
-	 * to go out with what its settlement tells; not before, since it may wait long for its turn.
-	 */
-	answered(): void {
-		if (this.tx || this.isHolding) return;
-		this.isHolding = true;
-		Notices.hold();
-	}
-
 	/** Right before the statements go out: the values each model is about to send are noted, so a failure keeps what the app assigned since. */
 	sending(models: readonly M[]): void {
 		for (const model of models) this.tracked.get(model)?.sending();
@@ -203,7 +189,8 @@ export class WriteLifecycle<M extends Model> {
 
 	/**
 	 * Every write whose rows landed ends here: records what changed for the settlement, fires
-	 * `:after`, then reloads the loaded relations keyed off the columns written.
+	 * `:after`, then reloads the loaded relations keyed off the columns written. Without a
+	 * transaction, what the reload changes is told with the settlement.
 	 */
 	async finish(landed: readonly Landed<M>[]): Promise<void> {
 		if (landed.length === 0) return;
@@ -219,13 +206,18 @@ export class WriteLifecycle<M extends Model> {
 			key: WriteLifecycle.keyBefore(model, changes),
 			at,
 		}));
-		this.recorded.push(...entries);
+		for (const entry of entries) {
+			this.recorded.push(entry);
+			for (const queued of this.queued) queued.entries.push(entry);
+		}
 		this.settlement.record(entries);
-		for (const queued of this.queued) queued.entries.push(...entries);
 
 		for (const verb of [...this.verbs].reverse())
 			await this.fire(verb, 'after', written);
 
+		if (!this.tx) {
+			for (const { model } of landed) model.$signals.landed();
+		}
 		for (const { model, changes } of landed) {
 			await model.$relations.refreshAffected(
 				Object.keys(changes),

@@ -76,7 +76,11 @@ export class LoadedRelations {
 
 		const live = source !== undefined && !tx?.ownsReads;
 		const followed: Source<any> | undefined = live
-			? { ...source, complete: rows => this.loadBeneath(name, rows) }
+			? {
+					...source,
+					complete: rows => this.loadBeneath(name, rows),
+					isHeld: () => this.model.$isConnected,
+				}
 			: undefined;
 		const before: Held = {
 			had: this.related.has(name),
@@ -88,7 +92,9 @@ export class LoadedRelations {
 			? this.standingOf(before.value)
 			: undefined;
 		if (standing && followed && !tx) {
-			standing.renew(followed, value as Model[]);
+			this.model.$signals.relate(() =>
+				standing.renew(followed, value as Model[]),
+			);
 			if (before.value === standing) return;
 			LoadedRelations.release(before);
 			this.related.set(name, standing);
@@ -258,7 +264,8 @@ export class LoadedRelations {
 				) {
 					return false;
 				}
-				next.push(...Collection.modelsIn(held));
+				for (const related of Collection.modelsIn(held))
+					next.push(related);
 			}
 			models = next;
 		}
@@ -281,9 +288,22 @@ export class LoadedRelations {
 				),
 		);
 
-		await Promise.all(
-			affected.map(name => this.replay(this.recordedUnder(name), tx)),
+		await this.whileConnected(() =>
+			Promise.all(
+				affected.map(name => this.replay(this.recordedUnder(name), tx)),
+			),
 		);
+	}
+
+	/** Runs `reload`; one cut off as its database was closed or left is no failure, since nothing shows what it was for. */
+	private async whileConnected(
+		reload: () => Promise<unknown>,
+	): Promise<void> {
+		try {
+			await reload();
+		} catch (error) {
+			if (this.model.$isConnected) throw error;
+		}
 	}
 
 	/** After a commit that changed `columns`, the loaded relations keyed off them point again. Returns the relations changed. */
@@ -352,8 +372,10 @@ export class LoadedRelations {
 			const before = new Map(
 				query.map(name => [name, this.related.get(name)]),
 			);
-			await Promise.all(
-				query.map(name => this.replay(this.recordedUnder(name))),
+			await this.whileConnected(() =>
+				Promise.all(
+					query.map(name => this.replay(this.recordedUnder(name))),
+				),
 			);
 			for (const name of query) {
 				if (this.related.get(name) !== before.get(name))

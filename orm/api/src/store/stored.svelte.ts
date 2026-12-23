@@ -76,8 +76,9 @@ export class Stored<T> {
 			)
 		)
 			return;
-		this.#value = value;
+		// Kept first: a backend that refuses it throws, and the value stays what it was.
 		this.save(value);
+		this.#value = value;
 	}
 
 	/** Drops every value of `Stored.backend` whose key begins with `prefix`, for a namespace that will not open again. */

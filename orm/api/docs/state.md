@@ -227,7 +227,8 @@ ends with the component, and a store's ends with the store.
 A query, a count or aggregate, and a loaded value load by themselves, so no
 caller awaits them. A load that fails keeps what was shown before, holds the
 error in `error` for markup that shows it, and hands it once to
-`Unawaited.report`. `settled()` resolves all the same. By default the error
+`Unawaited.report`. A query that throws as it is built is a load that failed.
+`settled()` resolves all the same. By default the error
 becomes a rejection nobody handles, as a failed call nobody awaited would, so
 an app that sets nothing still sees it in the console and in its own
 `unhandledrejection` listener. To show or log it another way, set the hook once
@@ -240,17 +241,21 @@ Unawaited.report = error => toast.error(String(error));
 // Unawaited.uncaught is the default, to go back to.
 ```
 
+A hook that throws leaves its error and the one it was given uncaught.
+
 A run that a later one overtook, or one still out when its owner ended,
 reports nothing: its answer would never be shown. A live value asking again
 by itself, for a commit it was read too early to see, reports the same way.
 One put right after a commit does not: its failure rejects the write that
 committed, as an `AfterCommitError` whose failures name `collections`, so it
-reaches the caller of the write. If its owner ended before it failed, the
+reaches the caller of the write; the next commit to its models reads it anew.
+If its owner ended before it failed, the
 write is not failed for it.
 
 Closing a database ends its connection and tab stores before anything else,
 so what they still had out reports nothing, whether it was queued, sent, or
-waiting for the check that runs before first use. A value that outlives its
+waiting for the check that runs before first use. Nor does a loaded relation
+that was being read again, or fail the write it was read for. A value that outlives its
 database, one a component made or a store for the whole app holds, reports
 the failure once: it can no longer be kept right. A statement already sent
 when the database closed is still answered, by its rows or by the crate's
@@ -319,7 +324,7 @@ Set `Stored.backend` before the stores that keep values are built. Each value
 keeps the backend it was made with, and `Stored.erase` erases through the one
 set now. `Stored.local` is the default, to go back to. `localStorage` failing
 (full, blocked) keeps nothing and breaks nothing; another backend that throws
-makes the assignment throw. In tests, set a backend in `beforeEach` and put
+makes the assignment throw, and the value stays what it was. In tests, set a backend in `beforeEach` and put
 `Stored.local` back after.
 
 ## Effects

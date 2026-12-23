@@ -1,7 +1,10 @@
+import { tick } from 'svelte';
+
 import type { Database } from '../database/database';
 import type { Changes } from '../model/types';
 import type { Model } from '../model/model';
 import { Unawaited } from '../errors';
+import { Notices } from '../reactivity/notices';
 import type { Table } from '../schema/table';
 import { decides, viewDeciders } from './reads';
 
@@ -45,6 +48,8 @@ export class LiveRegistry {
 	private readonly reads = new Set<Promise<void>>();
 	/** The values the next catch-up asks again for. */
 	private readonly behind = new Set<Live>();
+	/** The values whose last asking failed: the next commit asks for them anew, since what they hold missed one. */
+	private readonly failed = new WeakSet<Live>();
 	/** Per class, how many commits touching its rows have been put right. */
 	private readonly commits = new Map<object, number>();
 	/** How many writes have begun; a write's number is the count when it began. */
@@ -78,10 +83,10 @@ export class LiveRegistry {
 		void this.turn(async () => {
 			const behind = [...this.behind];
 			this.behind.clear();
-			const failures = await LiveRegistry.settled(
+			const failures = await this.settled(
 				behind.map(live => [live, () => live.refetch()]),
 			);
-			for (const failure of failures) Unawaited.report(failure);
+			for (const failure of failures) Unawaited.hand(failure);
 		});
 	}
 
@@ -93,6 +98,23 @@ export class LiveRegistry {
 		const mine = Promise.all([this.last, ...this.reads]).then(work);
 		this.last = LiveRegistry.over(mine);
 		return mine;
+	}
+
+	/**
+	 * Runs `work`, which puts what one commit changed right, in a turn, and shows all of it at
+	 * once when it is done. What reads it has run again before this resolves.
+	 */
+	async commit<T>(work: () => Promise<T>): Promise<T> {
+		const done = await this.turn(async () => {
+			Notices.hold();
+			try {
+				return await work();
+			} finally {
+				Notices.release();
+			}
+		});
+		await tick();
+		return done;
 	}
 
 	/**
@@ -179,7 +201,7 @@ export class LiveRegistry {
 	}
 
 	/** Runs every one of `work` together; the failures, but for values released before they failed. */
-	private static async settled(
+	private async settled(
 		work: readonly (readonly [Live, () => Promise<void>])[],
 	): Promise<unknown[]> {
 		const failures: unknown[] = [];
@@ -187,8 +209,11 @@ export class LiveRegistry {
 			work.map(async ([live, run]) => {
 				try {
 					await run();
+					this.failed.delete(live);
 				} catch (error) {
-					if (!live.released) failures.push(error);
+					if (live.released) return;
+					this.failed.add(live);
+					failures.push(error);
 				}
 			}),
 		);
@@ -236,9 +261,10 @@ export class LiveRegistry {
 		}
 		for (const [live, parts] of concerned) {
 			work.set(live, async () => {
+				if (this.failed.has(live)) return live.refetch();
 				for (const mine of parts) await live.reconcile(mine, write);
 			});
 		}
-		return LiveRegistry.settled([...work]);
+		return this.settled([...work]);
 	}
 }

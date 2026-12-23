@@ -1,10 +1,10 @@
 import { Clock } from '../database/clock';
-import type {
-	Row,
+import {
 	Statement,
-	StatementSource,
-	StoredValue,
-	Value,
+	type Row,
+	type StatementSource,
+	type StoredValue,
+	type Value,
 } from '../database/statement';
 import type { Transaction } from '../database/transaction';
 import { ModelNotFoundError, OrmError, QueryError } from '../errors';
@@ -92,18 +92,24 @@ export class ModelQuery<M extends Model, R = any>
 		return (shaped as ModelQuery<M>).grouped().including(keyColumns);
 	}
 
-	/** @internal */
+	/** @internal The rows whose `columns` hold one of `keys`. An order or a limit holds over all of them, so they are read in one statement, which only a long list holding bytes does not fit. */
 	async getForKeys(
 		columns: readonly string[],
 		keys: readonly (readonly unknown[])[],
 		tx?: Transaction,
 	): Promise<M[]> {
+		if (keys.length === 0) return [];
+		if (this.builder.isOrdered || this.builder.hasLimitOrOffset) {
+			const whole = this.whereAnyOf(columns, keys);
+			if (whole.toStatement().params.length <= Statement.MAX_PARAMS)
+				return whole.getArray(tx);
+		}
+
 		const carried = this.toStatement().params.length;
 		const models: M[] = [];
 		for (const chunk of Chunks.of(keys, columns.length, carried)) {
-			models.push(
-				...(await this.whereAnyOf(columns, chunk).getArray(tx)),
-			);
+			const found = await this.whereAnyOf(columns, chunk).getArray(tx);
+			for (const model of found) models.push(model);
 		}
 		return models;
 	}
@@ -348,7 +354,12 @@ export class ModelQuery<M extends Model, R = any>
 
 	private judge(): Judge<M> {
 		const { builder, eager, modelClass } = this;
+		const shown = this.shownColumns();
 		return {
+			isWhole: row => {
+				const values = row.$attributes.all();
+				return shown.every(column => column in values);
+			},
 			matches: row => {
 				const truth = builder.judge(this.cells(row));
 				return truth === undefined ? undefined : truth === true;
@@ -358,6 +369,19 @@ export class ModelQuery<M extends Model, R = any>
 			load: rows =>
 				new EagerLoader(eager, undefined, true).load(rows, modelClass),
 		};
+	}
+
+	/** The columns of its own each row is read with. */
+	private shownColumns(): string[] {
+		const { builder, table } = this;
+		const columns = [...table.columns.keys()];
+		return !builder.hasSelection ||
+			builder.selects('*') ||
+			builder.selects(`${table.name}.*`)
+			? columns
+			: columns.filter(column =>
+					builder.selects(this.ofThisTable(column)),
+				);
 	}
 
 	private cells(model: M): CellReader {
@@ -471,16 +495,18 @@ export class ModelQuery<M extends Model, R = any>
 		// Added to the selection, which an ORDER BY or HAVING may name, rather than replacing it,
 		// unless the selection computes a value under that name, which is then the one asked for.
 		const { builder } = this;
+		const computed = builder.computed(column);
 		const rows = await this.run(
 			!builder.hasSelection
 				? builder.select(this.ofThisTable(column))
-				: builder.computes(column)
+				: computed !== null
 					? builder
 					: this.including([column]).builder,
 			tx,
 		);
+		const type = this.table.column(column);
 		return rows.map(
-			row => this.table.decode(row)[column] as ColumnsOf<M>[K],
+			row => type.decode(row[computed ?? column]) as ColumnsOf<M>[K],
 		);
 	}
 
