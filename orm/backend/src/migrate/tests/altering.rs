@@ -1,6 +1,7 @@
 //! Several changes to one table in one alteration.
 
 use super::*;
+use crate::migrate::Type;
 
 struct CreateDocs;
 
@@ -58,4 +59,47 @@ fn a_column_added_in_place_of_a_dropped_foreign_key_starts_with_its_default() {
             ["1", "1"]
         );
     });
+}
+
+struct NeverReusedLater;
+
+impl Migration for NeverReusedLater {
+    const NAME: &'static str = "never_reused_later";
+
+    fn up(schema: &mut Schema) {
+        schema.alter("users", |table| {
+            table.integer("number").default(0).never_reused();
+        });
+    }
+}
+
+#[test]
+#[should_panic(
+    expected = "column number of users is never reused, which only an integer primary key can be"
+)]
+fn a_column_added_as_never_reused_is_refused_when_the_set_is_built() {
+    let _ = crate::migrations![CreateUsers, NeverReusedLater];
+}
+
+struct TextJobId;
+
+impl Migration for TextJobId {
+    const NAME: &'static str = "text_job_id";
+
+    fn up(schema: &mut Schema) {
+        schema.create("jobs", |table| {
+            table.id().never_reused();
+        });
+        schema.alter("jobs", |table| {
+            table.change("id").retype(Type::Text);
+        });
+    }
+}
+
+#[test]
+#[should_panic(
+    expected = "column id of jobs is never reused, which only an integer primary key can be"
+)]
+fn a_never_reused_key_made_text_is_refused_when_the_set_is_built() {
+    let _ = crate::migrations![TextJobId];
 }

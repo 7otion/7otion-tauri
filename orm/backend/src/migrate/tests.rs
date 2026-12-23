@@ -839,10 +839,7 @@ fn a_view_may_end_in_a_semicolon_and_a_remark() {
             .unwrap();
         let (_databases, database) = open(&directory, crate::migrations![RemarkedView]).await;
 
-        assert_eq!(
-            strings(&database, "SELECT mark FROM remarks").await,
-            [";"]
-        );
+        assert_eq!(strings(&database, "SELECT mark FROM remarks").await, [";"]);
     });
 }
 
