@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::{Deref, DerefMut};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -36,6 +36,7 @@ static NEXT_TRANSACTION: AtomicU64 = AtomicU64::new(1);
 /// One open database file: a writer connection, and read-only connections for everything else.
 pub struct Database {
     id: String,
+    path: PathBuf,
     config: DatabaseConfig,
     writer: Arc<Mutex<Writer>>,
     teller: Arc<Teller>,
@@ -105,6 +106,7 @@ impl Database {
 
         Ok(Self {
             id,
+            path: path.to_path_buf(),
             config,
             writer: Arc::new(Mutex::new(Writer {
                 connection: Some(writer),
@@ -394,7 +396,20 @@ impl Database {
                 waited_ms: wait.as_millis() as u64,
             })?;
 
-        self.teller.begin(writer.open(&self.id)?).await?;
+        let connection = writer.open(&self.id)?;
+        let seen = sqlx::query(SEE_SCHEMA).execute(&mut *connection).await;
+        if let Err(sqlx::Error::WorkerCrashed) = seen {
+            tracing::error!(database = %self.id, "the writer connection crashed and is opened again");
+            *connection = self.open_writer().await?;
+        }
+        self.teller.begin(connection).await?;
+        Ok(writer)
+    }
+
+    /// In place of one whose worker panicked in sqlx, on which nothing runs any more.
+    async fn open_writer(&self) -> Result<SqliteConnection> {
+        let mut writer = self.config.connect(&self.path, false).await?;
+        self.teller.prepare(&mut writer).await?;
         Ok(writer)
     }
 

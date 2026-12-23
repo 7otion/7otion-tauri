@@ -172,3 +172,27 @@ fn a_transaction_of_rusts_sees_a_change_made_elsewhere_while_it_waited() {
         assert_eq!(waiting.await.unwrap().unwrap(), 3);
     });
 }
+
+#[test]
+fn a_writer_whose_connection_crashed_is_replaced() {
+    let directory = TempDirectory::new("crashed");
+    run(async {
+        let databases = directory.databases();
+        let (handle, database) = open(&databases, None).await;
+        exec(&database, handle, CREATE, None).await;
+
+        {
+            let mut writer = database.lock().await.unwrap();
+            // sqlx's worker panics on a placeholder numbered from zero.
+            let _ = sqlx::query("SELECT $0").bind(1).execute(&mut *writer).await;
+        }
+
+        exec(&database, handle, "INSERT INTO t VALUES (2, 2)", None).await;
+        let tx = database.begin(handle).await.unwrap();
+        assert_eq!(
+            scalar(&database, handle, "SELECT count(*) FROM t", Some(tx)).await,
+            json!(2)
+        );
+        database.commit(handle, tx).await.unwrap();
+    });
+}

@@ -41,24 +41,29 @@ impl Teller {
         database: String,
         notify: Option<Notify>,
     ) -> Result<Self> {
-        let has_history = Steps(connection).exist().await?;
-        let shapes = Shapes::read(connection).await?;
-        if has_history {
+        let teller = Self {
+            database,
+            shapes: Shapes::read(connection).await?,
+            has_history: Steps(connection).exist().await?,
+            taken: AtomicU64::new(0),
+            notify,
+        };
+        teller.prepare(connection).await?;
+        Ok(teller)
+    }
+
+    /// What it needs on a connection before that is the writer.
+    pub(crate) async fn prepare(&self, connection: &mut SqliteConnection) -> Result<()> {
+        if self.has_history {
             // A REPLACE deletes the row in its way, which fires that row's triggers only so.
             sqlx::query("PRAGMA recursive_triggers = ON")
                 .execute(&mut *connection)
                 .await?;
         }
-        if notify.is_some() {
-            Watch::install(connection, &shapes).await?;
+        if self.notify.is_some() {
+            Watch::install(connection, &self.shapes).await?;
         }
-        Ok(Self {
-            database,
-            shapes,
-            has_history,
-            taken: AtomicU64::new(0),
-            notify,
-        })
+        Ok(())
     }
 
     /// Whoever takes the writer next makes a step of its own.
