@@ -281,8 +281,9 @@ transaction, or one statement outside any.
 
 What the file's history holds follows `rename`, `drop` and new columns by itself. A
 migration whose `execute` changes rows of a recorded table, that gives a column
-another type, or that requires a column old rows have no value for, is as far back
-as undo then goes. `convert_history` takes it past:
+another type, that makes a generated column an ordinary one, or that requires a
+column old rows have no value for, is as far back as undo then goes.
+`convert_history` takes it past:
 
 ```rust
 schema.alter("people", |table| {
