@@ -1,6 +1,8 @@
 use serde::Serialize;
 use sqlx::error::ErrorKind;
 
+use crate::history::Position;
+
 /// What went wrong, as the JavaScript side is given it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -268,6 +270,9 @@ pub struct Failure {
     pub error: Error,
     /// The statement carried a transaction, and SQLite ended it.
     pub transaction_ended: bool,
+    /// Where the history stands after it, as an answer tells it: a script keeps what its
+    /// statements before the failure wrote.
+    pub(crate) position: Option<Box<Position>>,
 }
 
 impl<E: Into<Error>> From<E> for Failure {
@@ -275,6 +280,7 @@ impl<E: Into<Error>> From<E> for Failure {
         Self {
             error: error.into(),
             transaction_ended: false,
+            position: None,
         }
     }
 }
@@ -290,12 +296,15 @@ impl Serialize for Failure {
             code: Code,
             message: &'a str,
             transaction_ended: bool,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            position: Option<&'a Position>,
         }
 
         Wire {
             code: self.error.code(),
             message: &self.error.to_string(),
             transaction_ended: self.transaction_ended,
+            position: self.position.as_deref(),
         }
         .serialize(serializer)
     }

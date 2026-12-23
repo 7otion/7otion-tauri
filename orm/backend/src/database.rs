@@ -189,20 +189,27 @@ impl Database {
             let waited = waiting.elapsed();
             let connection = writer.open(&self.id)?;
             let running = Instant::now();
-            let result = Self::run_counted(connection, sql, params).await;
+            let mut result = Self::run_counted(connection, sql, params).await;
             let ran = running.elapsed();
 
             // A script may open a transaction and stop short of ending it; the writer is
             // never handed on inside one.
             if Self::ended(connection).await == Some(false) {
                 let _ = sqlx::query("ROLLBACK").execute(&mut *connection).await;
-                result?;
-                return Err(Error::LeftOpen.into());
+                result = result.and(Err(Error::LeftOpen));
             }
-            return Ok(Answer {
-                position: self.teller.position(connection).await,
-                ..Self::timed(result?, waited, ran)
-            });
+            let position = self.teller.position(connection).await;
+            return match result {
+                Ok(answer) => Ok(Answer {
+                    position,
+                    ..Self::timed(answer, waited, ran)
+                }),
+                Err(error) => Err(Failure {
+                    error,
+                    transaction_ended: false,
+                    position: position.map(Box::new),
+                }),
+            };
         };
 
         let pinned = self.pinned(handle, tx).await?;
@@ -235,6 +242,7 @@ impl Database {
             Err(error) => Err(Failure {
                 error,
                 transaction_ended: ended,
+                position: None,
             }),
         }
     }

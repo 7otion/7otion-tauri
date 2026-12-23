@@ -50,7 +50,8 @@ for the writer with `writer_wait(duration)`, and the number of readers, 4, with
 Values are `null`, booleans, numbers, strings and `{ "blob": "<base64>" }`.
 Integers beyond 2^53 are rejected rather than rounded.
 
-Failed commands reject with `{ code, message, transactionEnded }`.
+Failed commands reject with `{ code, message, transactionEnded }`, and with a
+`position` where a statement that failed left the file's history.
 
 ## Using it from Rust
 
