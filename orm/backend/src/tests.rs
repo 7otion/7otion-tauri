@@ -1,6 +1,7 @@
 //! What the crate promises the JavaScript side, and what it does around the edges.
 
 mod placeholders;
+mod schema_changes;
 mod scripts;
 
 use std::collections::HashMap;

@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use serde_json::Value as JsonValue;
-use sqlx::sqlite::SqliteConnection;
-use sqlx::{Column, Connection, Either, Executor, Row, Statement};
+use sqlx::sqlite::{SqliteConnection, SqliteTransactionManager};
+use sqlx::{Column, Connection, Either, Executor, Row, Statement, TransactionManager, raw_sql};
 use tokio::sync::{Mutex, OwnedMutexGuard, Semaphore, SemaphorePermit};
 use tokio::time::timeout;
 
@@ -17,6 +17,7 @@ use crate::databases::HandleId;
 use crate::error::{Error, Failure, Result};
 use crate::held_writer::HeldWriter;
 use crate::history::{Notify, Position, Steps, Teller};
+use crate::hold::Hold;
 use crate::migrate::Migrations;
 use crate::placeholders::{Placeholders, numbered};
 use crate::value;
@@ -26,6 +27,9 @@ pub(crate) type TxId = u64;
 
 /// Short, since every database's commands wait while one closes.
 const CLOSING_READS_WAIT: Duration = Duration::from_secs(1);
+
+/// Has a connection read the schema again if it changed since it last did.
+const SEE_SCHEMA: &str = "SELECT 1 FROM sqlite_master LIMIT 1";
 
 static NEXT_TRANSACTION: AtomicU64 = AtomicU64::new(1);
 
@@ -169,25 +173,12 @@ impl Database {
         let Some(tx) = tx else {
             if !Self::needs_writer(sql) {
                 let waiting = Instant::now();
-                let mut reader = self.readers.acquire(&self.id).await?;
+                let mut reader = self.reader().await?;
                 let waited = waiting.elapsed();
-                // A reader prepares against the schema it last read; after the writer changed it,
-                // sqlx would keep the old columns while SQLite answers with the new ones.
-                let _ = sqlx::query("SELECT 1 FROM sqlite_master LIMIT 1")
-                    .fetch_optional(&mut *reader)
-                    .await;
                 if Self::reads_only(&mut reader, sql).await {
                     let running = Instant::now();
-                    let result = Self::run_prepared(&mut reader, sql, params).await;
-                    let ran = running.elapsed();
-
-                    // A reader is never handed back inside a transaction, which would hold its snapshot.
-                    if Self::ended(&mut reader).await == Some(false) {
-                        let _ = sqlx::query("ROLLBACK").execute(&mut *reader).await;
-                        result?;
-                        return Err(Error::LeftOpen.into());
-                    }
-                    return Ok(Self::timed(result?, waited, ran));
+                    let answer = Self::run_prepared(&mut reader, sql, params).await?;
+                    return Ok(Self::timed(answer, waited, running.elapsed()));
                 }
             }
 
@@ -249,11 +240,7 @@ impl Database {
     /// Takes the writer and keeps it until the transaction ends.
     pub(crate) async fn begin(&self, handle: HandleId) -> Result<TxId> {
         let mut writer = self.acquire_writer().await?;
-        sqlx::query("BEGIN IMMEDIATE")
-            .execute(&mut *writer.open(&self.id)?)
-            .await?;
-
-        let step = match self.open_step(writer.open(&self.id)?).await {
+        let step = match self.open_transaction(writer.open(&self.id)?).await {
             Ok(step) => step,
             Err(error) => {
                 let _ = sqlx::query("ROLLBACK")
@@ -292,7 +279,11 @@ impl Database {
         Ok(tx)
     }
 
-    async fn open_step(&self, connection: &mut SqliteConnection) -> Result<Option<i64>> {
+    /// Answers the step it makes.
+    async fn open_transaction(&self, connection: &mut SqliteConnection) -> Result<Option<i64>> {
+        (&mut *connection)
+            .execute(raw_sql(Hold::Write.begin()))
+            .await?;
         if !self.teller.has_history {
             return Ok(None);
         }
@@ -385,11 +376,12 @@ impl Database {
         Ok(())
     }
 
+    /// A reader at one moment of the file until it drops. SQLite prepares a statement again when
+    /// the schema changed under it, while sqlx keeps the columns it was first prepared with.
     pub(crate) async fn reader(&self) -> Result<Reader<'_>> {
         let mut reader = self.readers.acquire(&self.id).await?;
-        let _ = sqlx::query("SELECT 1 FROM sqlite_master LIMIT 1")
-            .fetch_optional(&mut *reader)
-            .await;
+        SqliteTransactionManager::begin(&mut reader, None).await?;
+        sqlx::query(SEE_SCHEMA).execute(&mut *reader).await?;
         Ok(reader)
     }
 
@@ -511,41 +503,43 @@ impl Database {
         })
     }
 
-    /// On the writer, a statement that changes rows and returns them runs inside a savepoint: its
-    /// rows become JSON only once it has run, and a row that cannot leaves nothing behind.
+    /// On the writer, a statement that returns rows runs inside a `Hold`.
     async fn run_on_writer(
         connection: &mut SqliteConnection,
+        statement: &Inspected,
         sql: &str,
         params: Vec<JsonValue>,
     ) -> Result<Answer> {
-        let returns_rows = !(&mut *connection).prepare(sql).await?.columns().is_empty();
-        let writes = !Self::inspect(connection, sql).await?.readonly;
         // A PRAGMA may refuse to run inside a transaction, as `journal_mode` does.
         let pragma = Self::first_word(sql)
             .get(..6)
             .is_some_and(|word| word.eq_ignore_ascii_case("PRAGMA"));
-        if !(returns_rows && writes) || pragma {
+        let hold = match statement {
+            _ if pragma || !statement.returns_rows => None,
+            Inspected {
+                readonly: false, ..
+            } if statement.is_outside => Some(Hold::Write),
+            Inspected {
+                readonly: false, ..
+            } => Some(Hold::Savepoint),
+            _ => (statement.is_outside && statement.alone).then_some(Hold::Read),
+        };
+        let Some(hold) = hold else {
             return Self::run_prepared(connection, sql, params).await;
-        }
+        };
 
-        sqlx::query("SAVEPOINT orm_answer")
-            .execute(&mut *connection)
-            .await?;
-        let answer = Self::run_prepared(connection, sql, params).await;
-        // After a failed statement either may fail harmlessly: a statement that ended the
-        // transaction took the savepoint with it.
-        if answer.is_err() {
-            let _ = sqlx::query("ROLLBACK TO orm_answer")
-                .execute(&mut *connection)
-                .await;
-        }
-        let released = sqlx::query("RELEASE orm_answer")
-            .execute(&mut *connection)
-            .await;
-        // Outside a transaction the RELEASE is the commit, where a deferred constraint fails.
-        match (answer, released) {
-            (Ok(_), Err(error)) => Err(error.into()),
-            (answer, _) => answer,
+        (&mut *connection).execute(raw_sql(hold.begin())).await?;
+        match Self::run_prepared(connection, sql, params).await {
+            Ok(answer) => {
+                // Outside a transaction this is the commit, where a deferred constraint fails.
+                (&mut *connection).execute(raw_sql(hold.keep())).await?;
+                Ok(answer)
+            }
+            Err(error) => {
+                // It may fail harmlessly: a statement that ended the transaction left nothing to undo.
+                let _ = (&mut *connection).execute(raw_sql(hold.undo())).await;
+                Err(error)
+            }
         }
     }
 
@@ -559,7 +553,7 @@ impl Database {
             return Err(Error::ScriptPlaceholder);
         }
 
-        (&mut *connection).execute(sqlx::raw_sql(sql)).await?;
+        (&mut *connection).execute(raw_sql(sql)).await?;
         Ok(Answer {
             columns: Vec::new(),
             rows: Vec::new(),
@@ -585,11 +579,11 @@ impl Database {
             .await?;
 
         // One statement answers its rows; a script of several answers none.
-        let alone = Self::inspect(connection, sql).await?.alone;
-        let answer = if params.is_empty() && !alone {
+        let statement = Self::inspect(connection, sql).await?;
+        let answer = if params.is_empty() && !statement.alone {
             Self::run_script(connection, sql).await?
         } else {
-            Self::run_on_writer(connection, sql, params).await?
+            Self::run_on_writer(connection, &statement, sql, params).await?
         };
 
         let (changes, after): (i64, i64) = sqlx::query_as("SELECT changes(), total_changes()")
@@ -692,11 +686,14 @@ impl Database {
 
             // Of a text that holds no statement `statement` is null, which these take.
             let readonly = libsqlite3_sys::sqlite3_stmt_readonly(statement) != 0;
+            let returns_rows = libsqlite3_sys::sqlite3_column_count(statement) > 0;
             libsqlite3_sys::sqlite3_finalize(statement);
             let past = tail.cast::<u8>().offset_from_unsigned(sql.as_ptr());
             Ok(Inspected {
                 alone: Self::first_word(&sql[past..]).is_empty(),
                 readonly,
+                returns_rows,
+                is_outside: libsqlite3_sys::sqlite3_get_autocommit(database) != 0,
             })
         }
     }
@@ -716,6 +713,9 @@ struct Inspected {
     /// Nothing but whitespace follows it: not a script.
     alone: bool,
     readonly: bool,
+    returns_rows: bool,
+    /// The connection is outside any transaction.
+    is_outside: bool,
 }
 
 impl Writer {
@@ -790,8 +790,11 @@ impl Drop for Reader<'_> {
         if self.readers.permits.is_closed() {
             return;
         }
-        if let (Some(connection), Ok(mut idle)) = (self.connection.take(), self.readers.idle.lock())
+        if let (Some(mut connection), Ok(mut idle)) =
+            (self.connection.take(), self.readers.idle.lock())
         {
+            // Sent without waiting: whatever the connection is asked next comes after it.
+            SqliteTransactionManager::start_rollback(&mut connection);
             idle.push(connection);
         }
     }

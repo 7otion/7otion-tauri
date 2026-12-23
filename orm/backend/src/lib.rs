@@ -8,6 +8,7 @@ mod databases;
 mod error;
 mod held_writer;
 mod history;
+mod hold;
 mod key;
 pub mod migrate;
 pub mod model;

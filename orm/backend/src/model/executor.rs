@@ -8,6 +8,7 @@ use super::field::{Field, SqlValue};
 use crate::database::Database;
 use crate::error::{Error, Result};
 use crate::held_writer::HeldWriter;
+use crate::hold::Hold;
 
 pub struct Row {
     table: &'static str,
@@ -136,7 +137,7 @@ impl Database {
             database: self,
             writer: Mutex::new(Some(self.hold_writer().await?)),
         };
-        transaction.execute("BEGIN IMMEDIATE", Vec::new()).await?;
+        transaction.execute(Hold::Write.begin(), Vec::new()).await?;
         Ok(transaction)
     }
 }
