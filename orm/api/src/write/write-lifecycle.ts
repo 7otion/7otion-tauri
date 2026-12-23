@@ -206,9 +206,11 @@ export class WriteLifecycle<M extends Model> {
 			key: WriteLifecycle.keyBefore(model, changes),
 			at,
 		}));
-		this.recorded.push(...entries);
+		for (const entry of entries) {
+			this.recorded.push(entry);
+			for (const queued of this.queued) queued.entries.push(entry);
+		}
 		this.settlement.record(entries);
-		for (const queued of this.queued) queued.entries.push(...entries);
 
 		for (const verb of [...this.verbs].reverse())
 			await this.fire(verb, 'after', written);

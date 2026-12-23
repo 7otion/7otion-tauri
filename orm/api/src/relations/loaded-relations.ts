@@ -264,7 +264,8 @@ export class LoadedRelations {
 				) {
 					return false;
 				}
-				next.push(...Collection.modelsIn(held));
+				for (const related of Collection.modelsIn(held))
+					next.push(related);
 			}
 			models = next;
 		}

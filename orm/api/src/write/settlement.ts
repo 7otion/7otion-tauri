@@ -91,7 +91,7 @@ export class Settlement {
 	}
 
 	record(entries: readonly Entry[]): void {
-		this.entries.push(...entries);
+		for (const entry of entries) this.entries.push(entry);
 	}
 
 	queue(

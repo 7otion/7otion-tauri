@@ -320,7 +320,7 @@ export class LiveCollection<M extends Model>
 			if (!row.$exists) touched.delete(row as M);
 		}
 
-		const joined: M[] = [];
+		let joined: readonly M[] = [];
 		if (!ask && judge && touched.size > 0) {
 			const judged = LiveCollection.judged(judge, rows, touched, bounded);
 			// A row that joins has its relations asked for, which waits too while paused.
@@ -331,7 +331,7 @@ export class LiveCollection<M extends Model>
 				ask = true;
 			} else {
 				rows = judged.rows;
-				joined.push(...judged.joined);
+				joined = judged.joined;
 			}
 		}
 

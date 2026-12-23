@@ -1,10 +1,10 @@
 import { Clock } from '../database/clock';
-import type {
-	Row,
+import {
 	Statement,
-	StatementSource,
-	StoredValue,
-	Value,
+	type Row,
+	type StatementSource,
+	type StoredValue,
+	type Value,
 } from '../database/statement';
 import type { Transaction } from '../database/transaction';
 import { ModelNotFoundError, OrmError, QueryError } from '../errors';
@@ -92,18 +92,24 @@ export class ModelQuery<M extends Model, R = any>
 		return (shaped as ModelQuery<M>).grouped().including(keyColumns);
 	}
 
-	/** @internal */
+	/** @internal The rows whose `columns` hold one of `keys`. An order or a limit holds over all of them, so they are read in one statement, which only a long list holding bytes does not fit. */
 	async getForKeys(
 		columns: readonly string[],
 		keys: readonly (readonly unknown[])[],
 		tx?: Transaction,
 	): Promise<M[]> {
+		if (keys.length === 0) return [];
+		if (this.builder.isOrdered || this.builder.hasLimitOrOffset) {
+			const whole = this.whereAnyOf(columns, keys);
+			if (whole.toStatement().params.length <= Statement.MAX_PARAMS)
+				return whole.getArray(tx);
+		}
+
 		const carried = this.toStatement().params.length;
 		const models: M[] = [];
 		for (const chunk of Chunks.of(keys, columns.length, carried)) {
-			models.push(
-				...(await this.whereAnyOf(columns, chunk).getArray(tx)),
-			);
+			const found = await this.whereAnyOf(columns, chunk).getArray(tx);
+			for (const model of found) models.push(model);
 		}
 		return models;
 	}
