@@ -356,7 +356,10 @@ export class ModelQuery<M extends Model, R = any>
 			ordered: builder.isOrdered,
 			order: (a, b) => builder.order(this.cells(a), this.cells(b)),
 			load: rows =>
-				new EagerLoader(eager, undefined, true).load(rows, modelClass),
+				new EagerLoader(eager, undefined, 'kept').load(
+					rows,
+					modelClass,
+				),
 		};
 	}
 
@@ -386,7 +389,8 @@ export class ModelQuery<M extends Model, R = any>
 		);
 		const models = rows.map(row => hydrator.hydrate(row));
 
-		await new EagerLoader(this.eager, tx, keepLoaded).load(
+		const held = keepLoaded ? 'kept' : 'anew';
+		await new EagerLoader(this.eager, tx, held).load(
 			models,
 			this.modelClass,
 		);

@@ -229,7 +229,7 @@ export class LoadedRelations {
 		}
 		const relatedClass = this.modelClass().$relation(name).relatedClass?.();
 		if (beneath.size === 0 || rows.length === 0 || !relatedClass) return;
-		await new EagerLoader(beneath, undefined, true).load(
+		await new EagerLoader(beneath, undefined, 'kept').load(
 			rows,
 			relatedClass,
 		);
@@ -410,7 +410,7 @@ export class LoadedRelations {
 
 	/** Loads even what is loaded already; a call made after it began joins no load begun before. */
 	async replay(paths: EagerPaths, tx?: Transaction): Promise<void> {
-		const loader = new EagerLoader(paths, tx);
+		const loader = new EagerLoader(paths, tx, 'again');
 		loader.begin([this.model]);
 		const loading = loader.load([this.model], this.modelClass());
 
@@ -458,10 +458,11 @@ export class LoadedRelations {
 			if (path !== head) await this.load(head, tx);
 
 			// Each prefix under its recorded constraint, should a segment cleared meanwhile load again.
-			const mine = new EagerLoader(this.recorded([path]), tx, true).load(
-				[this.model],
-				this.modelClass(),
-			);
+			const mine = new EagerLoader(
+				this.recorded([path]),
+				tx,
+				'kept',
+			).load([this.model], this.modelClass());
 			this.running.set(head, mine);
 			try {
 				await mine;
