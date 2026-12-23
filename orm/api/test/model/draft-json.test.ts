@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { Statement } from '../../src/database/statement';
 import { Model } from '../../src/model/model';
 import { Column } from '../../src/schema/column';
+import { Watch } from '../../test-kit/watch.svelte';
 import { Held } from '../harness/held';
 import { User } from '../harness/models';
 import { OrmBed } from '../harness/orm';
@@ -128,18 +129,6 @@ describe('JSON on a draft', () => {
 			expect(user.draft().settings!.theme).toBe('light');
 		});
 
-		test('an object the app put in is its own again once saved', async () => {
-			const board = await Board.create({ items: [] });
-			const form = { name: 'a' };
-
-			board.draft().items.push(form);
-			await board.save();
-			form.name = '';
-
-			expect(board.isDirty).toBe(false);
-			expect(board.draft().items[0]!.name).toBe('a');
-		});
-
 		test('a value another write changed gives way to it', async () => {
 			const board = await Board.create({ items: [{ name: 'a' }] });
 			board.draft().items.push({ name: 'b' });
@@ -152,36 +141,90 @@ describe('JSON on a draft', () => {
 		});
 	});
 
-	test('elements moved about over and over are held as they are, not in layers', async () => {
-		const board = await Board.create({
-			items: [{ name: 'a' }, { name: 'b' }, { name: 'c' }],
+	describe('its elements', () => {
+		const abc = () =>
+			Board.create({
+				items: [{ name: 'a' }, { name: 'b' }, { name: 'c' }],
+			});
+
+		test('are found and removed by the element read before', async () => {
+			const board = await abc();
+			const draft = board.draft();
+			const [first, second] = draft.items;
+
+			draft.items.splice(draft.items.indexOf(second!), 1);
+			expect(draft.items.map(item => item.name)).toEqual(['a', 'c']);
+			draft.items = draft.items.filter(item => item !== first);
+			await board.save();
+
+			expect(names(board)).toEqual(['c']);
 		});
-		const draft = board.draft();
-		let reads = 0;
-		const meta = new Proxy(
-			{ note: 'n' },
-			{
-				get: (inner, key) => {
-					reads++;
-					return Reflect.get(inner, key);
-				},
-			},
-		);
-		draft.items[0] = { name: 'a', meta };
-		const readsOfOne = () => {
-			reads = 0;
-			expect(draft.items[0]!.meta!.note).toBe('n');
-			return reads;
-		};
-		const before = readsOfOne();
 
-		for (let move = 0; move < 12; move++) {
-			draft.items.push(draft.items.shift()!);
-			draft.items = [...draft.items];
-		}
+		test('stay the same ones moved about, and edit the draft from their new place', async () => {
+			const board = await abc();
+			const draft = board.draft();
+			const first = draft.items[0]!;
 
-		expect(readsOfOne()).toBe(before);
-		await board.save();
-		expect(names(board)).toEqual(['a', 'b', 'c']);
+			for (let move = 0; move < 12; move++) {
+				draft.items.push(draft.items.shift()!);
+				draft.items = [...draft.items];
+			}
+			expect(draft.items[0]).toBe(first);
+			first.name = 'z';
+			await board.save();
+
+			expect(names(board)).toEqual(['z', 'b', 'c']);
+		});
+
+		test('show an edit to what holds one, or only lists its keys', async () => {
+			const board = await abc();
+			const item = board.draft().items[0]!;
+			const shown = new Watch(() => item.name);
+			const keys = new Watch(() => Object.keys(item));
+			const hasMeta = new Watch(() => 'meta' in item);
+
+			item.name = 'z';
+			item.meta = { note: 'n' };
+
+			expect(shown.last).toBe('z');
+			expect(keys.last).toEqual(['name', 'meta']);
+			expect(hasMeta.last).toBe(true);
+			for (const watch of [shown, keys, hasMeta]) watch.stop();
+		});
+	});
+
+	describe('is the draft’s own', () => {
+		test('when it came from another draft', async () => {
+			const one = await Board.create({ items: [{ name: 'a' }] });
+			const other = await Board.create({ items: [] });
+
+			other.draft().items = one.draft().items;
+			other.draft().items.push({ name: 'b' });
+			other.draft().items[0]!.name = 'z';
+
+			expect(one.isDirty).toBe(false);
+			expect(one.draft().items).toEqual([{ name: 'a' }]);
+		});
+
+		test('when two new models were given one object', () => {
+			const DEFAULTS = { items: [{ name: 'a' }] };
+			const one = new Board().fill(DEFAULTS);
+			const other = new Board().fill(DEFAULTS);
+
+			one.draft().items[0]!.name = 'z';
+
+			expect(other.draft().items[0]!.name).toBe('a');
+			expect(DEFAULTS.items[0]!.name).toBe('a');
+		});
+
+		test('when an object put inside is edited after', async () => {
+			const board = await Board.create({ items: [] });
+			const form = { name: 'a' };
+
+			board.draft().items.push(form);
+			form.name = '';
+
+			expect(board.draft().items[0]!.name).toBe('a');
+		});
 	});
 });

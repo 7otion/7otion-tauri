@@ -161,7 +161,7 @@ export class Drafts {
 					const before = owner.$attributes.draftValue(column);
 					owner.$attributes.assign(
 						column,
-						DraftJson.standsFor(owner, value, column),
+						DraftJson.taken(owner, value, column),
 					);
 					const shown = owner.$attributes.draftValue(column);
 					owner.$edited(type.storesAs(shown, before) ? [] : [column]);

@@ -1,4 +1,6 @@
+import { DraftReaders } from './draft-readers';
 import type { Model } from './model';
+import type { ModelClass } from './types';
 
 /** What a proxy handed out by a draft stands for. */
 interface Source {
@@ -14,8 +16,8 @@ interface Source {
 export class DraftJson {
 	/** By the proxy handed out. */
 	private static readonly sources = new WeakMap<object, Source>();
-	/** Objects the app put inside a draft's value, which it may hold on to. */
-	private static readonly given = new WeakSet<object>();
+	/** By the object it stands for, so an element read twice is the same one. */
+	private static readonly handed = new WeakMap<object, object>();
 
 	/** Whether a proxy can stand for `value`, to announce its edits in place; a built-in, as a date, bytes or a `Map`, refuses its methods on one. */
 	static wraps(value: object): boolean {
@@ -25,6 +27,15 @@ export class DraftJson {
 
 	static of(owner: Model, value: object, column: string): object {
 		const target = DraftJson.standsFor(owner, value, column) as object;
+		const held = DraftJson.handed.get(target);
+		if (held && DraftJson.standsFor(owner, held, column) === target)
+			return held;
+
+		// The same object before and after an edit: what shows a part of it follows the column itself.
+		const seen = () => {
+			owner.$signals.readEdit(column);
+			DraftReaders.read(owner, column);
+		};
 		const noted = (): true => {
 			if (owner.$attributes.isPending(column))
 				owner.$attributes.edited(column);
@@ -33,6 +44,7 @@ export class DraftJson {
 		};
 		const proxy = new Proxy(target, {
 			get(inner, key, receiver) {
+				seen();
 				const value = Reflect.get(inner, key, receiver);
 				return value !== null &&
 					typeof value === 'object' &&
@@ -46,6 +58,14 @@ export class DraftJson {
 				const same =
 					key in inner && Object.is(Reflect.get(inner, key), taken);
 				return Reflect.set(inner, key, taken) && (same || noted());
+			},
+			has(inner, key) {
+				seen();
+				return Reflect.has(inner, key);
+			},
+			ownKeys(inner) {
+				seen();
+				return Reflect.ownKeys(inner);
 			},
 			deleteProperty: (inner, key) =>
 				Reflect.deleteProperty(inner, key) && noted(),
@@ -66,6 +86,7 @@ export class DraftJson {
 				) && noted(),
 		});
 		DraftJson.sources.set(proxy, { owner, column, target });
+		DraftJson.handed.set(target, proxy);
 		return proxy;
 	}
 
@@ -78,33 +99,18 @@ export class DraftJson {
 			: value;
 	}
 
-	/** Whether an edit somewhere in `value` would be refused: a part of it was read from a model, or frozen by the app. */
-	static holdsFrozen(value: unknown, seen = new Set<object>()): boolean {
-		if (value === null || typeof value !== 'object') return false;
-		if (seen.has(value) || DraftJson.sources.has(value)) return false;
-		seen.add(value);
-		return (
-			Object.isFrozen(value) ||
-			Object.values(value).some(inner =>
-				DraftJson.holdsFrozen(inner, seen),
-			)
-		);
+	/**
+	 * `value` as it goes into that draft column: JSON in objects of its own, so an edit on either
+	 * side is not the other's, but for the column's own elements, which stay the ones held.
+	 */
+	static taken(owner: Model, value: unknown, column: string): unknown {
+		const { table } = owner.constructor as unknown as ModelClass;
+		return table.column(column).isJson
+			? DraftJson.copied(owner, value, column)
+			: DraftJson.standsFor(owner, value, column);
 	}
 
-	/** Puts copies, out of `stored`, in place of the objects in `value` the app gave: once saved, what it does with them is no edit. */
-	static release(value: object, stored: unknown): void {
-		const kept = value as Record<string, unknown>;
-		const read = stored as Readonly<Record<string, unknown>>;
-		for (const [key, inner] of Object.entries(kept)) {
-			if (inner === null || typeof inner !== 'object') continue;
-			if (DraftJson.given.has(inner))
-				kept[key] = structuredClone(read[key]);
-			else DraftJson.release(inner, read[key]);
-		}
-	}
-
-	/** `value` as it goes inside the draft: one it can edit in place. */
-	private static taken(
+	private static copied(
 		owner: Model,
 		value: unknown,
 		column: string,
@@ -112,9 +118,16 @@ export class DraftJson {
 		const meant = DraftJson.standsFor(owner, value, column);
 		if (meant === null || typeof meant !== 'object' || meant !== value)
 			return meant;
-		if (DraftJson.holdsFrozen(meant))
+		// A date, and whatever else writes itself as JSON.
+		if (!DraftJson.wraps(meant) || 'toJSON' in meant)
 			return JSON.parse(JSON.stringify(meant));
-		DraftJson.given.add(meant);
-		return meant;
+		if (Array.isArray(meant))
+			return meant.map(inner => DraftJson.copied(owner, inner, column));
+		return Object.fromEntries(
+			Object.entries(meant).map(([key, inner]) => [
+				key,
+				DraftJson.copied(owner, inner, column),
+			]),
+		);
 	}
 }

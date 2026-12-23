@@ -63,6 +63,20 @@ user.settings.theme = 'dark'; // throws
 user.draft().settings.theme = 'dark'; // fine
 ```
 
+A draft keeps JSON of its own: what is assigned to it, or put inside, is copied, so
+a later change to the object given is not the draft's.
+
+```ts
+const { items } = list.draft();
+items.push(item);
+item.done = true; // not in the draft
+items.at(-1)!.done = true; // in the draft
+```
+
+Fields a model class declares beside its columns are not on its draft, and the
+methods of a class of your own in a column can't use `#private` fields there: read
+both from the model.
+
 A new model has nothing in the database yet, so read it through its draft until
 it is saved.
 

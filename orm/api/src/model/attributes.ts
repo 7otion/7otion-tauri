@@ -3,7 +3,6 @@ import type { Transaction } from '../database/transaction';
 import { OrmError } from '../errors';
 import type { Table } from '../schema/table';
 import type { Cell } from '../sql/conditions';
-import { DraftJson } from './draft-json';
 import { Flights, type Flight } from './flights';
 
 /**
@@ -17,8 +16,6 @@ export class Attributes {
 	private loaded = false;
 	/** Pending values equal to the committed one, no edit while they stay so: when each was assigned, on `Clock`; 0 for one nobody assigned. */
 	private readonly unedited = new Map<string, number>();
-	/** Pending objects made here, which the app reaches through the draft alone. */
-	private readonly made = new WeakSet<object>();
 	/** Columns written through a transaction: while it is open, a read made outside it does not overwrite them. */
 	private readonly writtenIn = new Map<string, Transaction>();
 	/** When each column was last written, on `Clock`. */
@@ -95,11 +92,9 @@ export class Attributes {
 		);
 	}
 
-	/** Records a pending edit. A value holding anything frozen, as what is read from a model, is stored as a copy the draft can edit. */
+	/** Records a pending edit. A frozen value, as read from another model, is stored as a copy the draft can edit. */
 	assign(column: string, value: unknown): void {
-		const pending = this.assignable(column, value);
-		if (!Object.is(pending, value)) this.made.add(pending as object);
-		this.pending[column] = pending;
+		this.pending[column] = this.assignable(column, value);
 		this.edited(column);
 	}
 
@@ -142,13 +137,11 @@ export class Attributes {
 					'Assign null to clear it.',
 			);
 		}
-		const type = this.table.column(column);
-		const isRefusingEdits = type.isJson
-			? DraftJson.holdsFrozen(value)
-			: value !== null &&
-				typeof value === 'object' &&
-				Object.isFrozen(value);
-		return isRefusingEdits ? type.copy(value) : value;
+		return value !== null &&
+			typeof value === 'object' &&
+			Object.isFrozen(value)
+			? this.table.column(column).copy(value)
+			: value;
 	}
 
 	/**
@@ -409,11 +402,9 @@ export class Attributes {
 	 */
 	pendingCopy(column: string): object {
 		if (!(column in this.pending)) {
-			const copy = this.table
+			this.pending[column] = this.table
 				.column(column)
-				.copy(this.committed[column]) as object;
-			this.made.add(copy);
-			this.pending[column] = copy;
+				.copy(this.committed[column]);
 			this.unedited.set(column, 0);
 		}
 		return this.pending[column] as object;
@@ -560,17 +551,15 @@ export class Attributes {
 					name in this.pending &&
 					column.storesAs(this.pending[name], value)
 				)
-					this.saved(name, value);
+					this.saved(name);
 			}
 		}
 		this.loaded = true;
 	}
 
-	/** The pending value of `column` was stored as `value`. An object the draft made stays, for whoever still edits it. */
-	private saved(column: string, value: unknown): void {
-		const pending = this.pending[column] as object;
-		if (this.table.column(column).isJson && this.made.has(pending)) {
-			DraftJson.release(pending, value);
+	/** The pending value of `column` is stored. JSON stays, for whoever still edits it. */
+	private saved(column: string): void {
+		if (this.table.column(column).isJson) {
 			this.unedited.set(column, 0);
 		} else {
 			delete this.pending[column];

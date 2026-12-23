@@ -31,7 +31,8 @@ reads of columns never written, which show the same value.
 
 Models and their values are handed out as they are, not wrapped in proxies, so
 `===` and `invoke` work on them. JSON read from a draft is the exception: it is a
-proxy, so an edit inside it is seen. `draft.toObject()` gives plain copies. Keep
+proxy, so an edit inside it is seen. An element read twice is the same one, so
+`draft.items.indexOf(item)` finds it. `draft.toObject()` gives plain copies. Keep
 a model in `$state.raw`:
 
 ```ts
