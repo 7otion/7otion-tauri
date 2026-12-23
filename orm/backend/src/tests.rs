@@ -813,6 +813,30 @@ fn defaults_apply_and_pragmas_override_them_on_readers_too() {
 }
 
 #[test]
+fn a_config_that_spells_out_the_defaults_opens_a_file_like_none_does() {
+    let directory = TempDirectory::new("spelled-out");
+    run(async {
+        let databases = directory.databases();
+        let database = databases.load("a.sqlite", None, None).await.unwrap();
+        let spelled_out = DatabaseConfig::new()
+            .pragma("journal_mode", "WAL")
+            .pragma("foreign_keys", "ON")
+            .pragma("synchronous", "NORMAL")
+            .pragma("temp_store", "MEMORY")
+            .pragma("busy_timeout", "5000")
+            .writer_wait(Duration::from_secs(10))
+            .readers(4);
+
+        let same = databases
+            .load("a.sqlite", None, Some(spelled_out))
+            .await
+            .unwrap();
+
+        assert!(Arc::ptr_eq(&database, &same));
+    });
+}
+
+#[test]
 fn malformed_pragma_names_and_key_pragmas_are_refused() {
     let directory = TempDirectory::new("bad-pragmas");
     run(async {

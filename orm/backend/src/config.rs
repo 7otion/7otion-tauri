@@ -9,6 +9,7 @@ use crate::error::{Error, Result};
 use crate::key::Key;
 
 const DEFAULT_PRAGMAS: &[(&str, &str)] = &[
+    ("busy_timeout", "5000"),
     ("journal_mode", "WAL"),
     ("foreign_keys", "ON"),
     ("synchronous", "NORMAL"),
@@ -23,7 +24,6 @@ const WRITER_ONLY_PRAGMAS: &[&str] = &[
     "application_id",
 ];
 
-const DEFAULT_BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const DEFAULT_WRITER_WAIT: Duration = Duration::from_secs(10);
 const DEFAULT_READERS: u32 = 4;
 
@@ -107,7 +107,7 @@ impl DatabaseConfig {
             .filename(path)
             .create_if_missing(!read_only)
             .read_only(read_only)
-            .busy_timeout(DEFAULT_BUSY_TIMEOUT)
+            // sqlx has it wait five seconds for another process until `busy_timeout` is set.
             // sqlx keeps a cached statement's columns from its first preparation; after a schema
             // change SQLite re-prepares it with other columns, and sqlx panics reading its rows.
             .statement_cache_capacity(0);
