@@ -212,6 +212,8 @@ export class LiveRelation<R extends Model> implements Live {
 			queueMicrotask(() => {
 				const undone = this.undone.splice(0);
 				if (!database.isOpen) return;
+				// The key is still half written where only a savepoint after it was undone.
+				for (const back of undone) this.followBack(back);
 				this.registry
 					.turn(() => this.askFor(undone))
 					.catch(Unawaited.report);

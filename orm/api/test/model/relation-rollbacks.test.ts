@@ -161,6 +161,31 @@ describe('a commit put right while a transaction that rolls back has written its
 		expect([post.user_id, post.author?.name]).toEqual([4, 'Dee']);
 	});
 
+	test('a list read inside a savepoint that rolls back within the one that moved a row', async () => {
+		const db = await open();
+		const bob = (await User.find(2))!;
+		const post = (await Post.find(3))!;
+
+		await db.transaction(async tx => {
+			await rejection(
+				tx.savepoint(async () => {
+					await post.update({ user_id: 3 }, tx);
+					await rejection(
+						tx.savepoint(async () => {
+							await bob.load('posts');
+							throw new Error('undo inner');
+						}),
+					);
+					await Bun.sleep(5);
+					throw new Error('undo outer');
+				}),
+			);
+			await until(() => bob.posts.length === 1);
+		});
+
+		expect(bob.posts.pluck('title')).toEqual(['B1']);
+	});
+
 	test('a relation both transactions read is shared again, the first of them committed', async () => {
 		const db = await open();
 		const [ann] = await everyone();
