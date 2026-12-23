@@ -2,13 +2,14 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { flushSync } from 'svelte';
 
 import type { Database } from '../../src/database/database';
-import type { ModelClass } from '../../src/model/types';
 import { Unawaited } from '../../src/errors';
+import { Model } from '../../src/model/model';
+import type { ModelClass } from '../../src/model/types';
 import { LiveRegistry } from '../../src/query/live';
 import type { Reading } from '../../src/query/reads';
 import { Loaded } from '../../src/store/loaded.svelte';
 import { TabScope } from '../../src/store/tab-scope';
-import { Post, User } from '../harness/models';
+import { Post, SCHEMA, User } from '../harness/models';
 import { OrmBed } from '../harness/orm';
 import { Census, Named, TabCensus } from '../harness/stores.svelte';
 import { rejection } from '../../test-kit/rejection';
@@ -384,6 +385,34 @@ describe('a loaded value that names models in reads', () => {
 
 		name.value = 'Bob';
 		expect(await mount.made.settled()).toBe(1);
+	});
+
+	test('follows the writes of the database it now reads, and no longer those of the one before', async () => {
+		const before = await orm.open();
+		const nudge = new State(0);
+		const mount = mounted(
+			() =>
+				new Loaded(
+					async () => {
+						void nudge.value;
+						return User.query().count();
+					},
+					0,
+					{ reads: () => [User] },
+				),
+		);
+		made.push(mount);
+		await mount.made.settled();
+
+		Model.connect(
+			await orm.bed.databaseWith(SCHEMA, { path: 'other.sqlite' }),
+		);
+		nudge.value++;
+		await mount.made.settled();
+		await User.create({ name: 'Ann' });
+
+		expect(await mount.made.settled()).toBe(1);
+		expect(following(before)).toBe(0);
 	});
 
 	test('stops with the component that made it, leaving nothing behind', async () => {
