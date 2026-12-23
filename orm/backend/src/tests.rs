@@ -3,6 +3,7 @@
 mod placeholders;
 mod schema_changes;
 mod scripts;
+mod telling;
 
 use std::collections::HashMap;
 use std::future::Future;

@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use sqlx::sqlite::SqliteConnection;
+use tauri::async_runtime::JoinHandle;
 use tokio::sync::OwnedMutexGuard;
 
 use crate::database::{Database, Writer};
@@ -16,16 +17,23 @@ pub(crate) struct HeldWriter {
 }
 
 impl HeldWriter {
-    pub(crate) fn new(
-        writer: OwnedMutexGuard<Writer>,
-        teller: Arc<Teller>,
-        is_heard: bool,
-    ) -> Self {
+    pub(crate) fn new(writer: OwnedMutexGuard<Writer>, teller: Arc<Teller>) -> Self {
         Self {
             writer: Some(writer),
             teller,
-            is_heard,
+            is_heard: false,
         }
+    }
+
+    /// From here on what is written is told to the open pages.
+    pub(crate) async fn listen(&mut self) {
+        // Heard before it listens: a call dropped meanwhile stops the listening as it lets go.
+        self.is_heard = true;
+        let teller = self.teller.clone();
+        self.is_heard = match self.connection_mut() {
+            Some(connection) => teller.listen(connection).await,
+            None => false,
+        };
     }
 
     /// None when the database closed meanwhile.
@@ -38,9 +46,20 @@ impl HeldWriter {
     }
 
     pub(crate) async fn let_go(mut self) {
-        if let Some(writer) = self.writer.take() {
-            Self::end(writer, &self.teller, self.is_heard).await;
+        if let Some(ending) = self.start_ending() {
+            let _ = ending.await;
         }
+    }
+
+    /// On a task of its own, which comes to its end whatever becomes of the call that waits for
+    /// it; None when the writer was let go already.
+    fn start_ending(&mut self) -> Option<JoinHandle<()>> {
+        let writer = self.writer.take()?;
+        let teller = self.teller.clone();
+        let is_heard = self.is_heard;
+        Some(tauri::async_runtime::spawn(async move {
+            Self::end(writer, &teller, is_heard).await;
+        }))
     }
 
     async fn end(mut writer: OwnedMutexGuard<Writer>, teller: &Teller, is_heard: bool) {
@@ -58,13 +77,6 @@ impl HeldWriter {
 
 impl Drop for HeldWriter {
     fn drop(&mut self) {
-        let Some(writer) = self.writer.take() else {
-            return;
-        };
-        let teller = self.teller.clone();
-        let is_heard = self.is_heard;
-        tauri::async_runtime::spawn(async move {
-            Self::end(writer, &teller, is_heard).await;
-        });
+        self.start_ending();
     }
 }

@@ -415,14 +415,17 @@ impl Database {
 
     /// The writer for Rust code, whose writes the open pages are told of.
     pub(crate) async fn hold_writer(&self) -> Result<HeldWriter> {
-        let mut writer = self.acquire_writer().await?;
+        let writer = self.acquire_writer().await?;
         let has_pages = !self
             .live
             .lock()
             .expect("no handle is attached while panicking")
             .is_empty();
-        let is_heard = has_pages && self.teller.listen(writer.open(&self.id)?).await;
-        Ok(HeldWriter::new(writer, self.teller.clone(), is_heard))
+        let mut held = HeldWriter::new(writer, self.teller.clone());
+        if has_pages {
+            held.listen().await;
+        }
+        Ok(held)
     }
 
     pub(crate) fn teller(&self) -> &Teller {
