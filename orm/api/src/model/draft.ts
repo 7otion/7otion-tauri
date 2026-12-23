@@ -1,3 +1,4 @@
+import { DraftJson } from './draft-json';
 import { DraftReaders } from './draft-readers';
 import type { Model } from './model';
 import type { ModelClass, ModelRef } from './types';
@@ -136,8 +137,8 @@ export class Drafts {
 					)
 						return value;
 					const copy = owner.$attributes.pendingCopy(column);
-					return Drafts.wraps(copy)
-						? Drafts.json(owner, copy, column)
+					return DraftJson.wraps(copy)
+						? DraftJson.of(owner, copy, column)
 						: copy;
 				},
 				set(this: DraftWithOwner, given: unknown) {
@@ -161,7 +162,10 @@ export class Drafts {
 					}
 					// Read after the mutator, whose own assignments announce themselves.
 					const before = owner.$attributes.draftValue(column);
-					owner.$attributes.assign(column, value);
+					owner.$attributes.assign(
+						column,
+						DraftJson.standsFor(owner, value, column),
+					);
 					const shown = owner.$attributes.draftValue(column);
 					owner.$edited(type.storesAs(shown, before) ? [] : [column]);
 				},
@@ -242,40 +246,6 @@ export class Drafts {
 
 	/** Owners whose mutator is running: a column assigned on the draft inside it is set as given. */
 	private static readonly mutating = new WeakSet<object>();
-
-	/** Whether a proxy can stand for `value`, to announce its edits in place; a built-in, as a date, bytes or a `Map`, refuses its methods on one. */
-	private static wraps(value: object): boolean {
-		const tag = Object.prototype.toString.call(value);
-		return tag === '[object Object]' || tag === '[object Array]';
-	}
-
-	/** The draft's pending copy of an object value, so a write however deep (`draft.settings.tags.push('x')`) is seen and announced as the column's. */
-	private static json(owner: Model, target: object, column: string): object {
-		const noted = (): true => {
-			owner.$edited([column]);
-			return true;
-		};
-		return new Proxy(target, {
-			get(inner, key, receiver) {
-				const value = Reflect.get(inner, key, receiver);
-				return value !== null &&
-					typeof value === 'object' &&
-					Drafts.wraps(value)
-					? Drafts.json(owner, value, column)
-					: value;
-			},
-			// An array's `push` sets the index and then a `length` it already has: the same value is no edit.
-			set: (inner, key, value) => {
-				const same =
-					key in inner && Object.is(Reflect.get(inner, key), value);
-				return Reflect.set(inner, key, value) && (same || noted());
-			},
-			deleteProperty: (inner, key) =>
-				Reflect.deleteProperty(inner, key) && noted(),
-			defineProperty: (inner, key, descriptor) =>
-				Reflect.defineProperty(inner, key, descriptor) && noted(),
-		});
-	}
 }
 
 interface DraftWithOwner extends Model {

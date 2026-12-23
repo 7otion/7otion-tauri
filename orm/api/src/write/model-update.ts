@@ -108,7 +108,7 @@ export class ModelUpdate<M extends Model> {
 			);
 		} finally {
 			for (const [model, flight] of this.flights)
-				model.$attributes.flights.end(flight);
+				model.$attributes.arrived(flight);
 		}
 	}
 
@@ -164,7 +164,7 @@ export class ModelUpdate<M extends Model> {
 			// Marks as saved what the statement carried. A column the app assigned while it
 			// was running was not carried, so it stays unsaved.
 			model.$attributes.written(sent, supplied, lifecycle.tx);
-			model.$attributes.flights.end(this.flights.get(model)!);
+			model.$attributes.arrived(this.flights.get(model)!);
 			if (
 				rekeyed &&
 				model.$attributes.persistedKeySignature() !== before
