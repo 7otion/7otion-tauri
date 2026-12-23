@@ -102,6 +102,18 @@ describe('generated columns and models over views', () => {
 		expect(freed.seen).toEqual([6, 1]);
 	});
 
+	test('a generated column follows the last write of a transaction that wrote the row through both its instances', async () => {
+		const db = await open();
+		const item = await Item.create({ size: 10 });
+
+		await db.transaction(async tx => {
+			await Item.query().update({ size: 3 }, tx);
+			await item.update({ size: 12, used: 2 }, tx);
+		});
+
+		expect([item.size, item.used, item.freed]).toEqual([12, 2, 10]);
+	});
+
 	test('a generated column cannot be assigned, filled or set by a query update', async () => {
 		await open();
 		const item = await Item.create({ size: 10 });

@@ -153,18 +153,20 @@ export class ModelUpdate<M extends Model> {
 
 		const landed: Landed<M>[] = rows.map(({ model, sent, rekeyed }) => {
 			const before = model.$attributes.persistedKeySignature();
-			const supplied = {
-				...stamp,
-				...this.recomputed(model, computed.get(model)),
-			};
+			const calculated = computed.get(model) ?? {};
 			const changes = ModelUpdate.changesBetween(model, {
 				...sent,
-				...supplied,
+				...stamp,
+				...this.recomputed(model, calculated),
 			});
 			const shown = model.$attributes.shownSnapshot();
 			// Marks as saved what the statement carried. A column the app assigned while it
 			// was running was not carried, so it stays unsaved.
-			model.$attributes.written(sent, supplied, lifecycle.tx);
+			model.$attributes.written(
+				sent,
+				{ ...stamp, ...calculated },
+				lifecycle.tx,
+			);
 			model.$attributes.flights.end(this.flights.get(model)!);
 			if (
 				rekeyed &&
@@ -430,11 +432,11 @@ export class ModelUpdate<M extends Model> {
 
 	private recomputed(
 		model: M,
-		values: Record<string, unknown> | undefined,
+		values: Readonly<Record<string, unknown>>,
 	): Record<string, unknown> {
 		const { table } = this.modelClass;
 		return Object.fromEntries(
-			Object.entries(values ?? {}).filter(
+			Object.entries(values).filter(
 				([column, value]) =>
 					!table
 						.column(column)
