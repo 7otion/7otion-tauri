@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use serde::Serialize;
 use serde_json::Value as JsonValue;
 
@@ -6,6 +8,7 @@ use crate::model::SqlValue;
 
 use super::clash::object;
 use super::kind::Kind;
+use super::net::place;
 use super::row_change::RowChange;
 use super::rows::StoredRow;
 use super::shape::{Shape, Shapes};
@@ -19,6 +22,8 @@ pub(crate) struct Written {
     key: JsonValue,
     /// The columns an update changed.
     columns: Vec<String>,
+    #[serde(skip)]
+    place: String,
 }
 
 impl Written {
@@ -28,6 +33,7 @@ impl Written {
             kind,
             key: key_object(shape, key)?,
             columns: Vec::new(),
+            place: place(shape, key),
         })
     }
 
@@ -62,7 +68,21 @@ impl Written {
                 written.push(Self::new(shape, change.kind, &key)?);
             }
         }
-        Ok(written)
+        Ok(Self::ordered(written))
+    }
+
+    /// A key one row gave up and another has now is told gone before it is told come.
+    pub(crate) fn ordered(written: Vec<Self>) -> Vec<Self> {
+        let come: HashSet<String> = written
+            .iter()
+            .filter(|row| row.kind != Kind::Deleted)
+            .map(|row| row.place.clone())
+            .collect();
+        let (mut ordered, others): (Vec<Self>, Vec<Self>) = written
+            .into_iter()
+            .partition(|row| row.kind == Kind::Deleted && come.contains(&row.place));
+        ordered.extend(others);
+        ordered
     }
 }
 

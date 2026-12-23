@@ -4,7 +4,7 @@ use crate::model::SqlValue;
 
 use super::kind::Kind;
 use super::row_change::{Change, RowChange};
-use super::shape::Shapes;
+use super::shape::{Shape, Shapes};
 
 /// What a run of changes comes to: one change per row, from what it was before the first to what
 /// it was after the last. A row created and deleted again is in none.
@@ -32,15 +32,25 @@ impl<'s> Net<'s> {
     }
 
     fn add(&mut self, change: RowChange) {
-        let primary = self.shapes.primary(&change.table);
-        let key = place(&change.table, &change.key(primary));
-        let key_after = place(&change.table, &change.key_after(primary));
+        let Some(shape) = self.shapes.get(&change.table) else {
+            return;
+        };
+        let key = place(shape, &change.key(&shape.primary));
+        let key_after = place(shape, &change.key_after(&shape.primary));
 
         let earlier = self.places.remove(&key).and_then(|at| {
             let change = self.changes[at].take()?;
             Some((at, change))
         });
         let (at, merged) = match earlier {
+            // Of a row that is not there, as when leaving another out has kept it longer once.
+            Some((at, earlier))
+                if earlier.kind == Kind::Deleted && change.kind != Kind::Created =>
+            {
+                self.places.insert(key, at);
+                self.changes[at] = Some(earlier);
+                return;
+            }
             Some((at, earlier)) => (at, merge(earlier, change)),
             None => {
                 self.changes.push(None);
@@ -81,7 +91,8 @@ fn merge(earlier: RowChange, later: RowChange) -> Option<RowChange> {
     })
 }
 
-/// One text per row: a number, a text and bytes of the same look stay apart.
-pub(crate) fn place(table: &str, key: &[SqlValue]) -> String {
-    format!("{table}/{key:?}")
+/// One text per row, whatever the case its key is written in where that says nothing: a number, a
+/// text and bytes of the same look stay apart.
+pub(crate) fn place(shape: &Shape, key: &[SqlValue]) -> String {
+    format!("{}/{:?}", shape.name, shape.folded(&shape.primary, key))
 }

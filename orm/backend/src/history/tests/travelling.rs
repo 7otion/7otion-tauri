@@ -120,10 +120,10 @@ fn a_row_outside_the_history_that_is_gone_is_a_clash_and_can_be_left_out() {
 }
 
 /// Small and repeatable, which is all the walk below asks of it.
-struct Dice(u64);
+pub(super) struct Dice(pub(super) u64);
 
 impl Dice {
-    fn roll(&mut self, sides: u64) -> u64 {
+    pub(super) fn roll(&mut self, sides: u64) -> u64 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;

@@ -308,10 +308,12 @@ impl Schema {
                     let Some(column) = target.column_mut(name) else {
                         self.fail(format!("table {table} has no column {name}"));
                     };
-                    let kind = column.kind;
+                    let held = column.clone();
                     blueprint.changes[*at].apply(column);
                     let column = column.clone();
-                    if before.is_recorded && column.kind.sql() != kind.sql() {
+                    // The history keeps no value of a generated column.
+                    let gains_values = held.generated.is_some() && column.generated.is_none();
+                    if before.is_recorded && (column.kind.may_refuse(held.kind) || gains_values) {
                         self.retyped.insert(table.to_owned());
                     }
                     if target.primary.contains(name)

@@ -270,6 +270,62 @@ fn undo_stops_where_kept_rows_no_longer_fit_their_table() {
     }
 }
 
+/// Text that is JSON is stored as text is, but not every text is.
+struct RetypeToJson;
+
+impl Migration for RetypeToJson {
+    const NAME: &'static str = "retype_to_json";
+
+    fn up(schema: &mut Schema) {
+        schema.alter("scenes", |table| {
+            table.change("title").retype(Type::Json);
+        });
+    }
+}
+
+/// The history keeps no value of a column SQLite computed.
+struct KeepSize;
+
+impl Migration for KeepSize {
+    const NAME: &'static str = "keep_size";
+
+    fn up(schema: &mut Schema) {
+        schema.alter("lines", |table| {
+            table.change("size").not_generated().nullable();
+        });
+    }
+}
+
+#[test]
+fn undo_stops_where_a_column_does_not_take_or_does_not_know_its_older_values() {
+    for (name, set) in [
+        ("json", migrations![CreateStory, RetypeToJson]),
+        ("size", migrations![CreateStory, KeepSize]),
+    ] {
+        let directory = TempDirectory::new(name);
+        run(async {
+            let story = Story::open(&directory).await;
+            story
+                .transact(&[
+                    "INSERT INTO scenes (title) VALUES ('one')",
+                    "INSERT INTO lines (scene_id, text) VALUES (1, 'fog')",
+                ])
+                .await;
+            story
+                .transact(&[
+                    "UPDATE scenes SET title = '\"one\"'",
+                    "UPDATE lines SET text = 'rain'",
+                ])
+                .await;
+            story.close().await;
+            let story = Story::open_with(&directory, set).await.unwrap();
+            let (_, undoable, redoable) = story.standing().await;
+            assert_eq!((undoable, redoable), (false, false), "{name}");
+            story.close().await;
+        });
+    }
+}
+
 struct CreatePlain;
 
 impl Migration for CreatePlain {

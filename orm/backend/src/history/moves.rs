@@ -12,11 +12,13 @@ use super::clash::{Choices, Clash, Keep, object};
 use super::kind::Kind;
 use super::log::HISTORY;
 use super::net::Net;
+use super::outside::Outside;
 use super::planner::Planner;
 use super::pointer::Pointer;
 use super::position::Position;
 use super::row_change::RowChange;
-use super::rows::Rows;
+use super::rows::{Rows, begin};
+use super::since::Since;
 use super::steps::{Route, Steps};
 use super::teller::Teller;
 use super::written::{Written, key_object};
@@ -97,10 +99,10 @@ impl Database {
         let changes = Steps(connection).changes(&route).await?;
 
         begin(connection).await?;
-        let replayed = replay(connection, teller, &changes, step, &route).await;
+        let replayed = replay(connection, teller, relations, &changes, step, &route).await;
         let refused = match end(connection, replayed).await {
             Ok(rows) => return Ok(moved(teller, connection, by, rows).await),
-            Err(error) if is_constraint(&error) => error,
+            Err(error) if is_misfit(&error) => error,
             Err(error) => return Err(error),
         };
         tracing::debug!(database = %self.id(), step, %refused, "a step does not fit as it was made");
@@ -116,7 +118,7 @@ impl Database {
             &relations.pointers,
             &relations.stamps,
             &choices,
-            false,
+            None,
         )
         .plan(connection, changes)
         .await?;
@@ -155,17 +157,21 @@ impl Database {
 
         Steps(connection).assert_open(step).await?;
         let made = Net::of(&teller.shapes, HISTORY.read(connection, Some(step)).await?);
-        let changes = match direction {
-            Direction::TakeBack => made.into_iter().rev().map(RowChange::reversed).collect(),
-            Direction::BringBack => made,
+        let (changes, met_at) = match direction {
+            Direction::TakeBack => (
+                made.into_iter().rev().map(RowChange::reversed).collect(),
+                step,
+            ),
+            Direction::BringBack => (made, Steps(connection).before(step).await?),
         };
+        let since = Since::read(connection, &teller.shapes, &changes, met_at).await?;
         let choices = Choices::Given(choices);
         let plan = Planner::new(
             &teller.shapes,
             &relations.pointers,
             &relations.stamps,
             &choices,
-            true,
+            Some(since),
         )
         .plan(connection, changes)
         .await?;
@@ -261,6 +267,7 @@ async fn target(connection: &mut SqliteConnection, to: Destination) -> Result<Op
 async fn replay(
     connection: &mut SqliteConnection,
     teller: &Teller,
+    relations: &Relations,
     changes: &[RowChange],
     step: i64,
     route: &Route,
@@ -274,18 +281,10 @@ async fn replay(
 
     let mut net = Net::of(&teller.shapes, changes.iter().cloned());
     net.retain(|change| !change.is_idle());
+    Outside::of(&teller.shapes, &relations.pointers)
+        .check(connection, &net)
+        .await?;
     Written::all(&teller.shapes, &net)
-}
-
-/// Rows are written before those they point at, so foreign keys are checked at the commit.
-async fn begin(connection: &mut SqliteConnection) -> Result<()> {
-    sqlx::query("BEGIN IMMEDIATE")
-        .execute(&mut *connection)
-        .await?;
-    sqlx::query("PRAGMA defer_foreign_keys = ON")
-        .execute(&mut *connection)
-        .await?;
-    Ok(())
 }
 
 /// Commits what worked, and rolls back what did not or could not be committed.
@@ -330,7 +329,8 @@ fn clashing(clashes: Vec<Clash>) -> Moved {
     }
 }
 
-fn is_constraint(error: &Error) -> bool {
+/// Whether the tables no longer take what was made.
+fn is_misfit(error: &Error) -> bool {
     matches!(
         error.code(),
         Code::Unique | Code::ForeignKey | Code::NotNull | Code::Check

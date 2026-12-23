@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use sqlx::sqlite::SqliteConnection;
+use sqlx::sqlite::{SqliteConnection, SqliteRow};
 use sqlx::{Column, Row};
 
 use crate::error::Result;
@@ -33,12 +33,21 @@ impl Rows<'_> {
         columns: &[String],
         values: &[SqlValue],
     ) -> Result<Vec<StoredRow>> {
+        self.meeting(shape, &equal(shape, columns), values).await
+    }
+
+    /// The rows that meet `condition`, which takes `values`.
+    pub(crate) async fn meeting(
+        &mut self,
+        shape: &Shape,
+        condition: &str,
+        values: &[SqlValue],
+    ) -> Result<Vec<StoredRow>> {
         let selected: Vec<String> = shape.columns.iter().map(|column| quote(column)).collect();
         let sql = format!(
-            "SELECT {} FROM {} WHERE {}",
+            "SELECT {} FROM {} WHERE {condition}",
             selected.join(", "),
-            quote(&shape.name),
-            equal(columns)
+            quote(&shape.name)
         );
         let mut query = sqlx::query(&sql);
         for value in values {
@@ -48,62 +57,68 @@ impl Rows<'_> {
             .fetch_all(&mut *self.0)
             .await?
             .iter()
-            .map(|row| {
-                row.columns()
-                    .iter()
-                    .enumerate()
-                    .map(|(at, column)| {
-                        let value = SqlValue::read(row.try_get_raw(at)?)?;
-                        Ok((column.name().to_owned(), value))
-                    })
-                    .collect()
-            })
+            .map(stored)
             .collect()
     }
 
-    pub(crate) async fn insert(&mut self, shape: &Shape, row: &StoredRow) -> Result<()> {
-        let (columns, values): (Vec<String>, Vec<&SqlValue>) = row
+    /// The values of the unique indexes `row` would be under, those SQLite computes included. It
+    /// is written to ask, over whatever is in its way, and taken back: nothing stays of it.
+    pub(crate) async fn computed(&mut self, shape: &Shape, row: &StoredRow) -> Result<StoredRow> {
+        let names: Vec<String> = shape
+            .unique
             .iter()
-            .filter(|(column, _)| shape.columns.contains(column))
-            .map(|(column, value)| (quote(column), value))
-            .unzip();
-        let marks = vec!["?"; columns.len()].join(", ");
-        let sql = format!(
-            "INSERT INTO {} ({}) VALUES ({marks})",
-            quote(&shape.name),
-            columns.join(", ")
-        );
-        self.run(&sql, values).await
+            .flatten()
+            .map(|column| quote(column))
+            .collect();
+        let (insert, values) = insertion(shape, row, "INSERT OR REPLACE");
+        let sql = format!("{insert} RETURNING {}", names.join(", "));
+        let mut query = sqlx::query(&sql);
+        for value in values {
+            query = value.clone().bind(query);
+        }
+
+        begin(self.0).await?;
+        let answered = query.fetch_one(&mut *self.0).await;
+        sqlx::query("ROLLBACK").execute(&mut *self.0).await?;
+        stored(&answered?)
     }
 
+    pub(crate) async fn insert(&mut self, shape: &Shape, row: &StoredRow) -> Result<()> {
+        let (sql, values) = insertion(shape, row, "INSERT");
+        self.run(&sql, values).await?;
+        Ok(())
+    }
+
+    /// Whether the row was there.
     pub(crate) async fn update(
         &mut self,
         shape: &Shape,
         key: &[SqlValue],
         set: &StoredRow,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let (assignments, values): (Vec<String>, Vec<&SqlValue>) = set
             .iter()
             .filter(|(column, _)| shape.columns.contains(column))
             .map(|(column, value)| (format!("{} = ?", quote(column)), value))
             .unzip();
         if assignments.is_empty() {
-            return Ok(());
+            return Ok(false);
         }
         let sql = format!(
             "UPDATE {} SET {} WHERE {}",
             quote(&shape.name),
             assignments.join(", "),
-            equal(&shape.primary)
+            equal(shape, &shape.primary)
         );
         self.run(&sql, values.into_iter().chain(key)).await
     }
 
-    pub(crate) async fn delete(&mut self, shape: &Shape, key: &[SqlValue]) -> Result<()> {
+    /// Whether the row was there.
+    pub(crate) async fn delete(&mut self, shape: &Shape, key: &[SqlValue]) -> Result<bool> {
         let sql = format!(
             "DELETE FROM {} WHERE {}",
             quote(&shape.name),
-            equal(&shape.primary)
+            equal(shape, &shape.primary)
         );
         self.run(&sql, key).await
     }
@@ -115,25 +130,46 @@ impl Rows<'_> {
         };
         match change.kind {
             Kind::Created => self.insert(shape, &change.row_after()).await,
-            Kind::Deleted => self.delete(shape, &change.key(&shape.primary)).await,
+            Kind::Deleted => {
+                self.delete(shape, &change.key(&shape.primary)).await?;
+                Ok(())
+            }
             Kind::Updated => {
                 let set = change
                     .changed()
                     .map(|(column, change)| (column.clone(), change.after.clone()))
                     .collect();
-                self.update(shape, &change.key(&shape.primary), &set).await
+                self.update(shape, &change.key(&shape.primary), &set)
+                    .await?;
+                Ok(())
             }
         }
     }
 
-    async fn run(&mut self, sql: &str, params: impl IntoIterator<Item = &SqlValue>) -> Result<()> {
+    /// Whether it changed a row.
+    async fn run(
+        &mut self,
+        sql: &str,
+        params: impl IntoIterator<Item = &SqlValue>,
+    ) -> Result<bool> {
         let mut query = sqlx::query(sql);
         for param in params {
             query = param.clone().bind(query);
         }
-        query.execute(&mut *self.0).await?;
-        Ok(())
+        let done = query.execute(&mut *self.0).await?;
+        Ok(done.rows_affected() > 0)
     }
+}
+
+/// Rows are written before those they point at, so foreign keys are checked at the commit.
+pub(crate) async fn begin(connection: &mut SqliteConnection) -> Result<()> {
+    sqlx::query("BEGIN IMMEDIATE")
+        .execute(&mut *connection)
+        .await?;
+    sqlx::query("PRAGMA defer_foreign_keys = ON")
+        .execute(&mut *connection)
+        .await?;
+    Ok(())
 }
 
 pub(crate) fn key_of(shape: &Shape, row: &StoredRow) -> Vec<SqlValue> {
@@ -144,10 +180,52 @@ pub(crate) fn key_of(shape: &Shape, row: &StoredRow) -> Vec<SqlValue> {
         .collect()
 }
 
-fn equal(columns: &[String]) -> String {
+/// None when the row has no value in one of `columns`.
+pub(crate) fn values_in(row: &StoredRow, columns: &[String]) -> Option<Vec<SqlValue>> {
+    columns
+        .iter()
+        .map(|column| match row.get(column) {
+            None | Some(SqlValue::Null) => None,
+            Some(value) => Some(value.clone()),
+        })
+        .collect()
+}
+
+/// `statement` of `row` without the generated columns, and the values it takes.
+fn insertion<'r>(
+    shape: &Shape,
+    row: &'r StoredRow,
+    statement: &str,
+) -> (String, Vec<&'r SqlValue>) {
+    let (columns, values): (Vec<String>, Vec<&SqlValue>) = row
+        .iter()
+        .filter(|(column, _)| shape.columns.contains(column))
+        .map(|(column, value)| (quote(column), value))
+        .unzip();
+    let marks = vec!["?"; columns.len()].join(", ");
+    let sql = format!(
+        "{statement} INTO {} ({}) VALUES ({marks})",
+        quote(&shape.name),
+        columns.join(", ")
+    );
+    (sql, values)
+}
+
+fn stored(row: &SqliteRow) -> Result<StoredRow> {
+    row.columns()
+        .iter()
+        .enumerate()
+        .map(|(at, column)| {
+            let value = SqlValue::read(row.try_get_raw(at)?)?;
+            Ok((column.name().to_owned(), value))
+        })
+        .collect()
+}
+
+fn equal(shape: &Shape, columns: &[String]) -> String {
     let conditions: Vec<String> = columns
         .iter()
-        .map(|column| format!("{} = ?", quote(column)))
+        .map(|column| shape.comparison(column).equal(column))
         .collect();
     conditions.join(" AND ")
 }

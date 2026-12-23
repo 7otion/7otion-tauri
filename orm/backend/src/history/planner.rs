@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use sqlx::sqlite::SqliteConnection;
 
@@ -7,28 +7,27 @@ use crate::model::SqlValue;
 
 use super::clash::{Choices, Clash, Keep, Reason};
 use super::item::{Item, Want};
+use super::items::Items;
 use super::kind::Kind;
-use super::net::place;
 use super::plan::Plan;
-use super::pointer::{OnDelete, Pointer, values_in};
+use super::pointer::{OnDelete, Pointer};
 use super::row_change::RowChange;
-use super::rows::{Rows, StoredRow, key_of};
+use super::rows::{Rows, StoredRow, key_of, values_in};
 use super::shape::{Shape, Shapes};
+use super::since::Since;
 
 /// Works out what changes of a step can be made to the tables as they are now, and what stands
-/// against the rest. It writes nothing.
+/// against the rest. It leaves nothing written.
 pub(crate) struct Planner<'s> {
     shapes: &'s Shapes,
     pointers: &'s [Pointer],
     /// By table, the columns the app stamps on every write, which are no change of anyone's.
     stamps: &'s HashMap<String, Vec<String>>,
     choices: &'s Choices,
-    /// Whether the rows may have been changed since the step left them.
-    is_checked: bool,
-    items: Vec<Item<'s>>,
-    places: HashMap<String, usize>,
-    /// Rows the step wins over: they go, so its own fit.
-    yielding: Vec<(&'s Shape, StoredRow)>,
+    /// Where the rows are that may have been changed since the step; none when they are as it
+    /// left them.
+    since: Option<Since>,
+    items: Items<'s>,
     clashes: Vec<Clash>,
 }
 
@@ -38,17 +37,15 @@ impl<'s> Planner<'s> {
         pointers: &'s [Pointer],
         stamps: &'s HashMap<String, Vec<String>>,
         choices: &'s Choices,
-        is_checked: bool,
+        since: Option<Since>,
     ) -> Self {
         Self {
             shapes,
             pointers,
             stamps,
             choices,
-            is_checked,
-            items: Vec::new(),
-            places: HashMap::new(),
-            yielding: Vec::new(),
+            since,
+            items: Items::default(),
             clashes: Vec::new(),
         }
     }
@@ -61,63 +58,55 @@ impl<'s> Planner<'s> {
         for change in changes {
             self.meet(connection, change).await?;
         }
-        while self.settle(connection).await? {}
+        while self.settle(connection).await? || self.settle_arrivals(connection).await? {}
         Ok(Plan {
-            items: self
-                .items
-                .into_iter()
-                .filter(|item| !item.is_left)
-                .collect(),
-            yielding: self.yielding,
+            items: self.items,
             clashes: self.clashes,
         })
     }
 
-    /// Weighs one change against the row as it is now.
+    /// Weighs one change against the row as it is now. Whether a row to create finds its key
+    /// free is known once every change is met.
     async fn meet(&mut self, connection: &mut SqliteConnection, change: RowChange) -> Result<()> {
         let Some(shape) = self.shapes.get(&change.table) else {
             return Ok(());
         };
         let key = change.key(&shape.primary);
-        let now = Rows(connection).at(shape, &key).await?;
-        let (want, is_left) = match (change.kind, &now) {
-            (Kind::Created, None) => (Want::Create(change.row_after()), false),
-            (Kind::Created, Some(now)) => {
-                let row = change.row_after();
-                let set = self.differing(shape, now, &row);
-                if set.is_empty() {
-                    return Ok(());
-                }
-                let clash = Clash::of_row(Reason::Taken, shape, &key, Some(now), Some(&row))?;
-                (Want::Change(set), self.decide(clash) != Some(Keep::Step))
-            }
-            (_, None) => return Ok(()),
-            (Kind::Deleted, Some(now)) => {
-                let left = change.clone().reversed().row_after();
-                let is_changed = self.is_checked && !self.differing(shape, now, &left).is_empty();
-                let is_left = is_changed && {
-                    let clash = Clash::of_row(Reason::Changed, shape, &key, Some(now), None)?;
-                    self.decide(clash) != Some(Keep::Step)
-                };
-                (Want::Remove, is_left)
-            }
-            (Kind::Updated, Some(now)) => {
-                let set = self.wanted(shape, &key, now, &change)?;
-                if set.is_empty() {
-                    return Ok(());
-                }
-                (Want::Change(set), false)
-            }
+        if change.kind == Kind::Created {
+            let row = change.row_after();
+            self.items
+                .push(Item::new(shape, key, None, Want::Create(row)));
+            return Ok(());
+        }
+
+        let key = match &self.since {
+            Some(since) => since.key(shape, key),
+            None => Some(key),
         };
-        self.places
-            .insert(place(&shape.name, &key), self.items.len());
-        self.items.push(Item {
-            shape,
-            key,
-            now,
-            want,
-            is_left,
-        });
+        let Some(key) = key else {
+            return Ok(());
+        };
+        let Some(now) = Rows(connection).at(shape, &key).await? else {
+            return Ok(());
+        };
+        if change.kind == Kind::Updated {
+            let set = self.wanted(shape, &key, &now, &change)?;
+            if !set.is_empty() {
+                self.items
+                    .push(Item::new(shape, key, Some(now), Want::Change(set)));
+            }
+            return Ok(());
+        }
+
+        let left = change.reversed().row_after();
+        let is_changed = self.since.is_some() && !self.differing(shape, &now, &left).is_empty();
+        let is_left = is_changed && {
+            let clash = Clash::of_row(Reason::Changed, shape, &key, Some(&now), None)?;
+            self.decide(clash) != Some(Keep::Step)
+        };
+        let mut item = Item::new(shape, key, Some(now), Want::Remove);
+        item.is_left = is_left;
+        self.items.push(item);
         Ok(())
     }
 
@@ -138,7 +127,7 @@ impl<'s> Planner<'s> {
             if *held == change.after {
                 continue;
             }
-            if self.is_checked && *held != change.before {
+            if self.since.is_some() && *held != change.before {
                 if self.is_stamp(shape, column) {
                     continue;
                 }
@@ -161,52 +150,61 @@ impl<'s> Planner<'s> {
             if self.items[at].is_left {
                 continue;
             }
-            has_changed |= if self.items[at].want.removes() {
-                self.check_pointing(connection, at).await?
-            } else {
-                self.check_targets(connection, at).await?
-                    || self.check_unique(connection, at).await?
-            };
+            has_changed |= self.check_pointing(connection, at).await?
+                || self.check_key(connection, at).await?
+                || self.check_targets(connection, at).await?
+                || self.check_unique(connection, at).await?;
         }
         Ok(has_changed)
     }
 
-    /// Rows that point at one the plan removes, and that it does not remove or point elsewhere.
+    /// Rows that point at one the plan removes, or at a key it gives up, and that the plan does
+    /// not remove or point elsewhere.
     async fn check_pointing(
         &mut self,
         connection: &mut SqliteConnection,
         at: usize,
     ) -> Result<bool> {
-        let shape = self.items[at].shape;
-        let (Want::Remove, Some(now)) = (&self.items[at].want, self.items[at].now.clone()) else {
+        let item = &self.items[at];
+        let shape = item.shape;
+        let Some(now) = item.now.clone() else {
             return Ok(false);
         };
+        // Chosen, where there was a choice.
+        let lets_go = item.lets_go;
+        if lets_go && self.since.is_some() {
+            return Ok(false);
+        }
+        let after = item.result();
 
         let mut others = Vec::new();
+        let mut given_up = BTreeSet::new();
         let mut is_kept = false;
         let mut are_optional = true;
-        for pointer in self
-            .pointers
-            .iter()
-            .filter(|pointer| pointer.ends_at(shape))
-        {
+        for pointer in self.pointers {
+            if !pointer.ends_at(shape)
+                || shape.agree(&pointer.parent_columns, Some(&now), after.as_ref())
+            {
+                continue;
+            }
             let Some(child) = self.shapes.get(&pointer.child) else {
                 continue;
             };
-            let aim = values_in(&now, &pointer.parent_columns);
-            for row in pointer.pointing(connection, self.shapes, &now).await? {
+            for row in pointer.pointing(connection, child, shape, &now).await? {
                 let key = key_of(child, &row);
-                if let Some(item) = self.item_at(child, &key) {
+                if let Some(item) = self.items.holding(child, &key) {
                     let points_here = item
                         .result()
-                        .is_some_and(|result| pointer.target(&result) == aim);
+                        .is_some_and(|result| pointer.joins(child, &result, shape, &now));
                     if !points_here {
                         continue;
                     }
-                    is_kept |= item.is_left && item.want.removes();
+                    is_kept |= item.is_left && item.removes();
                 }
-                if !self.yields(child, &key) {
-                    are_optional &= pointer.on_delete == OnDelete::Nullify;
+                if !self.items.yields(child, &key) {
+                    // One recorded only later has nothing that would bring its pointer back.
+                    are_optional &= pointer.on_delete == OnDelete::Nullify && !child.is_recorded;
+                    given_up.extend(pointer.parent_columns.iter().cloned());
                     others.push((child, key));
                 }
             }
@@ -215,21 +213,53 @@ impl<'s> Planner<'s> {
             return Ok(false);
         }
 
-        // Every recorded row is as the step met it, so these are of tables without a history,
-        // whose pointers are emptied as any delete would.
-        if !self.is_checked && are_optional && !is_kept {
-            self.items[at].want = Want::RemoveWithPointing;
-            return Ok(true);
+        // Of tables without a history, whose pointers are emptied as any delete would.
+        if self.since.is_none() && are_optional && !is_kept {
+            self.items[at].lets_go = true;
+            return Ok(!lets_go);
         }
 
         let key = self.items[at].key.clone();
         let wins = !is_kept && {
-            let clash =
-                Clash::of_row(Reason::Used, shape, &key, Some(&now), None)?.with(&others)?;
+            let clash = Clash::of_row(Reason::Used, shape, &key, Some(&now), after.as_ref())?
+                .with(&others)?;
             self.decide(clash) == Some(Keep::Step)
         };
         if wins {
-            self.items[at].want = Want::RemoveWithPointing;
+            self.items[at].lets_go = true;
+        } else {
+            let given_up: Vec<String> = given_up.into_iter().collect();
+            self.items[at].leave(&given_up);
+        }
+        Ok(true)
+    }
+
+    /// A row that has the key of one to create, and keeps it.
+    async fn check_key(&mut self, connection: &mut SqliteConnection, at: usize) -> Result<bool> {
+        let shape = self.items[at].shape;
+        let Want::Create(row) = self.items[at].want.clone() else {
+            return Ok(false);
+        };
+        let key = self.items[at].key.clone();
+        let Some(held) = Rows(connection).at(shape, &key).await? else {
+            return Ok(false);
+        };
+        if self
+            .items
+            .gives_way(connection, shape, &held, &shape.primary)
+            .await?
+        {
+            return Ok(false);
+        }
+
+        let set = self.differing(shape, &held, &row);
+        if set.is_empty() {
+            self.items[at].is_left = true;
+            return Ok(true);
+        }
+        let clash = Clash::of_row(Reason::Taken, shape, &key, Some(&held), Some(&row))?;
+        if self.decide(clash) == Some(Keep::Step) {
+            self.items.overwrite(at, held, set);
         } else {
             self.items[at].is_left = true;
         }
@@ -246,37 +276,39 @@ impl<'s> Planner<'s> {
         let Some(row) = self.items[at].result() else {
             return Ok(false);
         };
-        for pointer in self
-            .pointers
-            .iter()
-            .filter(|pointer| pointer.starts_at(shape))
-        {
+        for pointer in self.pointers {
             let columns = pointer.own_columns();
+            if !pointer.starts_at(shape) || !self.items[at].sets_any(&columns) {
+                continue;
+            }
             let Some(parent) = self.shapes.get(&pointer.parent) else {
                 continue;
             };
             let Some(aim) = pointer.target(&row) else {
                 continue;
             };
-            if !self.items[at].sets_any(&columns)
-                || self
-                    .will_be_there(connection, parent, &pointer.parent_columns, &aim)
-                    .await?
+            if self
+                .items
+                .will_be_there(connection, pointer, shape, &row, parent, &aim)
+                .await?
             {
                 continue;
             }
 
-            if pointer.on_delete == OnDelete::Nullify {
+            // The row the step would have there, which was decided against.
+            let left = self.items.iter().find(|item| {
+                std::ptr::eq(item.shape, parent)
+                    && item
+                        .step
+                        .as_ref()
+                        .is_some_and(|step| pointer.joins(shape, &row, parent, step))
+            });
+            let keeps_its_key = left.is_some_and(|item| item.now.is_some());
+            if pointer.on_delete == OnDelete::Nullify && !keeps_its_key {
                 self.items[at].empty(&pointer.emptied);
                 return Ok(true);
             }
-            let is_left_too = self.items.iter().any(|item| {
-                item.is_left
-                    && std::ptr::eq(item.shape, parent)
-                    && matches!(&item.want, Want::Create(row)
-                        if values_in(row, &pointer.parent_columns).as_ref() == Some(&aim))
-            });
-            if !is_left_too {
+            if left.is_none() {
                 let key = self.items[at].key.clone();
                 let column = &pointer.columns[0];
                 let clash = match &self.items[at].now {
@@ -299,38 +331,42 @@ impl<'s> Planner<'s> {
         Ok(false)
     }
 
-    /// Another row that holds a unique value an item would take.
+    /// Another row that holds a unique value an item would take, and keeps it.
     async fn check_unique(&mut self, connection: &mut SqliteConnection, at: usize) -> Result<bool> {
         let shape = self.items[at].shape;
-        let Some(row) = self.items[at].result() else {
+        let Some(row) = self.items.whole(connection, &self.items[at]).await? else {
             return Ok(false);
         };
         for columns in &shape.unique {
+            let now = self.items[at].now.as_ref();
             let Some(values) = values_in(&row, columns) else {
                 continue;
             };
-            if !self.items[at].sets_any(columns) {
+            if shape.agree(columns, now, Some(&row)) {
                 continue;
             }
             for held in Rows(connection).matching(shape, columns, &values).await? {
-                let key = key_of(shape, &held);
-                let is_itself = self.items[at].now.is_some() && key == self.items[at].key;
-                let gives_way = self.item_at(shape, &key).is_some_and(|item| {
-                    item.result()
-                        .is_none_or(|result| values_in(&result, columns).as_ref() != Some(&values))
-                });
-                if is_itself || gives_way || self.yields(shape, &key) {
+                let is_itself =
+                    now.is_some_and(|now| shape.agree(&shape.primary, Some(now), Some(&held)));
+                if is_itself
+                    || self
+                        .items
+                        .gives_way(connection, shape, &held, columns)
+                        .await?
+                {
                     continue;
                 }
 
+                let key = key_of(shape, &held);
                 let own = self.items[at].key.clone();
-                let clash = Clash::of_row(Reason::Taken, shape, &own, Some(&held), Some(&row))?
+                let step = self.items[at].result();
+                let clash = Clash::of_row(Reason::Taken, shape, &own, Some(&held), step.as_ref())?
                     .with(&[(shape, key.clone())])?;
                 if self.decide(clash) == Some(Keep::Step) {
-                    if let Some(other) = self.places.get(&place(&shape.name, &key)) {
-                        self.items[*other].is_left = true;
+                    if let Some(other) = self.items.holding_mut(shape, &key) {
+                        other.is_left = true;
                     }
-                    self.yielding.push((shape, held));
+                    self.items.yielding.push((shape, held));
                 } else {
                     self.items[at].leave(columns);
                 }
@@ -340,37 +376,56 @@ impl<'s> Planner<'s> {
         Ok(false)
     }
 
-    /// Whether a row of `shape` holds `values` in `columns` once the plan is carried out.
-    async fn will_be_there(
-        &self,
-        connection: &mut SqliteConnection,
-        shape: &'s Shape,
-        columns: &[String],
-        values: &[SqlValue],
-    ) -> Result<bool> {
-        for row in Rows(connection).matching(shape, columns, values).await? {
-            let key = key_of(shape, &row);
-            let stays = self.item_at(shape, &key).is_none_or(|item| {
-                item.result()
-                    .is_some_and(|result| values_in(&result, columns) == values_in(&row, columns))
-            });
-            if stays && !self.yields(shape, &key) {
-                return Ok(true);
+    /// Two rows the plan gives one unique value, as when the first was left out on the way here
+    /// and the other made in its absence. The later is what the file held.
+    async fn settle_arrivals(&mut self, connection: &mut SqliteConnection) -> Result<bool> {
+        let mut has_changed = false;
+        let mut taken: HashMap<String, usize> = HashMap::new();
+        for at in 0..self.items.len() {
+            if self.items[at].is_left {
+                continue;
+            }
+            let shape = self.items[at].shape;
+            let Some(row) = self.items.whole(connection, &self.items[at]).await? else {
+                continue;
+            };
+            for columns in &shape.unique {
+                let Some(values) = shape.folded_in(&row, columns) else {
+                    continue;
+                };
+                let value = format!("{}/{columns:?}/{values:?}", shape.name);
+                let Some(earlier) = taken.insert(value, at) else {
+                    continue;
+                };
+                if !self.items[earlier].is_left {
+                    self.share(earlier, at, columns)?;
+                    has_changed = true;
+                    break;
+                }
             }
         }
-        let arrives = |item: &Item<'_>| {
-            !item.is_left
-                && std::ptr::eq(item.shape, shape)
-                && item
-                    .result()
-                    .and_then(|result| values_in(&result, columns))
-                    .is_some_and(|held| held == values)
+        Ok(has_changed)
+    }
+
+    /// Settles which of two rows of the plan has the value both would take in `columns`.
+    fn share(&mut self, earlier: usize, later: usize, columns: &[String]) -> Result<()> {
+        let (one, other) = (&self.items[earlier], &self.items[later]);
+        let (row, held) = (one.result(), other.result());
+        let clash = Clash::of_row(
+            Reason::Taken,
+            one.shape,
+            &one.key,
+            held.as_ref(),
+            row.as_ref(),
+        )?
+        .with(&[(other.shape, other.key.clone())])?;
+        let gives_way = if self.decide(clash) == Some(Keep::Step) {
+            later
+        } else {
+            earlier
         };
-        // By its key, which most rows are pointed at by, before looking through them all.
-        if columns == shape.primary && self.item_at(shape, values).is_some_and(arrives) {
-            return Ok(true);
-        }
-        Ok(self.items.iter().any(arrives))
+        self.items[gives_way].leave(columns);
+        Ok(())
     }
 
     /// None when it is still to be asked; the plan goes on as if the row now there stayed.
@@ -402,16 +457,5 @@ impl<'s> Planner<'s> {
         self.stamps
             .get(&shape.name)
             .is_some_and(|stamps| stamps.contains(column))
-    }
-
-    fn item_at(&self, shape: &Shape, key: &[SqlValue]) -> Option<&Item<'s>> {
-        let at = self.places.get(&place(&shape.name, key))?;
-        Some(&self.items[*at])
-    }
-
-    fn yields(&self, shape: &Shape, key: &[SqlValue]) -> bool {
-        self.yielding
-            .iter()
-            .any(|(other, row)| std::ptr::eq(*other, shape) && key_of(shape, row) == key)
     }
 }
