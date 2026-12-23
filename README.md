@@ -57,6 +57,14 @@ chosen language through one signal, so large lists stay cheap.
 - [`localization/backend`](localization/backend): the Rust Tauri plugin that
   reads and installs the user's language files
 
+## drag
+
+Drag and drop for lists in Svelte: rows lift and the others slide out of the
+way, in plain and virtual lists, several at once, and from one list into
+another.
+
+- [`drag/api`](drag/api): the TypeScript package (`@7otion-tauri/drag`)
+
 ## Status
 
 Early and not yet published to npm or crates.io. Use it from source; APIs may
