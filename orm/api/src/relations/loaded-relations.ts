@@ -338,38 +338,32 @@ export class LoadedRelations {
 
 		for (const name of names) {
 			const relation = relations[name]!;
-			const held = this.related.get(name);
-			if (held instanceof Collection) {
+			const value = this.related.get(name);
+			if (value instanceof Collection) {
 				query.push(name);
 				continue;
 			}
+			const held = value as Model | null;
 			this.followKeyBack(name);
 			const constraint = this.paths.get(name);
 			const source = relation.sourceFor(this.model, name, constraint);
-			const found = relation.fromMap(this.model, constraint);
-			const right =
-				held === null
-					? found === null
-					: !(held as Model).$scope &&
-						(held as Model).$exists &&
-						source?.matches?.(held as Model) === true;
-			if (right) continue;
-
+			const isRight =
+				held !== null &&
+				!held.$scope &&
+				held.$exists &&
+				source?.matches?.(held) === true;
+			const found = isRight
+				? held
+				: relation.fromMap(this.model, constraint);
 			if (found === undefined) {
 				query.push(name);
 				continue;
 			}
-			if (found !== held) {
-				this.deliver(
-					name,
-					found,
-					this.startLoad(name),
-					undefined,
-					source,
-				);
-				if (found) await this.loadBeneath(name, [found]);
-				changed.push({ model: this.model, name });
-			}
+			// Followed by the key it has now, also where that finds the same.
+			this.deliver(name, found, this.startLoad(name), undefined, source);
+			if (found === held) continue;
+			if (found) await this.loadBeneath(name, [found]);
+			changed.push({ model: this.model, name });
 		}
 
 		if (query.length > 0) {

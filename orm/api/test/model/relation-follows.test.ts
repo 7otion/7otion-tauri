@@ -272,6 +272,21 @@ describe('a loaded relation follows the database', () => {
 		expect(bob.posts.pluck('title').sort()).toEqual(['A1', 'B1']);
 	});
 
+	test('a to-one that points at nobody any more takes up no row of the key it had', async () => {
+		const db = await open();
+		const post = await Post.create({ user_id: 9, title: 'waiting' });
+		expect(await post.load('author')).toBeNull();
+
+		await db.transaction(async tx => {
+			await Post.query()
+				.where('id', post.id)
+				.update({ user_id: null }, tx);
+		});
+		await User.create({ id: 9, name: 'Nine' });
+
+		expect(post.author).toBeNull();
+	});
+
 	test('a to-one pointed at a row held without some of its columns holds it whole', async () => {
 		const db = await open();
 		const post = (await Post.query()
