@@ -9,7 +9,8 @@ import {
 	type Point,
 } from './drag-session.svelte';
 import { EdgeScroll } from './edge-scroll';
-import { LiftedBlock, type RowSpan } from './lifted-block';
+import { LandingPlaces } from './landing-places';
+import { LiftedBlock, type DropRule, type RowSpan } from './lifted-block';
 import { RowElements } from './row-elements';
 
 export type VirtualRows<Key> = {
@@ -27,6 +28,12 @@ export type DragListOptions<Key> = {
 	/** The keys that travel when `key` is grabbed, itself among them; none when it may not be dragged. */
 	carried?: (key: Key) => readonly Key[];
 	isLocked?: () => boolean;
+	/** Whether the rows of a drag may be dropped between two rows of this list; null stands for its end. */
+	canDropBetween?: (
+		above: Key | null,
+		below: Key | null,
+		drag: Drag,
+	) => boolean;
 	/** Whether rows of another list may be dropped here. */
 	accepts?: (drag: Drag) => boolean;
 	/** Takes in rows of another list before the row at `index`. Returns whether any landed. */
@@ -74,6 +81,8 @@ export class DragList<Key> implements DragHost {
 	#scroll: EdgeScroll | null = null;
 	#keys: readonly Key[] = [];
 	#spans: readonly RowSpan<Key>[] = [];
+	/** Where the rows of another list may land. */
+	#places: LandingPlaces | null = null;
 	#drag: Drag | null = null;
 
 	#block = $state.raw<LiftedBlock<Key> | null>(null);
@@ -185,10 +194,12 @@ export class DragList<Key> implements DragHost {
 		this.#drag = drag;
 		this.#scroll = new EdgeScroll(this.#element);
 		this.#spans = this.measure();
-		if (!isSource) return;
+		if (!isSource) {
+			this.#places = this.placesFor(drag);
+			return;
+		}
 		for (const key of drag.keys) this.#lifted.add(key as Key);
-		if (this.#options.reorder)
-			this.#block = new LiftedBlock(this.#spans, this.#lifted);
+		if (this.#options.reorder) this.#block = this.blockOf(drag);
 	}
 
 	/** @internal */
@@ -286,6 +297,29 @@ export class DragList<Key> implements DragHost {
 		});
 	}
 
+	private dropRule(drag: Drag): DropRule<Key> {
+		const { canDropBetween } = this.#options;
+		return (above, below) => canDropBetween?.(above, below, drag) ?? true;
+	}
+
+	private blockOf(drag: Drag): LiftedBlock<Key> {
+		return new LiftedBlock(this.#spans, this.#lifted, this.dropRule(drag));
+	}
+
+	private placesFor(drag: Drag): LandingPlaces {
+		const spans = this.#spans;
+		const canDropBetween = this.dropRule(drag);
+		return new LandingPlaces(
+			spans.map(span => span.extent),
+			spans[0]?.top ?? this.#options.virtual?.paddingTop ?? 0,
+			index =>
+				canDropBetween(
+					spans[index - 1]?.key ?? null,
+					spans[index]?.key ?? null,
+				),
+		);
+	}
+
 	private moveBlock(drag: Drag, block: LiftedBlock<Key>, point: Point): void {
 		this.#scroll?.aim(point.y);
 		const grabbedTop = point.y - this.listTop - drag.offset.y;
@@ -339,21 +373,14 @@ export class DragList<Key> implements DragHost {
 		return hit !== null && area.contains(hit);
 	}
 
-	private placeAt(drag: Drag, y: number): DropPlace {
-		const spans = this.#spans;
-		const below = spans.findIndex(span => span.top + span.extent / 2 > y);
-		const index = below === -1 ? spans.length : below;
-		const last = spans.at(-1);
-		const top =
-			spans[index]?.top ??
-			(last
-				? last.top + last.extent
-				: (this.#options.virtual?.paddingTop ?? 0));
+	private placeAt(drag: Drag, y: number): DropPlace | null {
+		const place = this.#places?.nearest(y);
+		if (!place) return null;
 		const { left, width } = this.#element!.getBoundingClientRect();
 		const bounds = this.#scroll?.bounds;
-		const lineTop = this.listTop + top;
+		const lineTop = this.listTop + place.top;
 		return {
-			index,
+			index: place.index,
 			count: drag.keys.length,
 			left,
 			top: bounds
@@ -368,6 +395,7 @@ export class DragList<Key> implements DragHost {
 		const block = this.#block;
 		this.#drag = null;
 		this.#scroll = null;
+		this.#places = null;
 		this.#place = null;
 		this.#block = null;
 		this.#lifted.clear();
@@ -412,6 +440,7 @@ export class DragList<Key> implements DragHost {
 	/** Goes on with a drag over the rows as they now are. */
 	private resume(drag: Drag, keys: readonly Key[]): void {
 		this.#spans = this.measure();
+		if (drag.source !== this) this.#places = this.placesFor(drag);
 		if (!this.#block) return;
 		if (!keys.includes(drag.grabbed as Key)) {
 			this.#session.cancel();
@@ -419,7 +448,7 @@ export class DragList<Key> implements DragHost {
 		}
 		for (const key of this.#block.keys)
 			if (!keys.includes(key)) this.#lifted.delete(key);
-		this.#block = new LiftedBlock(this.#spans, this.#lifted);
+		this.#block = this.blockOf(drag);
 		this.moveBlock(drag, this.#block, this.#session.point);
 	}
 

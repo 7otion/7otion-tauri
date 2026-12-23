@@ -40,6 +40,9 @@ a ghost follows the pointer. Another list takes them in.
 `drag.keys` are keys of the list they come from, so tell the lists apart by
 `drag.source`.
 
+[`canDropBetween`](sorting.md#where-rows-may-be-dropped) keeps them out of places
+here as it does in a sorted list. When none is open, nothing can be dropped.
+
 Give `dropArea` when the list can be empty or shorter than the box around it.
 Something lying over it, a drawer or a menu, is not dropped through.
 

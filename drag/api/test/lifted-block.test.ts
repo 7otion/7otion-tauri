@@ -86,6 +86,39 @@ describe('a lifted block', () => {
 		]);
 	});
 
+	test('takes the nearest place it may land at, and goes no further than those', () => {
+		const block = new LiftedBlock(
+			EVEN,
+			new Set(['c']),
+			(above, below) => above !== null && below !== null,
+		);
+
+		block.moveTo(0);
+		expect([block.top, block.order.join('')]).toEqual([20, 'acbd']);
+		block.moveTo(500);
+		expect([block.top, block.order.join('')]).toEqual([40, 'abcd']);
+	});
+
+	test('passes over places it may not land at, halfway to the next', () => {
+		const block = new LiftedBlock(
+			EVEN,
+			new Set(['a']),
+			(_, below) => below === null,
+		);
+
+		block.moveTo(29);
+		expect(block.order.join('')).toBe('abcd');
+		block.moveTo(30);
+		expect(block.order.join('')).toBe('bcda');
+	});
+
+	test('can always go back to where it was', () => {
+		const block = new LiftedBlock(EVEN, new Set(['b']), () => false);
+
+		block.moveTo(60);
+		expect([block.top, block.order.join('')]).toEqual([20, 'abcd']);
+	});
+
 	test('holds a whole list, which then has one order', () => {
 		const block = lifted(EVEN, 'abcd');
 

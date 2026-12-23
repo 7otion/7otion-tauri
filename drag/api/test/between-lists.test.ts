@@ -12,6 +12,10 @@ function shelfAndBag(
 		carried?: (key: string) => string[];
 		bag?: string;
 		takes?: boolean;
+		canDropBetween?: (
+			above: string | null,
+			below: string | null,
+		) => boolean;
 	} = {},
 ) {
 	const inserted: [string, number][] = [];
@@ -27,6 +31,7 @@ function shelfAndBag(
 			inserted.push([drag.keys.join(''), index]);
 			return options.takes ?? true;
 		},
+		canDropBetween: options.canDropBetween,
 		dropArea: () => area as unknown as HTMLElement,
 	});
 	return { shelf, bag, area, inserted, ends };
@@ -102,6 +107,21 @@ describe('dropping into another list', () => {
 			page.release();
 			await settled();
 			expect(inserted).toEqual([['a', index]]);
+			ShownList.clear();
+		}
+	});
+
+	test('puts them at the nearest place they may be dropped at, or nowhere', async () => {
+		for (const [canDropBetween, landed] of [
+			[(above: string | null) => above === 'x', [['a', 1]]],
+			[() => false, []],
+		] as const) {
+			const { shelf, area, inserted } = shelfAndBag({ canDropBetween });
+			page.under = area;
+			shelf.drag('a', 400);
+			page.release();
+			await settled();
+			expect(inserted).toEqual(landed as unknown as [string, number][]);
 			ShownList.clear();
 		}
 	});

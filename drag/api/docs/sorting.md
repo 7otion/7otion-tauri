@@ -36,13 +36,14 @@ scrolls instead.
 
 ## Options
 
-| option     | meaning                                                                                   |
-| ---------- | ----------------------------------------------------------------------------------------- |
-| `keys`     | The keys of the rows, in order. Read as state, so the list follows it.                    |
-| `reorder`  | Saves the new order, all keys of it. May be async.                                        |
-| `carried`  | The keys that travel when one is grabbed, that one included. An empty list: it stays put. |
-| `isLocked` | No drag starts while it says true, as while a filter hides rows.                          |
-| `onEnd`    | Runs after every drag of these rows, told whether it changed anything.                    |
+| option           | meaning                                                                                   |
+| ---------------- | ----------------------------------------------------------------------------------------- |
+| `keys`           | The keys of the rows, in order. Read as state, so the list follows it.                    |
+| `reorder`        | Saves the new order, all keys of it. May be async.                                        |
+| `carried`        | The keys that travel when one is grabbed, that one included. An empty list: it stays put. |
+| `isLocked`       | No drag starts while it says true, as while a filter hides rows.                          |
+| `canDropBetween` | Whether rows may be dropped between two others. Without it they may anywhere.             |
+| `onEnd`          | Runs after every drag of these rows, told whether it changed anything.                    |
 
 A selection travels together like this, and a heading with its rows the same way:
 
@@ -51,6 +52,21 @@ carried: id => (selection.has(id) ? selection.keys : [id]),
 ```
 
 The rows keep their order in the list, whichever of them was grabbed.
+
+## Where rows may be dropped
+
+A list can hold headings with their rows below them. `canDropBetween` keeps a row
+from being dropped above the first heading, where it would belong to none:
+
+```ts
+canDropBetween: above => above !== null,
+```
+
+It is asked for every place in the list with the key above it, the key below it
+and the drag, when the drag starts and when the rows change during it. Null
+stands for the end of the list. The rows go to the nearest place that is open and
+no further than the first and the last of them. Where they were picked up is
+always open.
 
 ## The drop
 

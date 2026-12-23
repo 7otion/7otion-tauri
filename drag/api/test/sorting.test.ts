@@ -139,6 +139,20 @@ describe('dragging a row', () => {
 		expect(shown.keys.join('')).toBe('bdacef');
 	});
 
+	test('it stays out of places it may not be dropped at', async () => {
+		const shown = sorted('Hab', {
+			canDropBetween: (above, _, drag) =>
+				drag.keys.join('') === 'b' && above !== null,
+		});
+		shown.drag('b', -300);
+		page.slideTo(shown.element, 1);
+
+		expect(shown.seen).toBe('H0 b20 a40');
+		page.release();
+		await settled();
+		expect(shown.keys.join('')).toBe('Hba');
+	});
+
 	test('it scrolls at an edge, and the row stays under the pointer', () => {
 		const shown = sorted('abcdefghij', { viewport: 100 });
 		shown.drag('a', 88);

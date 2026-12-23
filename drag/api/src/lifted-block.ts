@@ -1,3 +1,5 @@
+import { LandingPlaces } from './landing-places';
+
 /** Where a row stands in its list, from the list's top edge. */
 export type RowSpan<Key> = {
 	key: Key;
@@ -6,31 +8,46 @@ export type RowSpan<Key> = {
 	extent: number;
 };
 
+/** Whether rows may be dropped between these two; null stands for the end of the list. */
+export type DropRule<Key> = (above: Key | null, below: Key | null) => boolean;
+
 /** The rows of a list lifted out of it as one block, and the order the list takes around it. */
 export class LiftedBlock<Key> {
 	readonly #offsets = new Map<Key, number>();
 	readonly #others: RowSpan<Key>[] = [];
-	readonly #middles: number[] = [];
-	readonly #highest: number;
-	readonly #lowest: number;
+	readonly #listTop: number;
+	readonly #places: LandingPlaces;
 	#slot = -1;
 	#top = 0;
 
-	constructor(spans: readonly RowSpan<Key>[], lifted: ReadonlySet<Key>) {
-		this.#highest = spans[0]?.top ?? 0;
-		let top = this.#highest;
+	constructor(
+		spans: readonly RowSpan<Key>[],
+		lifted: ReadonlySet<Key>,
+		canDropBetween: DropRule<Key> = () => true,
+	) {
+		this.#listTop = spans[0]?.top ?? 0;
 		let height = 0;
+		let origin = 0;
 		for (const span of spans) {
-			if (lifted.has(span.key)) {
-				this.#offsets.set(span.key, height);
-				height += span.extent;
+			if (!lifted.has(span.key)) {
+				this.#others.push(span);
 				continue;
 			}
-			this.#others.push(span);
-			this.#middles.push(top + span.extent / 2);
-			top += span.extent;
+			if (this.#offsets.size === 0) origin = this.#others.length;
+			this.#offsets.set(span.key, height);
+			height += span.extent;
 		}
-		this.#lowest = top;
+		const others = this.#others;
+		this.#places = new LandingPlaces(
+			others.map(span => span.extent),
+			this.#listTop,
+			index =>
+				index === origin ||
+				canDropBetween(
+					others[index - 1]?.key ?? null,
+					others[index]?.key ?? null,
+				),
+		);
 	}
 
 	get top(): number {
@@ -59,13 +76,12 @@ export class LiftedBlock<Key> {
 		return this.#offsets.get(key) ?? 0;
 	}
 
-	/** Moves the block, no further than the list's ends. Returns whether the order changed. */
+	/** Moves the block, no further than the first and the last place it may take. Returns whether the order changed. */
 	moveTo(top: number): boolean {
-		this.#top = Math.min(Math.max(top, this.#highest), this.#lowest);
-		const below = this.#middles.findIndex(middle => middle > this.#top);
-		const slot = below === -1 ? this.#middles.length : below;
-		if (slot === this.#slot) return false;
-		this.#slot = slot;
+		this.#top = this.#places.within(top);
+		const { index } = this.#places.nearest(this.#top)!;
+		if (index === this.#slot) return false;
+		this.#slot = index;
 		return true;
 	}
 
@@ -73,7 +89,7 @@ export class LiftedBlock<Key> {
 	settledTops(spans: readonly RowSpan<Key>[]): Map<Key, number> {
 		const extents = new Map(spans.map(span => [span.key, span.extent]));
 		const tops = new Map<Key, number>();
-		let top = this.#highest;
+		let top = this.#listTop;
 		for (const key of this.order) {
 			tops.set(key, top);
 			top += extents.get(key) ?? 0;
