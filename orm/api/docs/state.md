@@ -250,7 +250,8 @@ write is not failed for it.
 
 Closing a database ends its connection and tab stores before anything else,
 so what they still had out reports nothing, whether it was queued, sent, or
-waiting for the check that runs before first use. A value that outlives its
+waiting for the check that runs before first use. Nor does a loaded relation
+that was being read again, or fail the write it was read for. A value that outlives its
 database, one a component made or a store for the whole app holds, reports
 the failure once: it can no longer be kept right. A statement already sent
 when the database closed is still answered, by its rows or by the crate's

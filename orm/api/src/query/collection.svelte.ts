@@ -177,6 +177,8 @@ export interface Source<M extends Model> extends Decided {
 	/** `LiveRegistry.version` of the model when the rows were read; left out when read in a turn. */
 	seen?: number;
 	follow?(live: Live, seen: number | undefined): () => void;
+	/** Whether what holds the value can still show it; left out, it can until the value is released. */
+	isHeld?(): boolean;
 }
 
 export interface Judge<M extends Model> {
@@ -222,9 +224,8 @@ export class LiveCollection<M extends Model>
 	implements Live
 {
 	/** @internal */
-	released = false;
-	/** @internal */
 	pause: Pause | null = null;
+	private isReleased = false;
 	private leave: (() => void) | undefined;
 
 	constructor(
@@ -249,8 +250,13 @@ export class LiveCollection<M extends Model>
 		return this.source.modelClass;
 	}
 
+	/** @internal */
+	get released(): boolean {
+		return this.isReleased || this.source.isHeld?.() === false;
+	}
+
 	override release(): void {
-		this.released = true;
+		this.isReleased = true;
 		this.leave?.();
 	}
 

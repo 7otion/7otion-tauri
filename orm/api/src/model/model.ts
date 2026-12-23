@@ -514,6 +514,14 @@ abstract class BaseModel {
 		if (columns.length > 0) this.$signals.committed(columns);
 	}
 
+	/** @internal Whether the database it was read from is the one connected, and open. */
+	get $isConnected(): boolean {
+		return (
+			this.$generation === BaseModel.$generation &&
+			BaseModel.$default?.isOpen === true
+		);
+	}
+
 	/** @internal */
 	$assertCurrent(): void {
 		if (this.$generation === BaseModel.$generation) return;
