@@ -42,8 +42,8 @@ export class ModelUpdate<M extends Model> {
 
 	/** What each model has on its way in this write. */
 	private readonly flights = new Map<M, Flight>();
-	/** Whether another write of the same models may be under way. */
-	private mayOverlap = false;
+	/** The caller's transaction. */
+	private given: Transaction | undefined;
 
 	/**
 	 * `only`: just those pending edits. `values`: these, past the draft, even if unchanged.
@@ -77,8 +77,7 @@ export class ModelUpdate<M extends Model> {
 			model.$assertStored('update');
 		}
 
-		// In the caller's transaction the writes before this one were awaited.
-		this.mayOverlap = tx === undefined;
+		this.given = tx;
 		const changed = this.withChanges(models);
 		if (changed.length === 0) return result([]);
 
@@ -156,7 +155,7 @@ export class ModelUpdate<M extends Model> {
 				...stamp,
 				...this.recomputed(model, computed.get(model)),
 			};
-			const changes = ModelUpdate.changesBetween(model, {
+			const changes = this.changesBetween(model, {
 				...sent,
 				...supplied,
 			});
@@ -183,7 +182,7 @@ export class ModelUpdate<M extends Model> {
 
 	/** The columns this write carries for `model` as they stand, each from its committed value to the one it writes. */
 	private changesOf(model: M): Changes<M> {
-		return ModelUpdate.changesBetween(
+		return this.changesBetween(
 			model,
 			Object.fromEntries(
 				this.columnsOf(model).map(column => [
@@ -212,13 +211,13 @@ export class ModelUpdate<M extends Model> {
 			.filter(column => dirty.includes(column));
 	}
 
-	private static changesBetween<M extends Model>(
+	private changesBetween(
 		model: M,
 		values: Readonly<Record<string, unknown>>,
 	): Changes<M> {
 		const changes: Record<string, { from: unknown; to: unknown }> = {};
 		for (const [column, to] of Object.entries(values)) {
-			changes[column] = { from: model.$attributes.get(column), to };
+			changes[column] = { from: this.heldBy(model, column), to };
 		}
 		return changes as Changes<M>;
 	}
@@ -251,12 +250,21 @@ export class ModelUpdate<M extends Model> {
 	private columnsOf(model: M): string[] {
 		const { only, values } = this.options;
 		if (values) return Object.keys(values(model));
-		const dirty = this.modelClass.table.timestamps.without(
-			this.mayOverlap
-				? model.$attributes.unsent(this.flights.get(model))
-				: model.$attributes.dirty(),
+		const unsent = this.modelClass.table.timestamps.without(
+			this.unsentOf(model),
 		);
-		return only ? dirty.filter(column => only.includes(column)) : dirty;
+		return only ? unsent.filter(column => only.includes(column)) : unsent;
+	}
+
+	private unsentOf(model: M): string[] {
+		const { $attributes } = model;
+		if (!this.given) return $attributes.unsent(this.flights.get(model));
+		// In the caller's transaction the writes before this one were awaited, but may have gone
+		// through the row's other instance there.
+		const other = model.$otherIn(this.given);
+		return other
+			? $attributes.unsentIn(this.given, other.$attributes)
+			: $attributes.dirty();
 	}
 
 	/** `edited[i]` are the columns a `:before` handler edited on `models[i]`, written from the draft. */
@@ -437,9 +445,16 @@ export class ModelUpdate<M extends Model> {
 				([column, value]) =>
 					!table
 						.column(column)
-						.same(model.$attributes.get(column), value),
+						.same(this.heldBy(model, column), value),
 			),
 		);
+	}
+
+	/** What the row holds in `column` before this write, which in the caller's transaction another instance may know better. */
+	private heldBy(model: M, column: string): unknown {
+		return this.given
+			? model.$heldIn(this.given, column)
+			: model.$attributes.get(column);
 	}
 
 	private whereKey(

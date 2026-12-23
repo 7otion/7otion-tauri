@@ -378,6 +378,47 @@ export class Attributes {
 		return last !== undefined && !type.storesAs(value, last.values[column]);
 	}
 
+	/**
+	 * @internal What the row holds in `column` as far as `tx` knows. `other` is the row's other instance
+	 * there, `own` whichever of the two the transaction read: each sees only the writes made through it.
+	 */
+	heldIn(
+		tx: Transaction,
+		column: string,
+		other: Attributes,
+		own: Attributes,
+	): unknown {
+		const mine = this.writtenAtIn(tx, column);
+		const theirs = other.writtenAtIn(tx, column);
+		const latest = mine === theirs ? own : mine > theirs ? this : other;
+		return column in latest.committed
+			? latest.committed[column]
+			: this.committed[column];
+	}
+
+	/** When `column` was written in `tx` through this instance, on `Clock`; 0 when it was not. */
+	private writtenAtIn(tx: Transaction, column: string): number {
+		return this.writtenIn.get(column) === tx
+			? this.writtenAt.get(column)!
+			: 0;
+	}
+
+	/** @internal The columns to write in `tx`: every edit, and what was assigned to put back a value `other`, the row's other instance there, had written. */
+	unsentIn(tx: Transaction, other: Attributes): string[] {
+		const dirty = this.dirty();
+		return Object.keys(this.pending).filter(column => {
+			if (dirty.includes(column)) return true;
+			const written = other.writtenAtIn(tx, column);
+			return (
+				written > this.writtenAtIn(tx, column) &&
+				(this.unedited.get(column) ?? 0) >= written &&
+				!this.table
+					.column(column)
+					.storesAs(this.pending[column], other.committed[column])
+			);
+		});
+	}
+
 	/** @internal The pending columns to write: every edit, and what puts back a value a write other than `own` is changing. */
 	unsent(own?: Flight): string[] {
 		const dirty = this.dirty();

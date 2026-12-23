@@ -507,6 +507,30 @@ abstract class BaseModel {
 		this.$isAbandoned = true;
 	}
 
+	/** @internal The other instance of this row a write in `tx` may have gone through: the transaction's own, or for that one the shared one. */
+	$otherIn(tx: Transaction): Model | undefined {
+		const signature = this.$attributes.persistedKeySignature();
+		if (signature === null || !tx.ownsReads) return undefined;
+		const modelClass = this.constructor as unknown as ModelClass;
+		const other = IdentityMap.of(
+			this.$scope ? modelClass.database : tx,
+		).get(modelClass, signature);
+		return other?.$exists ? other : undefined;
+	}
+
+	/** @internal What the row holds in `column` as far as `tx` knows. */
+	$heldIn(tx: Transaction, column: string): unknown {
+		const other = this.$otherIn(tx);
+		if (!other) return this.$attributes.get(column);
+		const own = this.$scope ? this : other;
+		return this.$attributes.heldIn(
+			tx,
+			column,
+			other.$attributes,
+			own.$attributes,
+		);
+	}
+
 	/** @internal Pins while dirty, and tells the columns the draft now shows differently. */
 	$edited(columns: readonly string[]): void {
 		this.$repin();
@@ -662,7 +686,7 @@ abstract class BaseModel {
 				tx
 					? !modelClass.table
 							.column(column)
-							.storesAs(value, this.$attributes.get(column))
+							.storesAs(value, this.$heldIn(tx, column))
 					: this.$attributes.changes(column, value),
 			),
 		);
