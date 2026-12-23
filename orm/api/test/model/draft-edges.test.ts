@@ -109,6 +109,18 @@ describe('drafts and values at their edges', () => {
 		expect(user.draft().age).toBe(30);
 	});
 
+	test('a number the database refuses is an edit until it is taken back', async () => {
+		await orm.open();
+		const user = await User.create({ name: 'Ann', age: 1 });
+
+		user.draft().age = Number.NaN;
+		await rejection(user.save());
+		expect(user.isDirty).toBe(true);
+
+		user.discard();
+		expect([user.isDirty, user.draft().age]).toEqual([false, 1]);
+	});
+
 	test('update whose mutator throws leaves the draft as it was', async () => {
 		await open();
 		const article = await Article.create({ title: 'Hello', slug: 'hello' });

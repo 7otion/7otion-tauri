@@ -234,6 +234,81 @@ describe('writes that cross each other', () => {
 	});
 });
 
+describe('an edit put back to what the row holds while a save carries it', () => {
+	const orm = OrmBed.use();
+
+	/** Edits `user`'s name, puts it back while the save runs, and gives how the save ended. */
+	async function putBack(user: User, email?: string): Promise<unknown> {
+		user.draft().name = 'Anna';
+		if (email) user.draft().email = email;
+		const saving = rejection(user.save());
+		await untilStatementIsBuilt();
+		user.draft().name = 'Ann';
+		if (email) user.draft().email = null;
+		return saving;
+	}
+
+	/** Another write changes the name; `user` has no edit of it, so its next save leaves it. */
+	async function followsOthers(user: User): Promise<void> {
+		expect(user.isDirty).toBe(false);
+		await User.query().where('id', user.id).update({ name: 'theirs' });
+		user.draft().age = 5;
+		await user.save();
+		expect(await User.query().where('id', user.id).pluck('name')).toEqual([
+			'theirs',
+		]);
+	}
+
+	test('is no edit once the save was refused', async () => {
+		await orm.open();
+		await User.create({ name: 'Bob', email: 'taken' });
+		const user = await User.create({ name: 'Ann' });
+
+		expect((await putBack(user, 'taken')) as object).toMatchObject({
+			code: 'unique',
+		});
+
+		await followsOthers(user);
+	});
+
+	test('is no edit once a handler undid the save', async () => {
+		await orm.open();
+		const user = await User.create({ name: 'Ann' });
+		User.registerEvent('save:after', async () => {
+			await Bun.sleep(5);
+			throw new Error('refused');
+		});
+
+		await putBack(user);
+		User.registerEvent('save:after', null);
+
+		await followsOthers(user);
+	});
+
+	test('is no edit once the save, waiting to begin, left it out', async () => {
+		await orm.open();
+		const user = await User.create({ name: 'Ann' });
+		User.registerEvent('save:before', () => {});
+
+		user.draft().age = 1;
+		await putBack(user);
+		User.registerEvent('save:before', null);
+
+		await followsOthers(user);
+	});
+
+	test('is an edit still once the save landed', async () => {
+		await orm.open();
+		const user = await User.create({ name: 'Ann' });
+
+		await putBack(user);
+
+		expect(user.getDirty()).toEqual(['name']);
+		await user.save();
+		expect(await User.query().pluck('name')).toEqual(['Ann']);
+	});
+});
+
 describe('deletes that cascade back', () => {
 	const orm = OrmBed.use();
 

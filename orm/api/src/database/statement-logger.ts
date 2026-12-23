@@ -117,7 +117,9 @@ export class StatementLogger {
 		if (typeof value === 'string') {
 			return `'${String(shown).replace(/'/g, "''")}'`;
 		}
-		return String(shown);
+		return typeof shown === 'object'
+			? Object.prototype.toString.call(shown)
+			: String(shown);
 	}
 
 	/** A copy with long values shortened, so the console holds no reference to the row. */

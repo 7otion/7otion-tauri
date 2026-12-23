@@ -283,6 +283,54 @@ describe('Transaction', () => {
 		expect(await bodies(db)).toEqual([]);
 	});
 
+	test('a savepoint still running when the callback returns rolls the whole transaction back', async () => {
+		const db = await bed.databaseWith(SCHEMA);
+		let stray: Promise<any> = Promise.resolve();
+		let resume!: () => void;
+		const paused = new Promise<void>(resolve => (resume = resolve));
+
+		const outcome = await rejection(
+			db.transaction(async tx => {
+				await db.run(insert('outer'), tx);
+				let isHalfway!: () => void;
+				const halfway = new Promise<void>(
+					resolve => (isHalfway = resolve),
+				);
+				stray = rejection(
+					tx.savepoint(async () => {
+						await db.run(insert('first half'), tx);
+						isHalfway();
+						await paused;
+						await db.run(insert('second half'), tx);
+					}),
+				);
+				await halfway;
+			}),
+		);
+		resume();
+
+		expect(outcome).toBeInstanceOf(TransactionError);
+		expect(outcome.message).toContain('still running');
+		expect(await stray).toBeInstanceOf(TransactionError);
+		expect(await bodies(db)).toEqual([]);
+	});
+
+	test('one statement still running when the callback returns rolls the transaction back', async () => {
+		const db = await bed.databaseWith(SCHEMA);
+		let stray: Promise<unknown> = Promise.resolve();
+
+		const outcome = await rejection(
+			db.transaction(async tx => {
+				await db.run(insert('awaited'), tx);
+				stray = rejection(db.run(insert('not awaited'), tx));
+			}),
+		);
+		await stray;
+
+		expect(outcome).toBeInstanceOf(TransactionError);
+		expect(await bodies(db)).toEqual([]);
+	});
+
 	test('savepoints overlapping on one handle fail the whole transaction, unless they end as nesting would', async () => {
 		const db = await bed.databaseWith(SCHEMA);
 

@@ -222,6 +222,24 @@ describe('statement logging', () => {
 		expect(logged[5]).toBe('…and 12 more rows');
 	});
 
+	test('a param no statement takes is named, and the refusal is what the caller gets', async () => {
+		const db = await bed.databaseWith(SCHEMA, { loggerEnabled: true });
+		printed.length = 0;
+
+		const error = await rejection(
+			db.run(
+				new Statement('INSERT INTO notes (body) VALUES (?)', [
+					Object.create(null) as never,
+				]),
+			),
+		);
+
+		expect(error.message).toContain('cannot be sent to the database');
+		expect(printed.map(line => line.text)).toContain(
+			'params  1: [object Object]',
+		);
+	});
+
 	test('a statement binding many values prints the first fifty and says how many more', async () => {
 		const db = await bed.databaseWith(SCHEMA, { loggerEnabled: true });
 		const ids = Array.from({ length: 60 }, (_, index) => index + 1);

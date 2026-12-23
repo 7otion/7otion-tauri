@@ -47,11 +47,23 @@ export class ModelDelete<M extends Model> {
 			'deleted',
 			{
 				tx,
+				models,
 				oneStatement: () =>
 					this.rules().length === 0 &&
 					this.keyChunks(models).length === 1,
 			},
 			async lifecycle => result(await this.within(lifecycle, models)),
+		);
+	}
+
+	/** Deletes `models` as a part of the delete whose rule takes them along, in that one's savepoint. */
+	private async takeAlong(
+		models: readonly M[],
+		tx: Transaction,
+	): Promise<void> {
+		await this.within(
+			WriteLifecycle.partOf(this.modelClass, 'deleted', tx),
+			models,
 		);
 	}
 
@@ -90,7 +102,7 @@ export class ModelDelete<M extends Model> {
 					values: () => emptied,
 				}).write(rows, tx);
 			} else {
-				await new ModelDelete(rule.childClass).write(rows, tx);
+				await new ModelDelete(rule.childClass).takeAlong(rows, tx);
 			}
 		}
 	}
@@ -135,6 +147,7 @@ export class ModelDelete<M extends Model> {
 		try {
 			lifecycle.sending(mine);
 			const removed = await this.send(mine, lifecycle.tx);
+			lifecycle.answered();
 			for (const model of models) {
 				if (!mine.includes(model)) model.$exists = false;
 			}

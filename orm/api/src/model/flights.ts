@@ -1,6 +1,8 @@
 /** What a write under way sends, by column. */
 export interface Flight {
 	values: Readonly<Record<string, unknown>>;
+	/** Every column it was to send at some moment; a `:before` handler or a later edit may have taken one out. */
+	readonly columns: Set<string>;
 }
 
 /** The writes of one model under way, the last begun last. */
@@ -9,7 +11,7 @@ export class Flights {
 
 	/** Notes a write as under way until `end` is given what this returns. */
 	begin(): Flight {
-		const flight: Flight = { values: {} };
+		const flight: Flight = { values: {}, columns: new Set() };
 		this.underWay.push(flight);
 		return flight;
 	}

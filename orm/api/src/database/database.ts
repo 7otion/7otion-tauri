@@ -112,8 +112,8 @@ export class Database {
 			if (!tx) return this.attempt(asked, null, () => call(bridge));
 
 			tx.assertBelongsTo(this);
-			return tx.send(() =>
-				this.attempt(asked, tx.id, () => call(bridge)),
+			return tx.during(() =>
+				tx.send(() => this.attempt(asked, tx.id, () => call(bridge))),
 			);
 		});
 	}
@@ -144,13 +144,17 @@ export class Database {
 			);
 		}
 
-		const bridge = await this.bridge();
-		if (!tx) {
-			return this.attempt(prepared, null, () =>
-				bridge.send(prepared, null),
-			);
-		}
+		if (tx) return tx.during(() => this.runIn(tx, prepared));
 
+		const bridge = await this.bridge();
+		return this.attempt(prepared, null, () => bridge.send(prepared, null));
+	}
+
+	private async runIn(
+		tx: Transaction,
+		prepared: Statement,
+	): Promise<StatementResult> {
+		const bridge = await this.bridge();
 		tx.assertBelongsTo(this);
 		return tx.send(async () => {
 			try {
@@ -347,7 +351,14 @@ export class Database {
 					this.check = null;
 					this.checking = null;
 				},
-				() => {},
+				error => {
+					// The database did not answer, which says nothing of the models: asked again.
+					if (
+						error instanceof DatabaseError &&
+						this.checking === checking
+					)
+						this.checking = null;
+				},
 			);
 		}
 		// Made after the check: made before, its rejection on a closed database would wait unheld, for ever if the check failed.

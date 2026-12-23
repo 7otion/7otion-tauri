@@ -41,8 +41,8 @@ export class MorphTo<R extends Model = Model> implements AnyRelation {
 	}
 
 	typesOf(table: Table): string[] {
-		return Object.keys(this.keys.types).filter(
-			type => this.target(type)?.table === table,
+		return Object.keys(this.keys.types).filter(type =>
+			this.target(type)?.table.isSameAs(table),
 		);
 	}
 

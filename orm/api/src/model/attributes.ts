@@ -3,6 +3,7 @@ import type { Transaction } from '../database/transaction';
 import { OrmError } from '../errors';
 import type { Table } from '../schema/table';
 import type { Cell } from '../sql/conditions';
+import { DraftJson } from './draft-json';
 import { Flights, type Flight } from './flights';
 
 /**
@@ -14,8 +15,10 @@ export class Attributes {
 	private pending: Record<string, unknown> = {};
 	/** False until the row was read or inserted: a never-saved row has no committed values to show. */
 	private loaded = false;
-	/** Pending values equal to the committed one when made, a copy for a read or an assignment that changed nothing: no edit while they stay so. */
-	private readonly unedited = new Set<string>();
+	/** Pending values equal to the committed one, no edit while they stay so: when each was assigned, on `Clock`; 0 for one nobody assigned. */
+	private readonly unedited = new Map<string, number>();
+	/** Pending objects made here, which the app reaches through the draft alone. */
+	private readonly made = new WeakSet<object>();
 	/** Columns written through a transaction: while it is open, a read made outside it does not overwrite them. */
 	private readonly writtenIn = new Map<string, Transaction>();
 	/** When each column was last written, on `Clock`. */
@@ -89,17 +92,25 @@ export class Attributes {
 		);
 	}
 
-	/** Records a pending edit. A frozen value, as read from another model, is stored as a copy the draft can edit. */
+	/** Records a pending edit. A value holding anything frozen, as what is read from a model, is stored as a copy the draft can edit. */
 	assign(column: string, value: unknown): void {
 		const pending = this.assignable(column, value);
+		if (!Object.is(pending, value)) this.made.add(pending as object);
 		this.pending[column] = pending;
+		this.edited(column);
+	}
+
+	/** @internal The pending value of `column` was assigned or edited in place, maybe back to what the row holds. */
+	edited(column: string): void {
 		// With a write of the column under way, it may be there to undo that write.
 		const changesNothing =
 			this.loaded &&
 			column in this.committed &&
 			!this.flights.last(column) &&
-			this.table.column(column).storesAs(pending, this.committed[column]);
-		if (changesNothing) this.unedited.add(column);
+			this.table
+				.column(column)
+				.storesAs(this.pending[column], this.committed[column]);
+		if (changesNothing) this.unedited.set(column, Clock.now());
 		else this.unedited.delete(column);
 	}
 
@@ -128,11 +139,13 @@ export class Attributes {
 					'Assign null to clear it.',
 			);
 		}
-		return value !== null &&
-			typeof value === 'object' &&
-			Object.isFrozen(value)
-			? this.table.column(column).copy(value)
-			: value;
+		const type = this.table.column(column);
+		const isRefusingEdits = type.isJson
+			? DraftJson.holdsFrozen(value)
+			: value !== null &&
+				typeof value === 'object' &&
+				Object.isFrozen(value);
+		return isRefusingEdits ? type.copy(value) : value;
 	}
 
 	isPending(column: string): boolean {
@@ -286,29 +299,46 @@ export class Attributes {
 	 */
 	pendingCopy(column: string): object {
 		if (!(column in this.pending)) {
-			this.pending[column] = this.table
+			const copy = this.table
 				.column(column)
-				.copy(this.committed[column]);
-			this.unedited.add(column);
+				.copy(this.committed[column]) as object;
+			this.made.add(copy);
+			this.pending[column] = copy;
+			this.unedited.set(column, 0);
 		}
 		return this.pending[column] as object;
 	}
 
 	/** Sets a committed value, known in `tx`. A pending value never edited follows it rather than stay as an edit of the old one. */
 	private commit(column: string, value: unknown, tx?: Transaction): void {
-		if (this.unedited.has(column)) {
+		const type = this.table.column(column);
+		if (
+			this.unedited.has(column) &&
+			!type.storesAs(this.pending[column], value)
+		) {
 			this.unedited.delete(column);
-			if (
-				this.table
-					.column(column)
-					.storesAs(this.pending[column], this.committed[column])
-			) {
+			if (type.storesAs(this.pending[column], this.committed[column]))
 				delete this.pending[column];
-			}
 		}
 		this.committed[column] = value;
 		if (tx) this.committedIn.set(column, tx);
 		else this.committedIn.delete(column);
+	}
+
+	/** @internal `flight` is over, landed or not. What was assigned meanwhile only for what it might write is no edit where the row holds the same. */
+	arrived(flight: Flight): void {
+		this.flights.end(flight);
+		for (const column of flight.columns) {
+			if (
+				column in this.pending &&
+				!this.unedited.has(column) &&
+				!this.flights.last(column) &&
+				this.table
+					.column(column)
+					.storesAs(this.pending[column], this.committed[column])
+			)
+				this.unedited.set(column, 0);
+		}
 	}
 
 	/** @internal `flight` sends `values`: told as the write begins, and again once its `:before` handlers, which may change them, have run. */
@@ -318,6 +348,7 @@ export class Attributes {
 			const column = this.table.column(name);
 			try {
 				sent[name] = column.readBack(value);
+				flight.columns.add(name);
 			} catch {
 				// Refused by the codec, it is never sent.
 				continue;
@@ -345,6 +376,47 @@ export class Attributes {
 		if (!type.storesAs(value, this.committed[column])) return true;
 		const last = this.flights.last(column, own);
 		return last !== undefined && !type.storesAs(value, last.values[column]);
+	}
+
+	/**
+	 * @internal What the row holds in `column` as far as `tx` knows. `other` is the row's other instance
+	 * there, `own` whichever of the two the transaction read: each sees only the writes made through it.
+	 */
+	heldIn(
+		tx: Transaction,
+		column: string,
+		other: Attributes,
+		own: Attributes,
+	): unknown {
+		const mine = this.writtenAtIn(tx, column);
+		const theirs = other.writtenAtIn(tx, column);
+		const latest = mine === theirs ? own : mine > theirs ? this : other;
+		return column in latest.committed
+			? latest.committed[column]
+			: this.committed[column];
+	}
+
+	/** When `column` was written in `tx` through this instance, on `Clock`; 0 when it was not. */
+	private writtenAtIn(tx: Transaction, column: string): number {
+		return this.writtenIn.get(column) === tx
+			? this.writtenAt.get(column)!
+			: 0;
+	}
+
+	/** @internal The columns to write in `tx`: every edit, and what was assigned to put back a value `other`, the row's other instance there, had written. */
+	unsentIn(tx: Transaction, other: Attributes): string[] {
+		const dirty = this.dirty();
+		return Object.keys(this.pending).filter(column => {
+			if (dirty.includes(column)) return true;
+			const written = other.writtenAtIn(tx, column);
+			return (
+				written > this.writtenAtIn(tx, column) &&
+				(this.unedited.get(column) ?? 0) >= written &&
+				!this.table
+					.column(column)
+					.storesAs(this.pending[column], other.committed[column])
+			);
+		});
 	}
 
 	/** @internal The pending columns to write: every edit, and what puts back a value a write other than `own` is changing. */
@@ -377,12 +449,23 @@ export class Attributes {
 				if (
 					name in this.pending &&
 					column.storesAs(this.pending[name], value)
-				) {
-					delete this.pending[name];
-				}
+				)
+					this.saved(name, value);
 			}
 		}
 		this.loaded = true;
+	}
+
+	/** The pending value of `column` was stored as `value`. An object the draft made stays, for whoever still edits it. */
+	private saved(column: string, value: unknown): void {
+		const pending = this.pending[column] as object;
+		if (this.table.column(column).isJson && this.made.has(pending)) {
+			DraftJson.release(pending, value);
+			this.unedited.set(column, 0);
+		} else {
+			delete this.pending[column];
+			this.unedited.delete(column);
+		}
 	}
 
 	dirty(): string[] {
@@ -426,7 +509,7 @@ export class Attributes {
 		};
 		const pending = { ...this.pending };
 		const loaded = this.loaded;
-		const unedited = new Set(this.unedited);
+		const unedited = new Map(this.unedited);
 		let sent: Record<string, unknown> = {};
 
 		return {
@@ -450,12 +533,12 @@ export class Attributes {
 					Attributes.putBack(name, this.writtenAt, known.writtenAt);
 				}
 				this.loaded = loaded;
-				for (const column of unedited) {
+				for (const [column, at] of unedited) {
 					if (
 						!(column in this.pending) ||
 						this.pending[column] === pending[column]
 					) {
-						this.unedited.add(column);
+						this.unedited.set(column, at);
 					}
 				}
 				const names = new Set([
