@@ -140,8 +140,8 @@ export class RelationWriter<R extends Model> {
 				},
 			);
 		} finally {
-			// A load of the relation still on its way read the rows from before; the loaded value follows the write.
-			this.parent.$relations.supersede(this.name);
+			// A load of the relation still on its way may have read the rows from before.
+			this.parent.$relations.forget(this.name);
 		}
 	}
 

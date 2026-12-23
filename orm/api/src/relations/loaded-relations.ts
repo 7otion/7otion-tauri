@@ -192,7 +192,8 @@ export class LoadedRelations {
 
 	/** A load already on its way is from before, so its result is dropped. */
 	clear(name: string): boolean {
-		this.supersede(name);
+		this.awaited.delete(name);
+		this.forget(name);
 		LoadedRelations.release({
 			had: this.related.has(name),
 			value: this.related.get(name),
@@ -496,14 +497,8 @@ export class LoadedRelations {
 		return replay;
 	}
 
-	/** @internal A load still in flight for `name` read rows from before now: its answer is dropped. */
-	supersede(name: string): void {
-		this.awaited.delete(name);
-		this.forget(name);
-	}
-
-	/** The loads on their way for `name` and beneath it are joined by no later call. */
-	private forget(name: string): void {
+	/** @internal The loads on their way for `name` and beneath it are joined by no later call. */
+	forget(name: string): void {
 		for (const path of [...this.promises.keys()]) {
 			if (path === name || path.startsWith(`${name}.`))
 				this.promises.delete(path);
