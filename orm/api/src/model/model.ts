@@ -650,6 +650,8 @@ abstract class BaseModel {
 				// Read while the write had the row gone, or under another key.
 				if (!second || this.$generation !== BaseModel.$generation)
 					return;
+				// Nothing outside follows a transaction's own instances.
+				if (this.$scope) return () => second.$standFor(this);
 				return () => SecondInstances.settle(this, second);
 			},
 		};

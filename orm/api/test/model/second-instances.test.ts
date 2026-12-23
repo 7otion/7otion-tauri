@@ -240,6 +240,31 @@ describe('a row read while a write that takes it away is open', () => {
 		});
 	}
 
+	test('is one instance of a transaction whose savepoint had it deleted and made again', async () => {
+		const db = await orm.open();
+		await User.create({ name: 'Ann' });
+		const list = await User.query().orderBy('name').get();
+		await db.transaction(async tx => {
+			const own = await User.findOrFail(1, tx);
+			let other!: User;
+			await rejection(
+				tx.savepoint(async () => {
+					await own.delete(tx);
+					await User.create({ id: 1, name: 'Eve' }, tx);
+					other = await User.findOrFail(1, tx);
+					throw new Error('no');
+				}),
+			);
+
+			expect(await User.find(1, tx)).toBe(own);
+			expect(list.rows).not.toContain(own);
+			await own.update({ name: 'Annie' }, tx);
+			expect(other.name).toBe('Annie');
+		});
+
+		expect(list.pluck('name')).toEqual(['Annie']);
+	});
+
 	test('is one row under its new key when that commits', async () => {
 		const db = await orm.open();
 		const ann = await User.create({ name: 'Ann' });

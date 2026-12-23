@@ -682,5 +682,5 @@ export interface Checkpoint {
 	/** Records the pending values the write is about to send. */
 	sending(): void;
 	/** Puts back the committed values the transaction changed, and the pending edits the write had cleared, but for edits made since. A function it returns runs once everything else is put back. */
-	restore(): (() => Promise<void>) | undefined;
+	restore(): (() => unknown) | undefined;
 }
