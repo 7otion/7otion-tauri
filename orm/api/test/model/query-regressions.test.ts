@@ -11,6 +11,7 @@ import { SelectBuilder } from '../../src/sql/select';
 import { UpdateManyBuilder } from '../../src/sql/update-many';
 import { Post, User } from '../harness/models';
 import { OrmBed } from '../harness/orm';
+import { rejection } from '../../test-kit/rejection';
 
 const SEED = [
 	"INSERT INTO users (name, age) VALUES ('Ann', 30), ('Bob', 40), ('Cy', 50)",
@@ -120,6 +121,36 @@ describe('query regressions', () => {
 				'n',
 			),
 		).toThrow(QueryError);
+	});
+
+	test('a selection that would take the place of a column of the model is refused', async () => {
+		await open();
+		const joined = User.query().join(
+			'posts',
+			'posts.user_id',
+			'=',
+			'users.id',
+		);
+		const refused = async (query: { first(): Promise<unknown> }) =>
+			expect(String(await rejection(query.first()))).toContain(
+				'another value in a column of User',
+			);
+
+		await refused(joined.select('id', 'name', 'posts.id'));
+		await refused(joined.select('users.*', 'posts.*'));
+		await refused(
+			User.query().select('id').selectRaw('upper(name) AS name'),
+		);
+
+		const [row] = await joined
+			.select('id', 'name', 'posts.title')
+			.selectRaw('posts.id AS post_id')
+			.where('posts.id', 3)
+			.get();
+		expect([row!.id, row!.name]).toEqual([2, 'Bob']);
+		expect(
+			await joined.select('name', 'posts.id').where('posts.id', 3).rows(),
+		).toEqual([{ name: 'Bob', id: 3 }]);
 	});
 
 	test('a boolean column reads any number but 0 as true, as SQLite does', () => {

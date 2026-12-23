@@ -401,7 +401,7 @@ export class ModelQuery<M extends Model, R = any>
 	/** @internal The matching rows as a plain array that does not follow the database, for the ORM's own reads. */
 	async getArray(tx?: Transaction, keepLoaded = false): Promise<M[]> {
 		this.assertUngrouped('get');
-
+		this.assertOwnColumns();
 		this.assertCurrent();
 		const models = await new Hydrator(
 			this.modelClass,
@@ -609,6 +609,18 @@ export class ModelQuery<M extends Model, R = any>
 			new Map(),
 			this.generation,
 		) as this;
+	}
+
+	/** A model shows its row to the whole page, and saves by it. */
+	private assertOwnColumns(): void {
+		const selected = this.builder.imposed([...this.table.columns.keys()]);
+		if (selected === null) return;
+
+		const { name } = this.modelClass;
+		throw new QueryError(
+			`[orm] Selecting '${selected}' would put another value in a column of ${name}. Give it ` +
+				"a name of its own, as selectRaw('posts.id AS post_id') does, or read the rows with rows().",
+		);
 	}
 
 	/** @internal */

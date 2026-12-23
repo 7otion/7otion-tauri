@@ -192,7 +192,13 @@ query.leftJoin('profiles', 'profiles.user_id', '=', 'users.id');
 query.rightJoin('teams', 'teams.id', '=', 'users.team_id');
 ```
 
-With a join, qualify column names both tables share (`'posts.id'`).
+With a join, qualify column names both tables share (`'posts.id'`). To read one of
+them into a model, give it another name: `selectRaw('posts.id AS post_id')`. Under
+the name of one of the model's own columns it would change the row the whole page
+shows, so `get()` and `first()` refuse it; `rows()` reads it.
+
+A live list with a join does not follow writes to the joined table. To filter by
+related rows use `whereHas`, which does.
 
 A row read with `select()` holds only those columns, and reading another one
 throws. A later read of the row with more columns fills them in on the same

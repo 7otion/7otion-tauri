@@ -231,6 +231,23 @@ export class SelectBuilder extends Filtered implements StatementSource {
 		return null;
 	}
 
+	/** @internal What is selected beside the table's own columns and answered under the name of one of `columns`; null where nothing is. */
+	imposed(columns: readonly string[]): string | null {
+		for (const selection of this.parts.columns) {
+			if (selection.kind !== 'column') continue;
+			const { name, alias } = selection;
+			const dot = name.lastIndexOf('.');
+			const isOwn =
+				dot === -1 ||
+				name.slice(0, dot).toLowerCase() ===
+					this.parts.table.toLowerCase();
+			const answered = alias ?? name.slice(dot + 1);
+			if (!isOwn && (answered === '*' || columns.includes(answered)))
+				return name;
+		}
+		return columns.find(column => this.computed(column) === column) ?? null;
+	}
+
 	/** @internal How many values each row holds; 0 when every column is selected. */
 	get selectionWidth(): number {
 		return this.parts.columns.length;
