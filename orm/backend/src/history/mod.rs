@@ -3,7 +3,9 @@
 
 mod carried;
 mod clash;
+mod comparison;
 mod item;
+mod items;
 mod kind;
 mod log;
 mod moves;
@@ -20,6 +22,7 @@ mod row_change;
 mod rows;
 mod schema;
 mod shape;
+mod since;
 mod steps;
 mod teller;
 #[cfg(test)]

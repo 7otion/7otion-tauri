@@ -4,8 +4,9 @@ use sqlx::sqlite::SqliteConnection;
 use crate::error::Result;
 use crate::model::SqlValue;
 
-use super::rows::{Rows, StoredRow};
-use super::shape::{Shape, Shapes};
+use super::comparison::Comparison;
+use super::rows::{Rows, StoredRow, values_in};
+use super::shape::Shape;
 
 /// What becomes of a row when the one it points at is deleted, as its model says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -60,35 +61,89 @@ impl Pointer {
         values_in(row, &self.columns)
     }
 
-    /// The rows that point at `row`, of the parent.
+    /// `values` of either side, the same for all that make a row of `child` point at one of
+    /// `parent`.
+    pub(crate) fn folded(
+        &self,
+        child: &Shape,
+        parent: &Shape,
+        values: &[SqlValue],
+    ) -> Vec<SqlValue> {
+        self.comparisons(child, parent)
+            .zip(values)
+            .map(|(comparison, value)| comparison.folded(value))
+            .collect()
+    }
+
+    /// Whether `row`, of `child`, points at `target`, of `parent`.
+    pub(crate) fn joins(
+        &self,
+        child: &Shape,
+        row: &StoredRow,
+        parent: &Shape,
+        target: &StoredRow,
+    ) -> bool {
+        let folded = |values: Vec<SqlValue>| self.folded(child, parent, &values);
+        self.target(row).is_some_and(|aim| {
+            values_in(target, &self.parent_columns).map(folded) == Some(folded(aim))
+        })
+    }
+
+    /// The rows of `child` that point at `row`, of `parent`.
     pub(crate) async fn pointing(
         &self,
         connection: &mut SqliteConnection,
-        shapes: &Shapes,
+        child: &Shape,
+        parent: &Shape,
         row: &StoredRow,
     ) -> Result<Vec<StoredRow>> {
-        let Some(child) = shapes.get(&self.child) else {
-            return Ok(Vec::new());
-        };
         let Some(mut values) = values_in(row, &self.parent_columns) else {
             return Ok(Vec::new());
         };
-        let mut columns = self.columns.clone();
+        let mut conditions: Vec<String> = self
+            .comparisons(child, parent)
+            .zip(&self.columns)
+            .map(|(comparison, column)| comparison.equal(column))
+            .collect();
         if let Some((column, name)) = &self.kind {
-            columns.push(column.clone());
+            conditions.push(child.comparison(column).equal(column));
             values.push(SqlValue::Text(name.clone()));
         }
-        Rows(connection).matching(child, &columns, &values).await
+        Rows(connection)
+            .meeting(child, &conditions.join(" AND "), &values)
+            .await
     }
-}
 
-/// None when the row has no value in one of `columns`.
-pub(crate) fn values_in(row: &StoredRow, columns: &[String]) -> Option<Vec<SqlValue>> {
-    columns
-        .iter()
-        .map(|column| match row.get(column) {
-            None | Some(SqlValue::Null) => None,
-            Some(value) => Some(value.clone()),
-        })
-        .collect()
+    /// The rows of `parent` that `aim` points at.
+    pub(crate) async fn targets(
+        &self,
+        connection: &mut SqliteConnection,
+        child: &Shape,
+        parent: &Shape,
+        aim: &[SqlValue],
+    ) -> Result<Vec<StoredRow>> {
+        let conditions: Vec<String> = self
+            .comparisons(child, parent)
+            .zip(&self.parent_columns)
+            .map(|(comparison, column)| comparison.equal(column))
+            .collect();
+        Rows(connection)
+            .meeting(parent, &conditions.join(" AND "), aim)
+            .await
+    }
+
+    /// As SQLite checks a foreign key, by the parent's column, and whatever the case where the
+    /// child's says so too.
+    fn comparisons(&self, child: &Shape, parent: &Shape) -> impl Iterator<Item = Comparison> {
+        self.columns
+            .iter()
+            .zip(&self.parent_columns)
+            .map(|(column, target)| {
+                let (own, held) = (child.comparison(column), parent.comparison(target));
+                Comparison {
+                    is_nocase: own.is_nocase || held.is_nocase,
+                    ..held
+                }
+            })
+    }
 }
