@@ -1,5 +1,6 @@
 import { Clock } from '../database/clock';
 import { Unawaited, type AfterCommitFailure } from '../errors';
+import { IdentityMap } from '../model/identity-map';
 import type { Model } from '../model/model';
 import { StandIns } from '../model/stand-ins';
 import type { ModelClass } from '../model/types';
@@ -27,6 +28,10 @@ export class SecondInstances {
 			entry.at,
 		);
 		model.$edited(model.$attributes.shownChangedSince(shown));
+		IdentityMap.holding(second).forget(
+			second,
+			second.$attributes.persistedKeySignature(),
+		);
 		second.$standFor(model);
 		this.strays.push({
 			...entry,

@@ -141,7 +141,7 @@ export class Adoption {
 			const entry = life.entries.at(-1)!;
 			const shared = life.shared ?? new (own.constructor as ModelClass)();
 			const before = shared.$attributes.persistedKeySignature();
-			shared.$attributes.adopt(own.$attributes, entry.at, own.$scope!);
+			this.adopt(shared, own, entry.at);
 			if (!life.shared) shared.$stands(true);
 			if (
 				!life.shared ||
@@ -155,6 +155,20 @@ export class Adoption {
 		for (const { shared, entry } of rekeyed) {
 			// Deleted by a write of its own, it has no key to hold.
 			if (shared.$exists) this.hold(shared, entry);
+		}
+	}
+
+	private adopt(shared: Model, own: Model, at: number): void {
+		const open = shared.$attributes.adopt(own.$attributes, at, own.$scope!);
+		for (const writer of open) {
+			// Once every other undoing has run, the column's included.
+			writer.onRollback(() => () => {
+				const before = shared.$attributes.persistedKeySignature();
+				this.adopt(shared, own, at);
+				this.map.moved(shared, before);
+				const { table } = shared.constructor as ModelClass;
+				shared.$signals.committed([...table.columns.keys()]);
+			});
 		}
 	}
 

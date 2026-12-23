@@ -113,6 +113,31 @@ describe('a rollback beside what happened to the model meanwhile', () => {
 		expect(ann.isDirty).toBe(false);
 	});
 
+	test('shows what a transaction before it committed through its own instance', async () => {
+		const db = await orm.open();
+		const ann = await User.create({ name: 'Ann' });
+		// The page's turn is taken: that commit is shown only after the next transaction has written.
+		const list = await User.query().limit(1).get();
+		const bob = User.create({ name: 'Bob' });
+		const select = late.keep('SELECT');
+		await select.given;
+		const renaming = db.transaction(async tx => {
+			await (await User.findOrFail(1, tx)).update({ name: 'Annie' }, tx);
+		});
+		const failing = rejection(
+			db.transaction(async tx => {
+				await ann.update({ name: 'Eve' }, tx);
+				select.release();
+				await renaming;
+				throw undone;
+			}),
+		);
+
+		await Promise.all([bob, failing]);
+		expect(ann.name).toBe('Annie');
+		expect(list.rows).toEqual([ann]);
+	});
+
 	/** Ann is renamed in a transaction; `leave` runs before it fails. */
 	async function renamed(leave: () => Promise<unknown>): Promise<{
 		ann: User;

@@ -367,11 +367,16 @@ export class Attributes {
 	 * @internal What `own`, `from`'s own instance of the row, held once `from` had committed, its
 	 * last write at `at`. A column written since keeps its value, by `from` through this instance
 	 * included, and so does one read since the commit, or that another transaction still open wrote.
+	 * Returns those transactions: should one roll back, what `own` held is to be taken then.
 	 */
-	adopt(own: Attributes, at: number, from: Transaction): void {
+	adopt(own: Attributes, at: number, from: Transaction): Set<Transaction> {
+		const open = new Set<Transaction>();
 		for (const [name, value] of Object.entries(own.committed)) {
 			const writer = this.writtenIn.get(name);
-			if (writer?.settledAt === null) continue;
+			if (writer?.settledAt === null) {
+				open.add(writer);
+				continue;
+			}
 			const theirs = own.writtenAt.get(name);
 			// Only read there, it is what this instance wrote in the same transaction, or older.
 			if (theirs === undefined && writer === from) continue;
@@ -381,6 +386,7 @@ export class Attributes {
 			this.commit(name, this.table.column(name).frozen(value), from);
 		}
 		this.loaded = true;
+		return open;
 	}
 
 	/**

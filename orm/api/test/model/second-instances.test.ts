@@ -219,6 +219,9 @@ describe('a row read while a write that takes it away is open', () => {
 
 		expect(list.pluck('id')).toEqual([9]);
 		expect(list.first).toBe(ann);
+		await orm.seed(db, ["INSERT INTO users (id, name) VALUES (1, 'Bob')"]);
+		expect((await User.find(1))!.name).toBe('Bob');
+		expect(ann.name).toBe('Ann');
 	});
 
 	test('refresh() of a deleted model whose row was made again is the row’s instance', async () => {
