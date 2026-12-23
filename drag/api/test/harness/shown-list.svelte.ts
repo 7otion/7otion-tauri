@@ -92,12 +92,13 @@ export class ShownList {
 		);
 	}
 
-	/** Presses `key`'s row, or its handle, and carries it `distance` down. */
+	/** Presses `key`'s row, or its handle, and carries it `distance` down; the page is up to date after it, as between two events of a pointer. */
 	drag(key: string, distance: number): void {
 		const row = this.row(key);
 		const { top, height } = row.getBoundingClientRect();
 		page.press(this.element, row.children[0] ?? row);
 		page.moveTo(top + height / 2 + distance);
+		flushSync();
 	}
 
 	private render(keys: readonly string[]): void {
