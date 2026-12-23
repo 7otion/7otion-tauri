@@ -159,6 +159,177 @@ describe('a loaded relation follows the database', () => {
 		expect(user.posts.pluck('title')).toEqual(['D1']);
 	});
 
+	test('a to-one moved in the transaction that deletes the row it held points at the new one', async () => {
+		const db = await open();
+		const post = (await Post.query()
+			.with('author')
+			.where('id', 1)
+			.first())!;
+		const ann = post.author!;
+
+		await db.transaction(async tx => {
+			await post.update({ user_id: 2 }, tx);
+			await ann.delete(tx);
+		});
+		expect(post.author!.name).toBe('Bob');
+
+		await (await User.find(2))!.delete();
+		expect(post.author).toBeNull();
+	});
+
+	test('a to-one read in the transaction that deletes the row it held follows from then on', async () => {
+		const db = await open();
+		const ann = (await User.query()
+			.with('profile')
+			.where('id', 1)
+			.first())!;
+
+		await db.transaction(async tx => {
+			await ann.update({ name: 'Anna' }, tx);
+			await ann.refresh(['profile'], tx);
+			await (await Profile.findOrFail(1, tx)).delete(tx);
+		});
+		expect(ann.profile).toBeNull();
+		const made = await Profile.create({ user_id: 1, bio: 'second' });
+
+		expect(ann.profile).toBe(made);
+	});
+
+	test('a row deleted and saved again in one transaction stays where it is pointed at', async () => {
+		const db = await open();
+		const post = (await Post.query()
+			.with('author')
+			.where('id', 1)
+			.first())!;
+		const ann = post.author!;
+		await ann.load('profile');
+		const profile = ann.profile!;
+
+		await db.transaction(async tx => {
+			await ann.delete(tx);
+			await ann.save(tx);
+			await profile.delete(tx);
+			await profile.save(tx);
+		});
+
+		expect(post.author).toBe(ann);
+		expect(ann.profile).toBe(profile);
+	});
+
+	test('a row deleted and saved again under another parent leaves the list of the first', async () => {
+		const db = await open();
+		const [ann, bob] = (await User.query()
+			.with('posts')
+			.orderBy('id')
+			.toArray()) as [User, User, User];
+		const post = ann.posts.at(0)!;
+		await post.load('author');
+
+		await db.transaction(async tx => {
+			await post.delete(tx);
+			post.draft().user_id = 2;
+			await post.save(tx);
+		});
+
+		expect(ann.posts.pluck('title')).toEqual(['A2']);
+		expect(bob.posts.pluck('title').sort()).toEqual(['A1', 'B1']);
+		expect(post.author).toBe(bob);
+	});
+
+	test('a row deleted and saved again under another key is no longer pointed at', async () => {
+		const db = await open();
+		const post = (await Post.query()
+			.with('author')
+			.where('id', 1)
+			.first())!;
+		const ann = post.author!;
+
+		await db.transaction(async tx => {
+			await ann.delete(tx);
+			ann.draft().id = 9;
+			await ann.save(tx);
+		});
+
+		expect(post.author).toBeNull();
+	});
+
+	test('a row moved by one read without its foreign key leaves the list it was in', async () => {
+		const db = await open();
+		const [ann, bob] = (await User.query()
+			.with('posts')
+			.orderBy('id')
+			.toArray()) as [User, User, User];
+
+		await db.transaction(async tx => {
+			const post = await Post.query()
+				.select('id', 'title')
+				.where('id', 1)
+				.firstOrFail(tx);
+			await post.update({ user_id: 2 }, tx);
+		});
+
+		expect(ann.posts.pluck('title')).toEqual(['A2']);
+		expect(bob.posts.pluck('title').sort()).toEqual(['A1', 'B1']);
+	});
+
+	test('a to-one that points at nobody any more takes up no row of the key it had', async () => {
+		const db = await open();
+		const post = await Post.create({ user_id: 9, title: 'waiting' });
+		expect(await post.load('author')).toBeNull();
+
+		await db.transaction(async tx => {
+			await Post.query()
+				.where('id', post.id)
+				.update({ user_id: null }, tx);
+		});
+		await User.create({ id: 9, name: 'Nine' });
+
+		expect(post.author).toBeNull();
+	});
+
+	test('a to-one does not take a row moved to it and deleted, each through another instance', async () => {
+		const db = await open();
+		const cy = (await User.query().with('profile').where('id', 3).first())!;
+		const first = (await Profile.find(1))!;
+		const second = await Profile.create({ user_id: 2, bio: 'second' });
+
+		await db.transaction(async tx => {
+			await Profile.query()
+				.where('id', '>', 0)
+				.update({ user_id: 3 }, tx);
+			await first.delete(tx);
+		});
+
+		expect(cy.profile).toBe(second);
+	});
+
+	test('a to-one pointed at a row held without some of its columns holds it whole', async () => {
+		const db = await open();
+		const post = (await Post.query()
+			.with('author')
+			.where('id', 1)
+			.first())!;
+		const [bob] = await User.query().select('id').where('id', 2).toArray();
+
+		await db.transaction(async tx => {
+			await Post.query().where('id', 1).update({ user_id: 2 }, tx);
+		});
+
+		expect(post.author).toBe(bob!);
+		expect(post.author!.name).toBe('Bob');
+	});
+
+	test('a to-one takes up a row held without some of its columns whole', async () => {
+		await open();
+		const cy = (await User.query().with('profile').where('id', 3).first())!;
+		const [profile] = await Profile.query().select('id').toArray();
+
+		await profile!.update({ user_id: 3 });
+
+		expect(cy.profile).toBe(profile!);
+		expect(cy.profile!.bio).toBe('ann bio');
+	});
+
 	test('a hasOne whose held row is deleted reads the other row that still matches', async () => {
 		const db = await open();
 		await orm.seed(db, [

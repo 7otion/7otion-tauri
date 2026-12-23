@@ -169,14 +169,17 @@ export interface Source<M extends Model> extends Decided {
 	shifts?: boolean;
 	/** At most one row can match, found by its primary key. */
 	unique?: boolean;
-	/** Whether `row` is one this source would fetch, when that is known without a query. */
-	matches?(row: M): boolean;
+	/** Whether `row` is one this source would fetch; undefined when only a query can tell. */
+	matches?(row: M): boolean | undefined;
 	/** Loads beneath rows that joined what the value was loaded with beneath it. */
 	complete?(rows: readonly M[]): Promise<void>;
 	judge?: Judge<M>;
 	/** `LiveRegistry.version` of the model when the rows were read; left out when read in a turn. */
 	seen?: number;
-	follow?(live: Live, seen: number | undefined): () => void;
+	follow?(
+		live: Live & { readonly rows: readonly M[] },
+		seen: number | undefined,
+	): () => void;
 	/** Whether what holds the value can still show it; left out, it can until the value is released. */
 	isHeld?(): boolean;
 }

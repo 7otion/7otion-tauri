@@ -15,6 +15,8 @@ export interface Entry {
 	model: Model;
 	kind: WriteKind;
 	changes: Changes<any>;
+	/** What its model held as the row was deleted; it may hold other values by now, saved again in the same transaction. */
+	was?: Readonly<Record<string, unknown>>;
 	/** The signature of the key the row had before the write, or of the one it was created with. */
 	key: string | null;
 	/** `Clock.now()` when the write landed. */

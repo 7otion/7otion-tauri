@@ -4,13 +4,12 @@ import { OrmError } from '../errors';
 import type { Model } from '../model/model';
 import type { ModelClass, ModelRef } from '../model/types';
 import type { Decider } from '../query/collection.svelte';
-import type { Entry } from '../query/live';
 import { ModelQuery } from '../query/model-query';
 import { Chunks } from '../sql/chunks';
 import { SelectBuilder } from '../sql/select';
 import { KeyIndex } from './key-index';
 import { KeyedRelation, type Matching, type Related } from './keyed-relation';
-import type { Reach } from './live-relation';
+import type { Reach, Reaching } from './live-relation';
 import type { Deliver, EagerConstraint, Existence } from './relation';
 
 export interface BelongsToManyKeys {
@@ -131,33 +130,38 @@ export class BelongsToMany<R extends Model, RC = unknown> extends KeyedRelation<
 		);
 	}
 
-	override reach(entry: Entry): Reach {
+	override keyedOn(modelClass: object): readonly string[] {
+		const { foreignPivotKey, relatedPivotKey } = this.keys;
+		return modelClass === this.pivotClass()
+			? [foreignPivotKey, relatedPivotKey]
+			: super.keyedOn(modelClass);
+	}
+
+	override reach(entry: Reaching): Reach {
 		const pivot = this.pivotClass();
 		if (!pivot || entry.model.constructor !== pivot) {
 			return { keys: entry.kind === 'created' ? [] : null, asks: false };
 		}
 
 		const { foreignPivotKey, relatedPivotKey } = this.keys;
-		const changes = entry.changes as Record<
-			string,
-			{ from: unknown } | undefined
-		>;
 		if (
 			entry.kind === 'updated' &&
-			!changes[foreignPivotKey] &&
-			!changes[relatedPivotKey]
+			!(foreignPivotKey in entry.changes) &&
+			!(relatedPivotKey in entry.changes)
 		) {
 			return { keys: [], asks: true };
 		}
 
-		const linked = [entry.model.$attributes.get(foreignPivotKey)];
-		if (entry.kind === 'updated' && changes[foreignPivotKey]) {
-			linked.push(changes[foreignPivotKey].from);
-		}
+		const { now, before } = KeyedRelation.keysIn(entry, [foreignPivotKey]);
+		const linked = [...now, ...before];
+		// Not read, it may link any of them.
+		if (linked.includes(undefined)) return { keys: null, asks: true };
+
+		const column = pivot.table.column(foreignPivotKey);
 		const keys = linked.map(value =>
 			this.parentClass.table.storedSignature(
 				[this.parentKey],
-				[pivot.table.column(foreignPivotKey).encode(value)],
+				[column.encode(value)],
 			),
 		);
 		return {
@@ -245,16 +249,13 @@ export class BelongsToMany<R extends Model, RC = unknown> extends KeyedRelation<
 		const links: Row[] = [];
 
 		for (const chunk of Chunks.of([...new Set(parentKeys)], 1)) {
-			links.push(
-				...(
-					await this.parentClass.database.run(
-						SelectBuilder.from(pivot)
-							.select(foreignPivotKey, relatedPivotKey)
-							.whereIn(foreignPivotKey, chunk),
-						tx,
-					)
-				).rows,
+			const { rows } = await this.parentClass.database.run(
+				SelectBuilder.from(pivot)
+					.select(foreignPivotKey, relatedPivotKey)
+					.whereIn(foreignPivotKey, chunk),
+				tx,
 			);
+			for (const row of rows) links.push(row);
 		}
 		return links;
 	}
@@ -274,7 +275,13 @@ export class BelongsToMany<R extends Model, RC = unknown> extends KeyedRelation<
 					.map(link => link[relatedPivotKey] ?? null)
 					.filter(value => value !== null),
 			),
-		].map(stored => [related.table.column(this.relatedKey).decode(stored)]);
+		].map(stored => [
+			KeyedRelation.decoded(
+				related.table.column(this.relatedKey),
+				stored,
+				stored,
+			),
+		]);
 
 		return ModelQuery.forLoad(
 			related,

@@ -91,6 +91,36 @@ describe('undo through the models', () => {
 		);
 	}
 
+	test('a link nobody holds the row of leaves and joins the lists it links', async () => {
+		const { scene } = await told();
+		const [fog, rain] = await scene.load('lines');
+		const lines = [fog!.id, rain!.id];
+		await Shot.query()
+			.where('line_id', fog!.id)
+			.update({ line_id: rain!.id });
+		const picture = (await Picture.query().first())!;
+		await Shot.create({ line_id: fog!.id, picture_id: picture.id });
+		await Model.disconnect();
+
+		const database = open();
+		const held = await Line.query()
+			.whereIn('id', lines)
+			.with('pictures')
+			.orderBy('id')
+			.toArray();
+		const linked = () => held.map(({ pictures }) => pictures.length);
+		expect(linked()).toEqual([1, 1]);
+
+		await database.history.undo();
+		expect(linked()).toEqual([0, 1]);
+
+		await database.history.undo();
+		expect(linked()).toEqual([1, 0]);
+
+		await database.history.redo();
+		expect(linked()).toEqual([0, 1]);
+	});
+
 	test('a deleted scene comes back whole, in its place, as the same object', async () => {
 		const { database, scene } = await told();
 		const outline = Outline.get();

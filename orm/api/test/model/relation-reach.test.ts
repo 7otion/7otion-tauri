@@ -4,6 +4,7 @@ import type { Database } from '../../src/database/database';
 import { Statement } from '../../src/database/statement';
 import { Comment, Post, Role, User, UserRole } from '../harness/models';
 import { OrmBed } from '../harness/orm';
+import { rejection } from '../../test-kit/rejection';
 import { Watch } from '../../test-kit/watch.svelte';
 
 const SEED = [
@@ -144,6 +145,37 @@ describe('a commit reaches only the loaded relations it concerns', () => {
 		await Post.create({ title: 'A3', user_id: 1 });
 
 		expect(ann.posts.pluck('title')).toEqual(['A3']);
+	});
+
+	test('lists that could not be asked for again each say why in the error of the write', async () => {
+		await open();
+		const [ann, bob] = await User.query()
+			.with({ posts: posts => posts.limit(5) })
+			.whereIn('id', [1, 2])
+			.toArray();
+		const { crate } = orm;
+		const invoke = crate.invoke.bind(crate);
+		crate.invoke = async (command, args) => {
+			const { sql, params } = (args ?? {}) as {
+				sql?: string;
+				params?: unknown[];
+			};
+			if (sql?.startsWith('SELECT * FROM `posts`'))
+				throw new Error(`no answer for ${String(params?.[0])}`);
+			return invoke(command, args);
+		};
+
+		const error = await rejection(
+			Post.createMany([
+				{ title: 'A3', user_id: 1 },
+				{ title: 'B2', user_id: 2 },
+			]),
+		);
+		crate.invoke = invoke;
+
+		expect(error.message).toContain('no answer for 1');
+		expect(error.message).toContain('no answer for 2');
+		expect([ann!.posts.length, bob!.posts.length]).toEqual([2, 1]);
 	});
 
 	test('a related row created for a belongsToMany asks for nothing: no pivot row links it yet', async () => {

@@ -155,8 +155,8 @@ export class RelationWriter<R extends Model> {
 				},
 			);
 		} finally {
-			// A load of the relation still on its way read the rows from before; the loaded value follows the write.
-			this.parent.$relations.supersede(this.name);
+			// A load of the relation still on its way may have read the rows from before.
+			this.parent.$relations.forget(this.name);
 		}
 	}
 
@@ -303,7 +303,11 @@ export class RelationWriter<R extends Model> {
 
 		// A member given as a model loses its generated id: that id is the model's own row,
 		// which may belong to another parent. The member is matched by its match columns instead.
-		const row = (member as Model).toObject();
+		const model = member as Model;
+		// One never saved has its values on its draft.
+		const row = model.$exists
+			? model.toObject()
+			: model.$attributes.draftValues();
 		const { generated } = this.relation.relatedClass().table.primaryKey;
 		if (generated !== null && !match.includes(generated))
 			delete row[generated];
