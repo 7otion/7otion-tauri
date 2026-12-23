@@ -348,7 +348,12 @@ export class ModelQuery<M extends Model, R = any>
 
 	private judge(): Judge<M> {
 		const { builder, eager, modelClass } = this;
+		const shown = this.shownColumns();
 		return {
+			isWhole: row => {
+				const values = row.$attributes.all();
+				return shown.every(column => column in values);
+			},
 			matches: row => {
 				const truth = builder.judge(this.cells(row));
 				return truth === undefined ? undefined : truth === true;
@@ -358,6 +363,19 @@ export class ModelQuery<M extends Model, R = any>
 			load: rows =>
 				new EagerLoader(eager, undefined, true).load(rows, modelClass),
 		};
+	}
+
+	/** The columns of its own each row is read with. */
+	private shownColumns(): string[] {
+		const { builder, table } = this;
+		const columns = [...table.columns.keys()];
+		return !builder.hasSelection ||
+			builder.selects('*') ||
+			builder.selects(`${table.name}.*`)
+			? columns
+			: columns.filter(column =>
+					builder.selects(this.ofThisTable(column)),
+				);
 	}
 
 	private cells(model: M): CellReader {

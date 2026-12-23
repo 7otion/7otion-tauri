@@ -183,6 +183,8 @@ export interface Source<M extends Model> extends Decided {
 
 export interface Judge<M extends Model> {
 	matches(row: M): boolean | undefined;
+	/** Whether `row` was read with every column the query reads. */
+	isWhole(row: M): boolean;
 	readonly ordered: boolean;
 	order(a: M, b: M): number | undefined;
 	load(rows: readonly M[]): Promise<void>;
@@ -313,6 +315,11 @@ export class LiveCollection<M extends Model>
 			if (kept.length !== rows.length) rows = kept;
 		}
 
+		// A row created and deleted in the same commit is no candidate.
+		for (const row of deleted) {
+			if (!row.$exists) touched.delete(row as M);
+		}
+
 		const joined: M[] = [];
 		if (!ask && judge && touched.size > 0) {
 			const judged = LiveCollection.judged(judge, rows, touched, bounded);
@@ -352,7 +359,8 @@ export class LiveCollection<M extends Model>
 		const placing: M[] = [];
 		const joined: M[] = [];
 		for (const row of touched) {
-			if (!row.$exists) continue;
+			// Deleted since, by a write that may yet roll back.
+			if (!row.$exists) return undefined;
 			const matches = judge.matches(row);
 			if (matches === undefined) return undefined;
 			const at = rows.indexOf(row);
@@ -365,6 +373,7 @@ export class LiveCollection<M extends Model>
 				continue;
 			}
 			if (at === -1) {
+				if (!judge.isWhole(row)) return undefined;
 				placing.push(row);
 				joined.push(row);
 				continue;

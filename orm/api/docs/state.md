@@ -248,7 +248,8 @@ reports nothing: its answer would never be shown. A live value asking again
 by itself, for a commit it was read too early to see, reports the same way.
 One put right after a commit does not: its failure rejects the write that
 committed, as an `AfterCommitError` whose failures name `collections`, so it
-reaches the caller of the write. If its owner ended before it failed, the
+reaches the caller of the write; the next commit to its models reads it anew.
+If its owner ended before it failed, the
 write is not failed for it.
 
 Closing a database ends its connection and tab stores before anything else,

@@ -161,4 +161,31 @@ describe('a live query judges a written row without asking again', () => {
 		expect(rereads()).toBe(1);
 		expect(first.pluck('title')).toEqual(['A1']);
 	});
+
+	test('a row that joins without a column the list shows is read with it', async () => {
+		await open();
+		const published = await Post.query()
+			.where('published', true)
+			.with('author')
+			.orderBy('id')
+			.get();
+		const titles = await Post.query()
+			.select('id', 'title')
+			.where('published', true)
+			.orderBy('id')
+			.get();
+		const two = (await Post.query()
+			.select('id', 'published')
+			.where('id', 2)
+			.first())!;
+
+		await two.update({ published: true });
+
+		expect(titles.pluck('title')).toEqual(['A1', 'A2', 'B1']);
+		expect(published.map(row => row.author!.name)).toEqual([
+			'Ann',
+			'Ann',
+			'Bob',
+		]);
+	});
 });
