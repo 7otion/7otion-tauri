@@ -37,6 +37,7 @@ import { SelectBuilder } from '../sql/select';
 import { ModelDelete } from '../write/model-delete';
 import { ModelInsert, type InsertOrIgnoreOptions } from '../write/model-insert';
 import { ModelUpdate } from '../write/model-update';
+import { FreshModels } from '../write/fresh-models';
 import {
 	RelationWriter,
 	type RelationMember,
@@ -274,15 +275,14 @@ abstract class BaseModel {
 
 	// writing
 
-	static async create<M extends Model>(
+	static create<M extends Model>(
 		this: ModelClass<M>,
 		data: NoInfer<Patch<M>>,
 		tx?: Transaction,
 	): Promise<M> {
-		const model = new this();
-		model.fill(data);
-		await model.save(tx);
-		return model;
+		return FreshModels.around(this, fresh =>
+			fresh.make().fill(data).save(tx),
+		);
 	}
 
 	/** Each returned model carries its key, in the order given. */
@@ -291,9 +291,11 @@ abstract class BaseModel {
 		rows: readonly NoInfer<Patch<M>>[],
 		tx?: Transaction,
 	): Promise<M[]> {
-		return new ModelInsert(this).write(
-			rows.map(row => new this().fill(row)),
-			tx,
+		return FreshModels.around(this, async fresh =>
+			new ModelInsert(this).write(
+				rows.map(row => fresh.make().fill(row)),
+				tx,
+			),
 		);
 	}
 
@@ -303,12 +305,12 @@ abstract class BaseModel {
 		options: InsertOrIgnoreOptions<ColumnKey<M>> = {},
 		tx?: Transaction,
 	): Promise<M[]> {
-		const models = rows.map(row => new this().fill(row));
-		return new ModelInsert(this, options).write(models, tx, inserted => {
-			// A row left out has no model anyone holds, so its values are no unsaved edits.
-			for (const model of models) if (!model.$exists) model.$discard();
-			return inserted;
-		});
+		return FreshModels.around(this, async fresh =>
+			new ModelInsert(this, options).write(
+				rows.map(row => fresh.make().fill(row)),
+				tx,
+			),
+		);
 	}
 
 	static updateMany<M extends Model>(
@@ -437,6 +439,9 @@ abstract class BaseModel {
 	/** @internal The draft, once asked for. */
 	declare $draft: Model | null;
 
+	/** @internal Set once nobody holds it: see `$abandon`. */
+	declare $isAbandoned: boolean;
+
 	/** @internal What a read of the row depends on. */
 	declare readonly $signals: ModelSignals;
 
@@ -453,6 +458,7 @@ abstract class BaseModel {
 			$generation: { value: BaseModel.$generation, writable: true },
 			$scope: { value: null, writable: true },
 			$draft: { value: null, writable: true },
+			$isAbandoned: { value: false, writable: true },
 			$signals: { value: new ModelSignals() },
 		});
 
@@ -495,6 +501,12 @@ abstract class BaseModel {
 		this.$edited(this.$attributes.shownChangedSince(before));
 	}
 
+	/** @internal Nobody holds it: what its draft says is no unsaved edit, even when a rollback puts it back. */
+	$abandon(): void {
+		this.$discard();
+		this.$isAbandoned = true;
+	}
+
 	/** @internal Pins while dirty, and tells the columns the draft now shows differently. */
 	$edited(columns: readonly string[]): void {
 		this.$repin();
@@ -531,6 +543,7 @@ abstract class BaseModel {
 		const database = BaseModel.$default;
 		if (
 			this.$scope ||
+			this.$isAbandoned ||
 			!database ||
 			this.$generation !== BaseModel.$generation
 		)
