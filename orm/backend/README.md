@@ -32,8 +32,9 @@ connections, in WAL mode.
 Relative paths resolve against the app data directory. Loading the same file
 twice shares its connections. Handles left open by a reloaded page or a closed
 window are closed and their transactions rolled back. Closing the last one waits
-up to a second for the reads under way, then moves the `-wal` file's contents
-into the file, so it can be copied or replaced. A handle belongs to the webview
+up to a second for the reads under way and for whoever still holds the writer, then
+moves the `-wal` file's contents into the file, so it can be copied or replaced. A
+load of the same file waits for that; other files do not. A handle belongs to the webview
 that loaded it, or to the client named in an `x-7otion-client` header, which the
 IPC plugin sets for each browser connection; a client's handles are released
 when the event `7otion-ipc://client-closed` names it.
@@ -49,7 +50,8 @@ for the writer with `writer_wait(duration)`, and the number of readers, 4, with
 Values are `null`, booleans, numbers, strings and `{ "blob": "<base64>" }`.
 Integers beyond 2^53 are rejected rather than rounded.
 
-Failed commands reject with `{ code, message, transactionEnded }`.
+Failed commands reject with `{ code, message, transactionEnded }`, and with a
+`position` where a statement that failed left the file's history.
 
 ## Using it from Rust
 

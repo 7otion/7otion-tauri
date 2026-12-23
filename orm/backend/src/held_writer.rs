@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use sqlx::sqlite::SqliteConnection;
+use tauri::async_runtime::JoinHandle;
 use tokio::sync::OwnedMutexGuard;
 
 use crate::database::{Database, Writer};
@@ -13,19 +14,33 @@ pub(crate) struct HeldWriter {
     writer: Option<OwnedMutexGuard<Writer>>,
     teller: Arc<Teller>,
     is_heard: bool,
+    has_moved_history: bool,
 }
 
 impl HeldWriter {
-    pub(crate) fn new(
-        writer: OwnedMutexGuard<Writer>,
-        teller: Arc<Teller>,
-        is_heard: bool,
-    ) -> Self {
+    pub(crate) fn new(writer: OwnedMutexGuard<Writer>, teller: Arc<Teller>) -> Self {
         Self {
             writer: Some(writer),
             teller,
-            is_heard,
+            is_heard: false,
+            has_moved_history: false,
         }
+    }
+
+    /// From here on what is written is told to the open pages.
+    pub(crate) async fn listen(&mut self) {
+        // Heard before it listens: a call dropped meanwhile stops the listening as it lets go.
+        self.is_heard = true;
+        let teller = self.teller.clone();
+        self.is_heard = match self.connection_mut() {
+            Some(connection) => teller.listen(connection).await,
+            None => false,
+        };
+    }
+
+    /// Where the history stands is told as this lets go, though no row was written.
+    pub(crate) fn tell_position(&mut self) {
+        self.has_moved_history = true;
     }
 
     /// None when the database closed meanwhile.
@@ -38,19 +53,35 @@ impl HeldWriter {
     }
 
     pub(crate) async fn let_go(mut self) {
-        if let Some(writer) = self.writer.take() {
-            Self::end(writer, &self.teller, self.is_heard).await;
+        if let Some(ending) = self.start_ending() {
+            let _ = ending.await;
         }
     }
 
-    async fn end(mut writer: OwnedMutexGuard<Writer>, teller: &Teller, is_heard: bool) {
+    /// On a task of its own, which comes to its end whatever becomes of the call that waits for
+    /// it; None when the writer was let go already.
+    fn start_ending(&mut self) -> Option<JoinHandle<()>> {
+        let writer = self.writer.take()?;
+        let teller = self.teller.clone();
+        let (is_heard, has_moved_history) = (self.is_heard, self.has_moved_history);
+        Some(tauri::async_runtime::spawn(async move {
+            Self::end(writer, &teller, is_heard, has_moved_history).await;
+        }))
+    }
+
+    async fn end(
+        mut writer: OwnedMutexGuard<Writer>,
+        teller: &Teller,
+        is_heard: bool,
+        has_moved_history: bool,
+    ) {
         let Some(connection) = writer.connection.as_mut() else {
             return;
         };
         if Database::ended(connection).await == Some(false) {
             let _ = sqlx::query("ROLLBACK").execute(&mut *connection).await;
         }
-        if is_heard && let Err(error) = teller.tell(connection).await {
+        if is_heard && let Err(error) = teller.tell(connection, has_moved_history).await {
             tracing::error!(%error, "telling the open pages of a write failed");
         }
     }
@@ -58,13 +89,6 @@ impl HeldWriter {
 
 impl Drop for HeldWriter {
     fn drop(&mut self) {
-        let Some(writer) = self.writer.take() else {
-            return;
-        };
-        let teller = self.teller.clone();
-        let is_heard = self.is_heard;
-        tauri::async_runtime::spawn(async move {
-            Self::end(writer, &teller, is_heard).await;
-        });
+        self.start_ending();
     }
 }

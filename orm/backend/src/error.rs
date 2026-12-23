@@ -1,6 +1,8 @@
 use serde::Serialize;
 use sqlx::error::ErrorKind;
 
+use crate::history::Position;
+
 /// What went wrong, as the JavaScript side is given it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -70,14 +72,18 @@ pub enum Error {
     #[error("{0} cannot be bound: only null, booleans, numbers, strings and {{ blob }} can")]
     Unbindable(&'static str),
 
+    #[error("the placeholder {0} cannot be given a param: write ? or ?N, with N counted from one")]
+    PlaceholderName(String),
+
     #[error("the statement has {placeholders} placeholders and was given {params} params")]
     ParamCount { placeholders: usize, params: usize },
 
     #[error("the integer {0} is beyond 2^53 and cannot cross as a number")]
     IntegerRange(i64),
 
-    #[error("the whole number {0} is beyond 2^53: stored, it could not be read back")]
-    WholeNumberRange(String),
+    /// The param is named by its place: what it holds is in no message.
+    #[error("param {0} is a whole number beyond 2^53: stored, it could not be read back")]
+    WholeNumberRange(usize),
 
     #[error("the value {0} is not finite and cannot cross as a number")]
     NotFinite(f64),
@@ -106,6 +112,12 @@ pub enum Error {
          send the statement that needs params on its own"
     )]
     ScriptPlaceholder,
+
+    #[error(
+        "the statement holds a NUL character, where SQLite stops reading: bind the text that has \
+         it as a param"
+    )]
+    NulInStatement,
 
     #[error("relative path {0} needs the app data directory, which is unavailable")]
     NoDataDirectory(String),
@@ -199,12 +211,14 @@ impl Error {
             | Self::StillPointedAt { .. } => Code::ForeignKey,
             Self::WriterBusy { .. } => Code::Busy,
             Self::Unbindable(_)
+            | Self::PlaceholderName(_)
             | Self::ParamCount { .. }
             | Self::IntegerRange(_)
             | Self::WholeNumberRange(_)
             | Self::NotFinite(_)
             | Self::FieldType { .. }
-            | Self::ScriptPlaceholder => Code::Value,
+            | Self::ScriptPlaceholder
+            | Self::NulInStatement => Code::Value,
             Self::UnknownColumn { .. }
             | Self::LimitedDelete { .. }
             | Self::UnknownHandle(_)
@@ -263,6 +277,9 @@ pub struct Failure {
     pub error: Error,
     /// The statement carried a transaction, and SQLite ended it.
     pub transaction_ended: bool,
+    /// Where the history stands after it, as an answer tells it: a script keeps what its
+    /// statements before the failure wrote.
+    pub(crate) position: Option<Box<Position>>,
 }
 
 impl<E: Into<Error>> From<E> for Failure {
@@ -270,6 +287,7 @@ impl<E: Into<Error>> From<E> for Failure {
         Self {
             error: error.into(),
             transaction_ended: false,
+            position: None,
         }
     }
 }
@@ -285,12 +303,15 @@ impl Serialize for Failure {
             code: Code,
             message: &'a str,
             transaction_ended: bool,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            position: Option<&'a Position>,
         }
 
         Wire {
             code: self.error.code(),
             message: &self.error.to_string(),
             transaction_ended: self.transaction_ended,
+            position: self.position.as_deref(),
         }
         .serialize(serializer)
     }

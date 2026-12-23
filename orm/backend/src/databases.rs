@@ -2,13 +2,14 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, MutexGuard};
 
 use crate::config::DatabaseConfig;
 use crate::database::{Database, TxId};
 use crate::error::{Error, Result};
 use crate::history::Notify;
 use crate::migrate::Migrations;
+use crate::registry::{Entry, Registry};
 
 /// Identifies one JavaScript `load` of a database.
 pub(crate) type HandleId = u64;
@@ -21,26 +22,6 @@ pub struct Databases {
     registry: Mutex<Registry>,
 }
 
-struct Registry {
-    databases: HashMap<String, Entry>,
-    handles: HashMap<HandleId, Handle>,
-    next_handle: HandleId,
-}
-
-struct Entry {
-    database: Arc<Database>,
-    handles: HashSet<HandleId>,
-    /// The set the file was opened under; a later open must name the same one, or none.
-    migrations: Option<String>,
-    /// Loaded from Rust, which keeps it open until Rust releases or closes it.
-    held_by_rust: bool,
-}
-
-struct Handle {
-    database_id: String,
-    owner: String,
-}
-
 impl Databases {
     pub(crate) fn new(
         data_directory: Option<PathBuf>,
@@ -50,11 +31,7 @@ impl Databases {
             data_directory,
             migrations,
             notify: None,
-            registry: Mutex::new(Registry {
-                databases: HashMap::new(),
-                handles: HashMap::new(),
-                next_handle: 1,
-            }),
+            registry: Mutex::default(),
         }
     }
 
@@ -73,9 +50,10 @@ impl Databases {
         migrations: Option<&str>,
         config: Option<DatabaseConfig>,
     ) -> Result<Arc<Database>> {
-        let mut registry = self.registry.lock().await;
+        let path = self.resolve(path.as_ref())?;
+        let (mut registry, id) = self.settled(|| Self::identity(&path)).await?;
         let entry = self
-            .entry(&mut registry, path.as_ref(), migrations, config)
+            .entry(&mut registry, &path, id, migrations, config)
             .await?;
         entry.held_by_rust = true;
         Ok(entry.database.clone())
@@ -83,33 +61,29 @@ impl Databases {
 
     /// Lets go of Rust's hold: the database closes once no JavaScript handle holds it either.
     pub async fn release(&self, id: &str) -> Result<()> {
-        let mut registry = self.registry.lock().await;
-
-        let Some(entry) = registry.databases.get_mut(id) else {
-            return Ok(());
-        };
-        entry.held_by_rust = false;
-        if !entry.handles.is_empty() {
-            return Ok(());
+        let (mut registry, _) = self.settled(|| Ok(id.to_owned())).await?;
+        if let Some(entry) = registry.databases.get_mut(id) {
+            entry.held_by_rust = false;
         }
-        let entry = registry.databases.remove(id).expect("found above");
-        entry.database.close().await?;
-        tracing::info!(database = %id, "closed");
-        Ok(())
+        let closing = registry.take_out_unheld(id);
+        drop(registry);
+
+        match closing {
+            Some(closing) => closing.close().await,
+            None => Ok(()),
+        }
     }
 
     /// Closes the database outright, ending every handle to it; closing one not open does nothing.
     pub async fn close(&self, id: &str) -> Result<()> {
-        let mut registry = self.registry.lock().await;
+        let (mut registry, _) = self.settled(|| Ok(id.to_owned())).await?;
+        let closing = registry.take_out(id);
+        drop(registry);
 
-        if let Some(entry) = registry.databases.remove(id) {
-            registry
-                .handles
-                .retain(|_, handle| handle.database_id != id);
-            entry.database.close().await?;
-            tracing::info!(database = %id, "closed");
+        match closing {
+            Some(closing) => closing.close().await,
+            None => Ok(()),
         }
-        Ok(())
     }
 
     pub(crate) async fn load_handle(
@@ -119,26 +93,36 @@ impl Databases {
         config: Option<DatabaseConfig>,
         owner: &str,
     ) -> Result<(HandleId, Arc<Database>)> {
-        let mut registry = self.registry.lock().await;
-        let handle = registry.next_handle;
+        let handle = self.registry.lock().await.reserve(owner);
+        let loaded = self
+            .load_for(handle, Path::new(path), migrations, config)
+            .await;
+        if loaded.is_err() {
+            self.registry.lock().await.handles.remove(&handle);
+        }
+        Ok((handle, loaded?))
+    }
 
+    async fn load_for(
+        &self,
+        handle: HandleId,
+        path: &Path,
+        migrations: Option<&str>,
+        config: Option<DatabaseConfig>,
+    ) -> Result<Arc<Database>> {
+        let path = self.resolve(path)?;
+        let (mut registry, id) = self.settled(|| Self::identity(&path)).await?;
+        let Some(held) = registry.handles.get_mut(&handle) else {
+            // Its owner went while this waited.
+            return Err(Error::UnknownHandle(handle));
+        };
+        held.database_id = Some(id.clone());
         let entry = self
-            .entry(&mut registry, Path::new(path), migrations, config)
+            .entry(&mut registry, &path, id, migrations, config)
             .await?;
         entry.handles.insert(handle);
-        let database = entry.database.clone();
-        database.attach(handle);
-
-        registry.next_handle += 1;
-        registry.handles.insert(
-            handle,
-            Handle {
-                database_id: database.id().to_owned(),
-                owner: owner.to_owned(),
-            },
-        );
-
-        Ok((handle, database))
+        entry.database.attach(handle);
+        Ok(entry.database.clone())
     }
 
     pub(crate) async fn handle(&self, handle: HandleId) -> Result<Arc<Database>> {
@@ -147,7 +131,7 @@ impl Databases {
         registry
             .handles
             .get(&handle)
-            .and_then(|held| registry.databases.get(&held.database_id))
+            .and_then(|held| registry.databases.get(held.database_id.as_deref()?))
             .map(|entry| entry.database.clone())
             .ok_or(Error::UnknownHandle(handle))
     }
@@ -160,71 +144,56 @@ impl Databases {
 
     /// Releasing a handle twice does nothing.
     pub(crate) async fn release_handle(&self, handle: HandleId) -> Result<()> {
-        let mut registry = self.registry.lock().await;
-
-        match registry.handles.remove(&handle) {
-            Some(held) => Self::release_from(&mut registry, handle, &held.database_id).await,
-            None => Ok(()),
-        }
+        let released = self.registry.lock().await.release(handle);
+        let Some(released) = released else {
+            return Ok(());
+        };
+        released.roll_back().await;
+        released.close().await
     }
 
     /// For a page that is being replaced, or a client that has gone, whose handles will never be
     /// released.
     pub(crate) async fn release_owner(&self, owner: &str) -> Result<()> {
-        let mut registry = self.registry.lock().await;
-
-        let owned: Vec<(HandleId, String)> = registry
-            .handles
-            .iter()
-            .filter(|(_, held)| held.owner == owner)
-            .map(|(handle, held)| (*handle, held.database_id.clone()))
-            .collect();
-
-        for (handle, database_id) in owned {
-            registry.handles.remove(&handle);
-            // One handle that fails to release does not keep the page's others.
-            if let Err(error) = Self::release_from(&mut registry, handle, &database_id).await {
-                tracing::error!(database = %database_id, handle, %error, "releasing a handle failed");
+        let released = self.registry.lock().await.release_owner(owner);
+        for released in &released {
+            released.roll_back().await;
+        }
+        for released in released {
+            // One database that fails to close does not keep the page's others.
+            if let Err(error) = released.close().await {
+                tracing::error!(owner, %error, "closing what a gone page held failed");
             }
         }
         Ok(())
     }
 
-    async fn release_from(
-        registry: &mut Registry,
-        handle: HandleId,
-        database_id: &str,
-    ) -> Result<()> {
-        let Some(entry) = registry.databases.get_mut(database_id) else {
-            return Ok(());
-        };
-        entry.handles.remove(&handle);
-        let database = entry.database.clone();
-        let unheld = entry.handles.is_empty() && !entry.held_by_rust;
-
-        let left_open = database.release_handle(handle).await;
-        if left_open > 0 {
-            tracing::warn!(database = %database_id, handle, left_open, "rolled back transactions their handle left open");
+    /// The registry and the id `identify` gives, once nothing is closing the file of that id.
+    /// Asked under the lock: a file another load has just made is found by its own spelling.
+    async fn settled(
+        &self,
+        identify: impl Fn() -> Result<String>,
+    ) -> Result<(MutexGuard<'_, Registry>, String)> {
+        loop {
+            let mut registry = self.registry.lock().await;
+            let id = identify()?;
+            let Some(mut closed) = registry.closing(&id) else {
+                return Ok((registry, id));
+            };
+            drop(registry);
+            // Nothing is sent, so this answers as the sender drops.
+            let _ = closed.changed().await;
         }
-
-        if unheld {
-            registry.databases.remove(database_id);
-            database.close().await?;
-            tracing::info!(database = %database_id, "closed");
-        }
-        Ok(())
     }
 
     async fn entry<'r>(
         &self,
         registry: &'r mut Registry,
         path: &Path,
+        id: String,
         migrations: Option<&str>,
         config: Option<DatabaseConfig>,
     ) -> Result<&'r mut Entry> {
-        let path = self.resolve(path)?;
-        let id = Self::identity(&path)?;
-
         if let Some(entry) = registry.databases.get(&id) {
             if let Some(config) = config
                 && !config.opens_like(entry.database.config())
@@ -251,7 +220,7 @@ impl Databases {
             };
             let database = Database::open(
                 id.clone(),
-                &path,
+                path,
                 config.unwrap_or_default(),
                 set,
                 self.notify.clone(),

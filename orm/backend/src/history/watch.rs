@@ -7,8 +7,9 @@ use crate::migrate::quote;
 use super::kind::Kind;
 use super::log::{WRITTEN, differs, literal};
 use super::net::Net;
+use super::row_change::RowChange;
 use super::shape::{Shape, Shapes};
-use super::written::Written;
+use super::written::{Written, key_object};
 
 /// Notes the rows written on the writer connection while it is asked to, in the connection's
 /// temporary schema: nothing of it is in the file, and a rollback takes it back.
@@ -51,7 +52,18 @@ impl Watch {
                  DELETE FROM \"_written_rows\"; DELETE FROM \"_written_values\"",
             ))
             .await?;
-        Written::all(shapes, &Net::of(shapes, changes))
+        let mut net = Net::of(shapes, changes);
+        net.retain(|change| Self::is_tellable(shapes, change));
+        Written::all(shapes, &net)
+    }
+
+    /// Not a row whose key JavaScript cannot hold, which no page can have read.
+    fn is_tellable(shapes: &Shapes, change: &RowChange) -> bool {
+        let Some(shape) = shapes.get(&change.table) else {
+            return false;
+        };
+        let keys = [change.key(&shape.primary), change.key_after(&shape.primary)];
+        keys.iter().all(|key| key_object(shape, key).is_ok())
     }
 }
 

@@ -491,6 +491,22 @@ describe('undo through the models', () => {
 		expect(refused.message).toContain('story_clips.scene_id cascades');
 	});
 
+	test('a script that fails half way tells where the history stands', async () => {
+		const database = open();
+
+		await rejection(
+			database.run(
+				new Statement(
+					"INSERT INTO story_places (name) VALUES ('Harbour'); INSERT INTO nowhere VALUES (1)",
+				),
+			),
+		);
+
+		const [step] = await database.history.steps();
+		expect(database.history.current).toBe(step!.id);
+		expect(database.history.undoable).toBe(true);
+	});
+
 	test('a database that records nothing says so', async () => {
 		const database = await bed.databaseWith([]);
 		Model.connect(database);

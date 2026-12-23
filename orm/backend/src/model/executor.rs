@@ -1,7 +1,7 @@
 use std::future::Future;
 
 use sqlx::sqlite::{SqliteConnection, SqliteRow};
-use sqlx::{Column, Row as _};
+use sqlx::{Column, Executor as _, Row as _, raw_sql};
 use tokio::sync::Mutex;
 
 use super::field::{Field, SqlValue};
@@ -9,6 +9,7 @@ use crate::database::Database;
 use crate::error::{Error, Result};
 use crate::held_writer::HeldWriter;
 use crate::history::Steps;
+use crate::hold::Hold;
 
 pub struct Row {
     table: &'static str,
@@ -191,17 +192,15 @@ impl Database {
     pub async fn transaction(&self) -> Result<Transaction<'_>> {
         // A call dropped while BEGIN waits lets go of the writer, which rolls it back.
         let mut writer = self.hold_writer().await?;
-        sqlx::query("BEGIN IMMEDIATE")
-            .execute(opened(&mut writer, self)?)
+        opened(&mut writer, self)?
+            .execute(raw_sql(Hold::Write.begin()))
             .await?;
         Ok(Transaction {
             database: self,
             writer: Mutex::new(Some(writer)),
         })
     }
-}
 
-impl Database {
     /// Forgets every step of the history, so there is nothing to undo or redo; the tables stay as
     /// they are.
     pub async fn clear_history(&self) -> Result<()> {
@@ -224,7 +223,11 @@ impl Transaction<'_> {
     pub async fn clear_history(&self) -> Result<()> {
         self.database.recording()?;
         let mut held = self.writer.lock().await;
-        Steps(self.connection(&mut held).await?).clear().await
+        Steps(self.connection(&mut held).await?).clear().await?;
+        if let Some(writer) = held.as_mut() {
+            writer.tell_position();
+        }
+        Ok(())
     }
 
     async fn finish(self, sql: &str) -> Result<()> {

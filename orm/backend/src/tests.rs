@@ -1,9 +1,17 @@
 //! What the crate promises the JavaScript side, and what it does around the edges.
 
+mod closing;
+mod dropped_calls;
+mod placeholders;
+mod schema_changes;
+mod scripts;
+mod telling;
+
 use std::collections::HashMap;
-use std::future::Future;
+use std::future::{Future, poll_fn};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::task::Poll;
 use std::time::Duration;
 
 use serde_json::{Value as JsonValue, json};
@@ -39,6 +47,20 @@ impl Drop for TempDirectory {
 
 fn run<F: Future>(future: F) -> F::Output {
     tauri::async_runtime::block_on(future)
+}
+
+/// Polls `work` at most `polls` times, then drops it; what it came to, if it was done by then.
+async fn dropped_after<F: Future>(polls: usize, work: F) -> Option<F::Output> {
+    let mut work = Box::pin(work);
+    let mut left = polls;
+    poll_fn(move |context| {
+        if left == 0 {
+            return Poll::Ready(None);
+        }
+        left -= 1;
+        work.as_mut().poll(context).map(Some)
+    })
+    .await
 }
 
 /// A handle as a webview would hold one, and the database behind it.
@@ -583,6 +605,22 @@ fn a_whole_number_javascript_cannot_hold_exactly_is_refused() {
                 .unwrap_err();
             assert_eq!(refused.error.code(), Code::Value);
         }
+
+        let message = database
+            .run(
+                handle,
+                "SELECT ?, ?",
+                vec![json!(1), json!(9_007_199_254_740_995_i64)],
+                None,
+            )
+            .await
+            .unwrap_err()
+            .error
+            .to_string();
+        assert!(
+            !message.contains("90071992547409") && message.contains("param 2"),
+            "a message names a param by its place, never by what it holds: {message}"
+        );
     });
 }
 
@@ -788,6 +826,30 @@ fn defaults_apply_and_pragmas_override_them_on_readers_too() {
             json!(1234)
         );
         database.rollback(handle, tx).await.unwrap();
+    });
+}
+
+#[test]
+fn a_config_that_spells_out_the_defaults_opens_a_file_like_none_does() {
+    let directory = TempDirectory::new("spelled-out");
+    run(async {
+        let databases = directory.databases();
+        let database = databases.load("a.sqlite", None, None).await.unwrap();
+        let spelled_out = DatabaseConfig::new()
+            .pragma("journal_mode", "WAL")
+            .pragma("foreign_keys", "ON")
+            .pragma("synchronous", "NORMAL")
+            .pragma("temp_store", "MEMORY")
+            .pragma("busy_timeout", "5000")
+            .writer_wait(Duration::from_secs(10))
+            .readers(4);
+
+        let same = databases
+            .load("a.sqlite", None, Some(spelled_out))
+            .await
+            .unwrap();
+
+        assert!(Arc::ptr_eq(&database, &same));
     });
 }
 

@@ -147,12 +147,20 @@ export class Bridge {
 		statement: Statement,
 		tx: number | null,
 	): Promise<StatementResult> {
-		const answer = await Bridge.call<WireAnswer>('run', {
-			handle: this.handle,
-			sql: statement.sql,
-			params: statement.params.map(Bridge.encode),
-			tx,
-		});
+		const params = statement.params.map(Bridge.encode);
+		let answer: WireAnswer;
+		try {
+			answer = await Bridge.call<WireAnswer>('run', {
+				handle: this.handle,
+				sql: statement.sql,
+				params,
+				tx,
+			});
+		} catch (error) {
+			// A script that failed keeps what its statements before that wrote.
+			this.stand(Bridge.positionAfter(error));
+			throw error;
+		}
 		this.stand(answer.position ?? null);
 		return {
 			rows: Bridge.rows(answer),
@@ -262,6 +270,14 @@ export class Bridge {
 			);
 		}
 		return new DatabaseError(String(error), 'unknown', error);
+	}
+
+	/** Null inside a transaction, and for a file that keeps no history. */
+	private static positionAfter(failure: unknown): Position | null {
+		if (!(failure instanceof DatabaseError)) return null;
+		const wire = failure.cause as
+			{ position?: Position } | null | undefined;
+		return wire?.position ?? null;
 	}
 
 	private static config(options: BridgeOptions): object | null {
