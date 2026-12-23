@@ -27,6 +27,14 @@ class Shelf extends Model<typeof Shelf.schema> {
 	};
 }
 
+/** A second model over the shelves, with less of their rows. */
+class ShelfCard extends Model<typeof ShelfCard.schema> {
+	static readonly schema = this.define({
+		table: 'shelves',
+		columns: { id: Column.integer().primary().generated() },
+	});
+}
+
 class Book extends Model<typeof Book.schema> {
 	static readonly schema = this.define({
 		table: 'books',
@@ -503,6 +511,23 @@ describe('onDelete', () => {
 		await Shelf.query().where('id', third.shelf.id).delete();
 		expect(await rows('books')).toBe(0);
 		expect(await rows('pages')).toBe(0);
+	});
+
+	test('a delete through a second model of the table follows them too', async () => {
+		await open();
+		const shelf = await Shelf.create({ name: 'a' });
+		await Book.create({ shelf_id: shelf.id, title: 'x' });
+		await Sticker.create({
+			owner_kind: 'shelf',
+			owner_id: shelf.id,
+			text: 'x',
+		});
+
+		await (await ShelfCard.findOrFail(shelf.id)).delete();
+
+		expect(await Shelf.query().count()).toBe(0);
+		expect(await Book.query().count()).toBe(0);
+		expect(await Sticker.query().count()).toBe(0);
 	});
 
 	test('a composite foreign key cascades on every column', async () => {

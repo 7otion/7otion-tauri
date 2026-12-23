@@ -59,6 +59,11 @@ export class Table {
 		return this.declaredReads !== null;
 	}
 
+	/** Two models may define one table; SQLite tells names apart without their case. */
+	isSameAs(other: Table): boolean {
+		return this.name.toLowerCase() === other.name.toLowerCase();
+	}
+
 	get reads(): readonly Read[] {
 		if (!this.declaredReads) return [];
 		return (this.resolvedReads ??= this.declaredReads());
