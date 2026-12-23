@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import type { Database } from '../../src/database/database';
-import { Post } from '../harness/models';
+import { Post, User } from '../harness/models';
 import { OrmBed } from '../harness/orm';
 
 const SEED = [
@@ -187,5 +187,18 @@ describe('a live query judges a written row without asking again', () => {
 			'Ann',
 			'Bob',
 		]);
+	});
+
+	test('a JSON column that reads as null is asked about: the text null is not NULL', async () => {
+		const db = await open();
+		await orm.seed(db, ["UPDATE users SET settings = 'null' WHERE id = 1"]);
+		const unset = await User.query()
+			.where('name', 'Annie')
+			.whereNull('settings')
+			.get();
+
+		await (await User.find(1))!.update({ name: 'Annie' });
+
+		expect(unset.length).toBe(0);
 	});
 });

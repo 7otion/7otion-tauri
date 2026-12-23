@@ -159,15 +159,17 @@ export class Column<T = unknown, P extends boolean = boolean, W = T> {
 		return this.flags.nocase;
 	}
 
+	/** What the database holds for `value`; undefined where only the database can say, as for a codec that may read null from what is not NULL. */
 	storedForm(value: unknown): StoredValue | undefined {
 		if (value === undefined) return undefined;
-		if (value === null || !this.codec) return value as StoredValue;
+		if (!this.codec) return value as StoredValue;
 		if (
 			!(this.codec instanceof BooleanCodec) &&
 			!(this.codec instanceof DateCodec)
 		) {
 			return undefined;
 		}
+		if (value === null) return null;
 		try {
 			return Column.asStored(this.encode(value));
 		} catch {
