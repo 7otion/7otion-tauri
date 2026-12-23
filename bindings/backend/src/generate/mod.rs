@@ -122,9 +122,10 @@ const STRINGS: &[&str] = &[
     "std::string::String",
     "std::path::PathBuf",
     "std::path::Path",
-    "std::ffi::OsString",
-    "std::ffi::OsStr",
 ];
+
+/// serde writes these as the numbers of their platform's encoding, under its name.
+const PLATFORM_STRINGS: &[&str] = &["std::ffi::OsString", "std::ffi::OsStr"];
 
 const NUMBERS: &[&str] = &[
     "std::num::NonZeroU8",

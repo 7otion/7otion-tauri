@@ -6,7 +6,7 @@
 | ---------------------------------------------------------- | ---------------------------------------------- |
 | integers, floats, `NonZero*`                               | `number`                                       |
 | `bool`                                                     | `boolean`                                      |
-| `String`, `&str`, `char`, `PathBuf`, `Path`, `OsString`    | `string`                                       |
+| `String`, `&str`, `char`, `PathBuf`, `Path`                | `string`                                       |
 | `Option<T>`                                                | `T \| null`                                    |
 | `Vec<T>`, slices, `VecDeque`, sets                         | `T[]`; `readonly T[]` as a command's argument  |
 | `[T; N]`, `N` from 1 to 8 written as a number              | `[T, T, …]`, `N` items; `readonly [T, T, …]` as a command's argument |
@@ -120,6 +120,9 @@ The generator starts at `lib.rs`, or at `main.rs` without one, and follows the
 `mod` items: `a.rs`, `a/mod.rs`, inline `mod a { … }` and `#[path]`. Modules
 under `#[cfg(test)]` are skipped; a module under any other `#[cfg]` is read
 when its file exists. A name is resolved through the module's items, its `use`
-items (`crate::`, `super::`, `self::`, `as`, groups, globs), the modules above
-it and the prelude, the way the compiler resolves it, but without running a
-macro or evaluating a `#[cfg]`.
+items (`crate::`, `super::`, `self::`, `as`, groups, globs) and the prelude, the
+way the compiler resolves it, but without running a macro or evaluating a
+`#[cfg]`.
+
+A glob of another crate brings the names the generator knows there: commands,
+events, the arguments Tauri gives, and what `Config` names.

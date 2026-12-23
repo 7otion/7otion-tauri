@@ -27,6 +27,7 @@ fails the build as a `cargo::error`.
 | any other serde attribute it does not know               | remove it, or describe the type with `Config::type_as`                           |
 | `X` has type parameters                                  | give the wire type concrete field types                                          |
 | `` `T` `` cannot cross to TypeScript                     | the message says why: a trait, a function, a raw pointer, a macro in type position, a map keyed by something other than a string, a number or a type of the app, or a `Result` that is not what a command returns |
+| `OsString` crosses as numbers                            | use a `String` or a `PathBuf`                                                    |
 | `` `path` `` comes from another crate                    | `Config::extern_type`, or `Config::extern_container` for a generic one           |
 | `X` implements `Serialize` by hand                       | `Config::type_as("X", …)` with the TypeScript it writes                          |
 | `X` crosses into (out of) Rust but does not derive …     | derive `Deserialize` (`Serialize`), or `Config::type_as`                         |

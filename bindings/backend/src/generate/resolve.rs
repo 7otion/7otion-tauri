@@ -12,6 +12,12 @@ use super::model::{Location, TypeRef};
 use super::source::Tree;
 use super::types::{Alias, Found, Lookup, PRELUDE};
 
+/// The attribute of a command.
+pub const COMMAND: &str = "tauri::command";
+
+/// The type an event constant is declared with.
+pub const EVENT: &str = "tauri_7otion_bindings::Event";
+
 /// A `use` path, as written.
 #[derive(Clone)]
 struct UsePath {
@@ -153,7 +159,9 @@ impl<'a> Resolver<'a> {
             _ if segments.len() == 1 => {
                 return self
                     .name_in(module, first, ns, visiting)
-                    .or_else(|| self.prelude(first, ns));
+                    .or_else(|| self.prelude(first, ns))
+                    // A module no item names is a crate, as in `use tauri::*`.
+                    .or_else(|| (ns == Ns::Module).then(|| Target::Foreign(segments.clone())));
             }
             _ => match self.name_in(module, first, Ns::Module, visiting) {
                 Some(Target::Module(found)) => {
@@ -232,7 +240,7 @@ impl<'a> Resolver<'a> {
                 Some(Target::Foreign(prefix)) => {
                     let full: Vec<String> = prefix.into_iter().chain([name.to_owned()]).collect();
                     let path = super::normalize(&full.join("::"));
-                    if self.config.extern_of(&path).is_some() || self.config.is_injected(&path) {
+                    if self.knows(&path) {
                         found = Some(Target::Foreign(full));
                         break;
                     }
@@ -242,6 +250,59 @@ impl<'a> Resolver<'a> {
         }
         visiting.remove(&glob_key);
         found
+    }
+
+    /// Whether the generator reads the item of another crate at `path`, so a glob may bring it.
+    fn knows(&self, path: &str) -> bool {
+        path == COMMAND
+            || path == EVENT
+            || self.config.extern_of(path).is_some()
+            || self.config.is_injected(path)
+    }
+
+    /// Where `path`, which no item defines, says its type is, and under what name: the module a
+    /// macro there would have to define it in.
+    fn home(
+        &self,
+        module: usize,
+        path: &UsePath,
+        visiting: &mut HashSet<(usize, String)>,
+    ) -> Option<(usize, String)> {
+        let (last, prefix) = path.segments.split_last()?;
+        let module = if prefix.is_empty() {
+            module
+        } else {
+            let prefix = UsePath {
+                segments: prefix.to_vec(),
+                absolute: path.absolute,
+            };
+            match self.path_in(module, &prefix, Ns::Module, &mut HashSet::new())? {
+                Target::Module(found) => found,
+                Target::Found(_) | Target::Foreign(_) => return None,
+            }
+        };
+        if !visiting.insert((module, last.clone())) {
+            return None;
+        }
+
+        let names = &self.names[module];
+        if let Some(import) = names.uses.get(last) {
+            return self.home(module, import, visiting);
+        }
+        let here = Some((module, last.clone()));
+        if names.macros {
+            return here;
+        }
+        names
+            .globs
+            .iter()
+            .find_map(|glob| {
+                let mut import = glob.clone();
+                import.segments.push(last.clone());
+                self.home(module, &import, visiting)
+                    .filter(|(home, _)| self.names[*home].macros)
+            })
+            .or(here)
     }
 
     fn prelude(&self, name: &str, ns: Ns) -> Option<Target> {
@@ -273,12 +334,13 @@ impl Lookup for Resolver<'_> {
             }
             Some(Target::Module(_)) | None => {}
         }
-        if let Some(last) = written.segments.last()
-            && self.config.type_as_of(module, last).is_some()
+        if let Some((home, name)) = self.home(index, &written, &mut HashSet::new())
+            && let module = &self.tree.modules[home].path
+            && self.config.type_as_of(module, &name).is_some()
         {
             let found = TypeRef {
-                module: module.to_vec(),
-                name: last.clone(),
+                module: module.clone(),
+                name,
             };
             self.virtual_types
                 .borrow_mut()

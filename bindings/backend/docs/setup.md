@@ -65,8 +65,9 @@ The rest of `Config`:
 | `.handler(path)`                     | where the handler goes                                                  |
 
 `type_as` takes the type's name, or its path from the crate root
-(`"error::AppError"`) when the name alone is ambiguous. A `Ts` is a tree:
-`Ts::String`, `Ts::array(Ts::Number)`, `Ts::Verbatim("`#${string}`".into())`
+(`"error::AppError"`) when the name alone is ambiguous. A type a macro makes
+belongs to the module that invokes the macro. A `Ts` is a tree:
+`Ts::String`, `Ts::array(Ts::Number)`, ``Ts::Verbatim("`#${string}`".into())``
 for anything else.
 
 Outside a build script, `generate::generate(&config)` returns a `Report` (what
@@ -108,5 +109,6 @@ src/lib/native/generated
 export default [{ ignores: ['src/lib/native/generated/**'] }, …];
 ```
 
-A file in the folder whose first line is not the generator's header is never
-touched. A generated file whose module is gone is removed.
+A file with a name the generator writes, `index.ts` included, is overwritten. Any
+other is left alone unless its first line is the generator's header: a generated
+file whose module is gone is removed.

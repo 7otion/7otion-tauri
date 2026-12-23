@@ -5,7 +5,7 @@ use syn::{Expr, ExprLit, GenericArgument, Lit, PathArguments, Type};
 use super::{Found, Lookup, Scope, render};
 use crate::generate::error::Error;
 use crate::generate::model::{Ts, TypeRef};
-use crate::generate::{Config, Container, Extern};
+use crate::generate::{Config, Container, Extern, PLATFORM_STRINGS};
 
 /// The longest `[T; N]` written as a tuple of `N` items; a longer one is a list.
 pub const TUPLE_ARRAY_MAX: usize = 8;
@@ -182,9 +182,17 @@ impl<'a> Translator<'a> {
     ) -> Result<Out, Error> {
         let at = scope.at(ty);
         let Some(known) = self.config.extern_of(path) else {
-            return Err(Error::Foreign {
-                at,
-                path: path.to_owned(),
+            return Err(if PLATFORM_STRINGS.contains(&path) {
+                Error::Type {
+                    at,
+                    ty: render(ty),
+                    help: "it crosses as numbers, others on each platform: use a String or a PathBuf",
+                }
+            } else {
+                Error::Foreign {
+                    at,
+                    path: path.to_owned(),
+                }
             });
         };
         let container = match known {

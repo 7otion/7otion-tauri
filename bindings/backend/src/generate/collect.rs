@@ -8,13 +8,10 @@ use syn::{Expr, Item, Lit, Type};
 use super::Config;
 use super::error::{Error, Errors};
 use super::model::{Api, EventDecl, Location, Shape, Ts, TypeRef, Use, WireType};
-use super::resolve::Resolver;
+use super::resolve::{EVENT, Resolver};
 use super::serde;
 use super::source::Tree;
 use super::types::{self, Found, Lookup, Scope, Translator, TypeDef, location};
-
-/// The type an event constant is declared with.
-const EVENT: &str = "tauri_7otion_bindings::Event";
 
 pub fn collect(config: &Config) -> Result<Api, Errors> {
     let (tree, mut errors) = Tree::read(&config.source);

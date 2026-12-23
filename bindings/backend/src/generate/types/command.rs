@@ -7,6 +7,7 @@ use syn::{FnArg, ItemFn, Pat, ReturnType, Type};
 use super::{Found, Reached, Scope, Translator};
 use crate::generate::error::Error;
 use crate::generate::model::{Arg, Command, Location, Ts, Use};
+use crate::generate::resolve::COMMAND;
 use crate::generate::serde;
 
 /// A command, when `item` is a function with `#[tauri::command]`.
@@ -142,7 +143,7 @@ fn is_command(translator: &Translator, scope: &Scope, path: &syn::Path) -> bool 
     }
     matches!(
         translator.lookup.find(&scope.module, path, &scope.at(path)),
-        Ok(Found::Foreign(found)) if found == "tauri::command"
+        Ok(Found::Foreign(found)) if found == COMMAND
     )
 }
 

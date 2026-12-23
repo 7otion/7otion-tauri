@@ -64,12 +64,12 @@ export type JobProgress = {
 	fraction: number;
 };
 
-export function onJobProgress(handler: (payload: JobProgress) => void): Promise<UnlistenFn> {
-	return listen<JobProgress>('job-progress', (event) => handler(event.payload));
-}
-
 export function cancelJob(jobId: number): Promise<boolean> {
 	return invoke<boolean>('cancel_job', { job_id: jobId });
+}
+
+export function onJobProgress(handler: (payload: JobProgress) => void): Promise<UnlistenFn> {
+	return listen<JobProgress>('job-progress', (event) => handler(event.payload));
 }
 ```
 
@@ -83,8 +83,12 @@ export function cancelJob(jobId: number): Promise<boolean> {
 ## Limitations
 
 - Names are resolved from the source by the generator, not by the compiler.
-  A type a macro defines is unknown until `Config::type_as` names it, and
-  `#[cfg]` is not evaluated.
+  A type a macro defines is unknown until `Config::type_as` names it.
+- `#[cfg]` is not evaluated: a command under one that is off is still in the
+  handler, which then does not compile, and one written twice for two platforms
+  stops the build. Put the `#[cfg]` inside the function.
+- A `tauri::ipc::Channel<T>` argument stops the build. `Config::extern_type`
+  gives every `Channel` one TypeScript type, and `T` is not written.
 - A wire type with type parameters, `flatten`, `untagged` on a variant that
   is not a newtype (or on an enum with one), and `with` are refused.
 - A type with a hand-written `Serialize` or `Deserialize` needs
