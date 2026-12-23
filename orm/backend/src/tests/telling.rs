@@ -1,12 +1,10 @@
 //! Which of the rows Rust writes the open pages are told of.
 
-use std::future::{Future, poll_fn};
 use std::sync::{Arc, Mutex};
-use std::task::Poll;
 
 use serde_json::{Value as JsonValue, json};
 
-use super::{TempDirectory, exec, open, run, scalar};
+use super::{TempDirectory, dropped_after, exec, open, run, scalar};
 use crate::Databases;
 use crate::model::Executor as _;
 
@@ -41,20 +39,6 @@ fn told(notices: &Mutex<Vec<JsonValue>>) -> Vec<(String, JsonValue)> {
             )
         })
         .collect()
-}
-
-/// Polls `work` at most `polls` times, then drops it; what it came to, if it was done by then.
-async fn dropped_after<F: Future>(polls: usize, work: F) -> Option<F::Output> {
-    let mut work = Box::pin(work);
-    let mut left = polls;
-    poll_fn(move |context| {
-        if left == 0 {
-            return Poll::Ready(None);
-        }
-        left -= 1;
-        work.as_mut().poll(context).map(Some)
-    })
-    .await
 }
 
 #[test]

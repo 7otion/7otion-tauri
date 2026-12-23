@@ -1,15 +1,17 @@
 //! What the crate promises the JavaScript side, and what it does around the edges.
 
 mod closing;
+mod dropped_calls;
 mod placeholders;
 mod schema_changes;
 mod scripts;
 mod telling;
 
 use std::collections::HashMap;
-use std::future::Future;
+use std::future::{Future, poll_fn};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::task::Poll;
 use std::time::Duration;
 
 use serde_json::{Value as JsonValue, json};
@@ -45,6 +47,20 @@ impl Drop for TempDirectory {
 
 fn run<F: Future>(future: F) -> F::Output {
     tauri::async_runtime::block_on(future)
+}
+
+/// Polls `work` at most `polls` times, then drops it; what it came to, if it was done by then.
+async fn dropped_after<F: Future>(polls: usize, work: F) -> Option<F::Output> {
+    let mut work = Box::pin(work);
+    let mut left = polls;
+    poll_fn(move |context| {
+        if left == 0 {
+            return Poll::Ready(None);
+        }
+        left -= 1;
+        work.as_mut().poll(context).map(Some)
+    })
+    .await
 }
 
 /// A handle as a webview would hold one, and the database behind it.
