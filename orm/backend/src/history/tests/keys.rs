@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use serde_json::{Value as JsonValue, json};
 
 use super::travelling::Dice;
@@ -50,6 +52,36 @@ fn a_key_replaced_by_its_other_case_is_one_row() {
 
         clean(story.take_back(step).await);
         assert_eq!(story.all().await, before);
+        story.close().await;
+    });
+}
+
+#[test]
+fn a_key_given_on_is_told_gone_before_it_is_told_come() {
+    let directory = TempDirectory::new("key-told");
+    run(async {
+        let story = shelf::open(&directory).await;
+        story
+            .write("INSERT INTO folders VALUES ('a', 'A'), ('b', 'B')")
+            .await;
+        story
+            .transact(&[
+                "UPDATE folders SET path = 'c' WHERE path = 'a'",
+                "UPDATE folders SET path = 'a' WHERE path = 'b'",
+                "UPDATE folders SET path = 'b' WHERE path = 'c'",
+            ])
+            .await;
+
+        let mut there = BTreeSet::from(["a".to_owned(), "b".to_owned()]);
+        for row in story.undo().await.as_array().unwrap() {
+            let path = row["key"]["path"].as_str().unwrap().to_owned();
+            if row["kind"] == "deleted" {
+                there.remove(&path);
+            } else {
+                there.insert(path);
+            }
+        }
+        assert_eq!(there, BTreeSet::from(["a".to_owned(), "b".to_owned()]));
         story.close().await;
     });
 }

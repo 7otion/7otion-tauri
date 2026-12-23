@@ -68,7 +68,7 @@ impl<'s> Plan<'s> {
             Rows(connection).insert(shape, &row).await?;
             written.extend(arrived(shape, before, &key_of(shape, &row))?);
         }
-        Ok(written)
+        Ok(Written::ordered(written))
     }
 
     /// The rows whose going, or change of key, is to reach those that point at them.
