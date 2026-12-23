@@ -120,3 +120,29 @@ fn a_commit_that_fails_leaves_nothing_open_when_its_call_is_dropped() {
         panic!("the commit never came to its end");
     });
 }
+
+#[test]
+fn a_row_whose_key_javascript_cannot_hold_keeps_no_other_from_being_told() {
+    let directory = TempDirectory::new("telling-big-key");
+    run(async {
+        let (databases, notices) = telling(&directory).await;
+        let (_page, database) = open(&databases, None).await;
+
+        let tx = database.transaction().await.unwrap();
+        for sql in [
+            "INSERT INTO t VALUES (9007199254740993, 1)",
+            "INSERT INTO t VALUES (7, 1)",
+            "INSERT INTO u VALUES (8, 7)",
+        ] {
+            tx.execute(sql, vec![]).await.unwrap();
+        }
+        tx.commit().await.unwrap();
+
+        let mut rows = told(&notices);
+        rows.sort_by(|(left, _), (right, _)| left.cmp(right));
+        assert_eq!(
+            rows,
+            [("t".to_owned(), json!(7)), ("u".to_owned(), json!(8))]
+        );
+    });
+}
