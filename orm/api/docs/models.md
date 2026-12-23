@@ -284,4 +284,10 @@ const b = (await Post.query().with('author').first())!.author;
 a === b; // true
 ```
 
+A row read in the moment between the end of its `create()`, or of a change of its
+key, in the database and the answer reaching the page, is an object of its own.
+As soon as the write is known it stands for the model written: it shows the same
+values and edits, a call on it runs there, and collections hold the model in its
+place. Only `===` tells the two apart.
+
 `Model.unsaved()` lists every instance with pending edits.

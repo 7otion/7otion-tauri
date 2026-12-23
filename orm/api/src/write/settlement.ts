@@ -1,11 +1,12 @@
-import { Clock } from '../database/clock';
 import type { Database } from '../database/database';
 import type { AfterCommitTask, Transaction } from '../database/transaction';
-import type { AfterCommitFailure } from '../errors';
+import { Unawaited, type AfterCommitFailure } from '../errors';
 import type { CommitHandler } from '../events/events';
 import { IdentityMap } from '../model/identity-map';
+import type { Model } from '../model/model';
 import type { ModelClass } from '../model/types';
 import { LiveRegistry, type Entry } from '../query/live';
+import type { Table } from '../schema/table';
 import { Adoption } from './adoption';
 
 /** A `:committed` handler, queued when its write began; `entries` are filled in once the write landed. */
@@ -34,8 +35,14 @@ export class Settlement {
 	private task: AfterCommitTask | null = null;
 	/** This write's number, taken before its first statement. */
 	private readonly write: number;
-	/** On `Clock`, a moment before its first write landed. */
-	private since = 0;
+	/** Lets go of who held which key since before its first write landed. */
+	private forgetKeys = () => {};
+	/** The rows it writes, by table and key. */
+	private readonly rows = new Set<string>();
+	/** What to do in its turn once it is over, whether it commits or not. */
+	private readonly afterwards = new Set<
+		() => Promise<AfterCommitFailure[]>
+	>();
 
 	private constructor(
 		private readonly database: Database,
@@ -61,7 +68,10 @@ export class Settlement {
 			const queued = settlement;
 			settlement.task = tx.onCommit('settle', () => queued.settle());
 			settlement.begin();
-			tx.onRollback(() => queued.drop());
+			tx.onRollback(() => {
+				queued.drop();
+				return () => queued.rolledBack();
+			});
 		}
 		return settlement;
 	}
@@ -77,20 +87,61 @@ export class Settlement {
 		const others = Settlement.underWay.get(this.database) ?? new Set();
 		Settlement.underWay.set(this.database, others);
 		others.add(this);
-		this.since = Clock.now();
+		this.forgetKeys = IdentityMap.of(this.database).keep();
 	}
 
-	/** Nothing is left to settle: who held which key is kept only for the writes of the others. */
+	/** Nothing is left to settle. */
 	drop(): void {
-		const others = Settlement.underWay.get(this.database);
-		others?.delete(this);
-		const oldest = Math.min(
-			...[...(others ?? [])].map(({ since }) => since),
+		Settlement.underWay.get(this.database)?.delete(this);
+		this.forgetKeys();
+	}
+
+	/** Notes the rows a write of it changes. */
+	concerns(models: readonly Model[]): void {
+		for (const model of models) {
+			const { table } = model.constructor as ModelClass;
+			const signature = model.$attributes.persistedKeySignature();
+			if (signature !== null)
+				this.rows.add(Settlement.rowOf(table, signature));
+		}
+	}
+
+	private static rowOf(table: Table, signature: string): string {
+		return `${table.name}/${signature}`;
+	}
+
+	/** Runs `work` in the turn of every settlement under way that writes the row `signature` of `table`, once it is over. */
+	static after(
+		database: Database,
+		table: Table,
+		signature: string,
+		work: () => Promise<AfterCommitFailure[]>,
+	): void {
+		const row = Settlement.rowOf(table, signature);
+		for (const settlement of Settlement.underWay.get(database) ?? []) {
+			if (settlement.rows.has(row)) settlement.afterwards.add(work);
+		}
+	}
+
+	/** A write that failed, or a transaction rolled back, leaves nobody to hear of a failure here. */
+	async rolledBack(): Promise<void> {
+		if (this.afterwards.size === 0) return;
+		const failures = await LiveRegistry.of(this.database).commit(() =>
+			this.finish(),
 		);
-		IdentityMap.of(this.database).settled(oldest);
+		for (const { error } of failures) Unawaited.hand(error);
+	}
+
+	private async finish(): Promise<AfterCommitFailure[]> {
+		const failures: AfterCommitFailure[] = [];
+		for (const work of this.afterwards) failures.push(...(await work()));
+		this.afterwards.clear();
+		return failures;
 	}
 
 	record(entries: readonly Entry[]): void {
+		// Under the keys the rows have now.
+		this.concerns(entries.map(({ model }) => model));
 		for (const entry of entries) this.entries.push(entry);
 	}
 
@@ -156,7 +207,11 @@ export class Settlement {
 		const written = this.entries.splice(0);
 		const adoption = new Adoption(this.database, written);
 		const shared = (entry: Entry) => adoption.shared(entry);
-		const entries = [...written.map(shared), ...adoption.strays];
+		const entries = [
+			...written.map(shared),
+			...adoption.strays,
+			...adoption.seconds.strays,
+		];
 
 		for (const entry of entries) {
 			const signals = entry.model.$signals;
@@ -187,9 +242,11 @@ export class Settlement {
 			}
 		}
 		const registry = LiveRegistry.of(this.database);
+		failures.push(...(await adoption.seconds.loadRelations()));
 		for (const error of await registry.reconcile(entries, this.write)) {
 			failures.push({ source: 'collections', error });
 		}
+		failures.push(...(await this.finish()));
 		return { shared };
 	}
 }

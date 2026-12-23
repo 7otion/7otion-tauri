@@ -123,6 +123,22 @@ describe('writes of one model that nobody awaited in between', () => {
 		expect(await stored(db)).toEqual(['outside']);
 	});
 
+	test('a delete that waited for a transaction giving its row another key deletes that row', async () => {
+		const db = await orm.open();
+		const user = await User.create({ name: 'start' });
+
+		let deleting!: Promise<boolean>;
+		await db.transaction(async tx => {
+			deleting = user.delete();
+			await Bun.sleep(5);
+			await user.update({ id: 9 }, tx);
+		});
+
+		expect(await deleting).toBe(true);
+		expect(user.exists).toBe(false);
+		expect(await stored(db)).toEqual([]);
+	});
+
 	test('a handler that writes its own model without the handle fails, rather than hangs', async () => {
 		await orm.open({ writerWaitMs: 100 });
 		const user = await User.create({ name: 'start' });

@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import { Model } from '../../src/model/model';
 import { rejection } from '../../test-kit/rejection';
-import { Post, PostTag, User } from '../harness/models';
+import { Post, PostTag, SCHEMA, User } from '../harness/models';
 import { OrmBed } from '../harness/orm';
 
 describe('models a failed call made, which nobody holds', () => {
@@ -60,6 +60,21 @@ describe('models a failed call made, which nobody holds', () => {
 		);
 
 		expect(Model.unsaved().length).toBe(0);
+	});
+
+	test('nor does a model of a database left and come back to, which can be saved no more', async () => {
+		const first = await orm.open();
+		const ann = await User.create({ name: 'Ann' });
+		ann.draft().name = 'Annie';
+		const other = await orm.bed.databaseWith(SCHEMA, {
+			path: 'other.sqlite',
+		});
+
+		Model.connect(other);
+		Model.connect(first);
+		expect(Model.unsaved()).toEqual([]);
+		ann.discard();
+		expect(Model.unsaved()).toEqual([]);
 	});
 
 	test('a model that was handed out and whose transaction rolled back is unsaved', async () => {

@@ -225,7 +225,7 @@ export class Database {
 				await this.rollback(bridge, tx);
 			}
 			tx.settledAt = Clock.tick();
-			tx.undo();
+			await tx.undo();
 			throw error;
 		} finally {
 			this.openTransactions--;

@@ -21,8 +21,12 @@ export interface Entry {
 	key: string | null;
 	/** `Clock.now()` when the write landed. */
 	at: number;
-	/** A second instance of a deleted row, which another entry tells of already. */
+	/** A second instance of a row, which another entry tells of already. */
 	isStray?: boolean;
+	/** The instance another read made of the row, held for its key when the write that gave it to `model` answered. */
+	second?: Model;
+	/** The instance held for the key then of a row before this one, which must have been gone. */
+	ousted?: Model;
 }
 
 /** A held value put right after each commit that touched rows of `modelClass`. */

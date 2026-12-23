@@ -292,6 +292,8 @@ export class LiveCollection<M extends Model>
 			const row = entry.model as M;
 			if (entry.kind === 'deleted') {
 				deleted.add(row);
+				// A second instance of a row still there gives its place to the row's own.
+				if (row.$exists && rows.includes(row)) ask = true;
 				if (
 					bounded &&
 					(!judge ||

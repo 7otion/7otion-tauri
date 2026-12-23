@@ -11,6 +11,8 @@ import { LiveRegistry, type Entry } from '../query/live';
 import { DeleteRules } from '../relations/delete-rules';
 import { Chunks } from '../sql/chunks';
 import type { Row } from '../database/statement';
+import { SecondInstances } from './second-instances';
+import { Settlement } from './settlement';
 
 /** A row written elsewhere, by the key it has in one model's terms. */
 interface Arrival {
@@ -18,6 +20,8 @@ interface Arrival {
 	/** The key as the model holds it, in its key columns' order. */
 	key: unknown[];
 	signature: string;
+	/** Shows the row once more. */
+	again(): Promise<AfterCommitFailure[]>;
 }
 
 /**
@@ -65,7 +69,15 @@ export class OutsideWrites {
 				if (!this.isFollowed(modelClass) && !(isAsked && isFirst))
 					continue;
 				try {
-					const found = await this.entriesOf(modelClass, written);
+					const arrivals = written.flatMap(row =>
+						this.arrival(modelClass, row),
+					);
+					// Before the row is read, and after: a write may begin meanwhile.
+					for (const arrival of arrivals)
+						this.showAfterWrites(modelClass, arrival);
+					const found = await this.entriesOf(modelClass, arrivals);
+					for (const arrival of arrivals)
+						this.showAfterWrites(modelClass, arrival);
 					entries.push(...found);
 					if (isFirst)
 						moved.push(
@@ -88,7 +100,12 @@ export class OutsideWrites {
 	private async follow(
 		entries: readonly Entry[],
 	): Promise<AfterCommitFailure[]> {
-		const failures: AfterCommitFailure[] = [];
+		const seconds = new SecondInstances();
+		for (const entry of entries) {
+			if (entry.second)
+				seconds.unite(entry, entry.model, entry.second, false);
+		}
+		const failures = await seconds.loadRelations();
 		for (const { model, kind, changes } of entries) {
 			if (kind === 'deleted') continue;
 			try {
@@ -98,7 +115,10 @@ export class OutsideWrites {
 			}
 		}
 		// Numbered before every read, so a count asks again: it may hold these rows already.
-		for (const error of await this.registry.reconcile(entries, 0)) {
+		for (const error of await this.registry.reconcile(
+			[...entries, ...seconds.strays],
+			0,
+		)) {
 			failures.push({ source: 'collections', error });
 		}
 		return failures;
@@ -132,37 +152,76 @@ export class OutsideWrites {
 		return this.map.holds(modelClass) || this.registry.follows(modelClass);
 	}
 
-	private async entriesOf(
+	/** The entries of rows written elsewhere. One that a write of the page has passed on since is left to that write to tell. */
+	private entriesOf(
 		modelClass: ModelClass<any>,
-		written: readonly WireWritten[],
+		arrivals: readonly Arrival[],
 	): Promise<Entry[]> {
-		const arrivals = written.flatMap(row =>
-			OutsideWrites.arrival(modelClass, row),
-		);
-		const began = Clock.now();
-		const fresh = await this.read(
-			modelClass,
-			arrivals.filter(({ written }) => written.kind !== 'deleted'),
-		);
-
-		const entries: Entry[] = [];
-		for (const arrival of arrivals) {
-			if (arrival.written.kind === 'deleted') {
-				entries.push(this.gone(modelClass, arrival));
-				continue;
+		return this.read(modelClass, arrivals, (hydrator, fresh) => {
+			const entries: Entry[] = [];
+			for (const arrival of arrivals) {
+				const { written, signature } = arrival;
+				if (
+					this.map.isPassedSince(
+						modelClass,
+						signature,
+						hydrator.began,
+					)
+				)
+					continue;
+				const row = fresh.get(signature);
+				if (row) {
+					entries.push(this.come(modelClass, arrival, row, hydrator));
+				} else if (written.kind === 'deleted') {
+					entries.push(this.gone(modelClass, arrival));
+				}
+				// Else deleted since, which a later notice tells.
 			}
-			const row = fresh.get(arrival.signature);
-			// Deleted since, which a later notice tells.
-			if (row) entries.push(this.come(modelClass, arrival, row, began));
+			return entries;
+		});
+	}
+
+	/**
+	 * Has the row shown again once each write of the page under way that has it too is over: only
+	 * the row says then which came last, and whether the page's stood.
+	 */
+	private showAfterWrites(
+		modelClass: ModelClass<any>,
+		{ signature, again }: Arrival,
+	): void {
+		Settlement.after(this.database, modelClass.table, signature, again);
+	}
+
+	/** `arrival` once more, under the key its row has by now. */
+	private async showAgain(
+		modelClass: ModelClass<any>,
+		arrival: Arrival,
+		model: Model | undefined,
+	): Promise<AfterCommitFailure[]> {
+		const signature = model?.$exists
+			? model.$attributes.persistedKeySignature()
+			: null;
+		const now =
+			signature === null || signature === arrival.signature
+				? arrival
+				: {
+						...arrival,
+						key: model!.$attributes.persistedKey(),
+						signature,
+					};
+		try {
+			return await this.follow(await this.entriesOf(modelClass, [now]));
+		} catch (error) {
+			return [{ source: modelClass.name, error }];
 		}
-		return entries;
 	}
 
 	/** None for a model whose key columns are not the table's. */
-	private static arrival(
-		{ table }: ModelClass<any>,
+	private arrival(
+		modelClass: ModelClass<any>,
 		written: WireWritten,
 	): Arrival[] {
+		const { table } = modelClass;
 		const { columns } = table.primaryKey;
 		const stored = columns.map(column => {
 			const value = written.key[column];
@@ -173,35 +232,56 @@ export class OutsideWrites {
 		const key = columns.map((column, index) =>
 			table.column(column).decode(stored[index]),
 		);
-		return [{ written, key, signature }];
+		const held = this.map.get(modelClass, signature);
+		const arrival: Arrival = {
+			written,
+			key,
+			signature,
+			again: () => this.showAgain(modelClass, arrival, held),
+		};
+		return [arrival];
 	}
 
-	private async read(
+	/** What `take` makes of the rows as they are now, by key. A deleted one nobody holds is not asked for. */
+	private async read<T>(
 		modelClass: ModelClass<any>,
 		arrivals: readonly Arrival[],
-	): Promise<Map<string | null, Row>> {
+		take: (hydrator: Hydrator<Model>, fresh: Map<string, Row>) => T,
+	): Promise<T> {
 		const { table } = modelClass;
 		const { columns } = table.primaryKey;
-		const rows = new Map<string | null, Row>();
-		for (const chunk of Chunks.of(
-			arrivals.map(({ key }) => key),
-			columns.length,
-		)) {
-			const found = await modelClass
-				.query()
-				.whereAnyOf(columns, chunk)
-				.rows();
-			for (const row of found) {
-				rows.set(
-					table.storedSignature(
+		const asked = arrivals.filter(
+			({ written, signature }) =>
+				written.kind !== 'deleted' ||
+				this.map.get(modelClass, signature) !== undefined,
+		);
+		const hydrator = new Hydrator<Model>(
+			modelClass,
+			modelClass.$generation,
+			undefined,
+		);
+		try {
+			const fresh = new Map<string, Row>();
+			for (const chunk of Chunks.of(
+				asked.map(({ key }) => key),
+				columns.length,
+			)) {
+				const found = await modelClass
+					.query()
+					.whereAnyOf(columns, chunk)
+					.rows();
+				for (const row of found) {
+					const signature = table.storedSignature(
 						columns,
 						columns.map(column => row[column]),
-					),
-					row,
-				);
+					);
+					if (signature !== null) fresh.set(signature, row);
+				}
 			}
+			return take(hydrator, fresh);
+		} finally {
+			hydrator.over();
 		}
-		return rows;
 	}
 
 	/** The row as it is now, on the instance held for it, or on the one held when it was deleted. */
@@ -209,22 +289,25 @@ export class OutsideWrites {
 		modelClass: ModelClass<any>,
 		{ written, signature }: Arrival,
 		row: Row,
-		began: number,
+		hydrator: Hydrator<Model>,
 	): Entry {
-		const known =
-			this.map.get(modelClass, signature) ??
-			this.map.revive(modelClass, signature);
+		const holder = this.map.get(modelClass, signature);
+		// A row that came back is the object it was, whoever read it before this.
+		const back =
+			holder && written.kind !== 'created'
+				? undefined
+				: this.map.revive(modelClass, signature);
+		const known = back ?? holder;
 		// One from before the last `Model.connect()` gives way to this read.
 		const held =
 			known?.$generation === modelClass.$generation ? known : undefined;
 		const wasThere = held?.$exists === true;
 		const before = wasThere ? { ...held.$attributes.all() } : {};
-		const model: Model = new Hydrator(
-			modelClass,
-			modelClass.$generation,
-			undefined,
-			began,
-		).hydrate(row);
+		const values = modelClass.table.decode(row);
+		held?.$refreshed(values, { began: hydrator.began, isTold: true });
+		// Held under the key it has by now: one that came back may have had another last.
+		const second = held && this.map.register(held);
+		const model = held ?? hydrator.modelOf(row);
 
 		const kind =
 			written.kind === 'created' || (held && !wasThere)
@@ -240,12 +323,14 @@ export class OutsideWrites {
 			),
 			key: signature,
 			at: Clock.now(),
+			second,
 		};
 	}
 
 	/**
 	 * The columns said to have changed, and any that did; every one when neither is known, as for
-	 * a row this page did not hold.
+	 * a row this page did not hold. What one said to have changed was before is not known where a
+	 * read has shown the change already.
 	 */
 	private static changes(
 		model: Model,
@@ -262,10 +347,15 @@ export class OutsideWrites {
 				!table.column(name).storesAs(now[name], before[name]),
 		);
 		return Object.fromEntries(
-			(changed.length > 0 ? changed : names).map(name => [
-				name,
-				{ from: before[name], to: now[name] },
-			]),
+			(changed.length > 0 ? changed : names).map(name => {
+				const isShown = table
+					.column(name)
+					.storesAs(now[name], before[name]);
+				return [
+					name,
+					{ from: isShown ? undefined : before[name], to: now[name] },
+				];
+			}),
 		);
 	}
 
@@ -280,6 +370,7 @@ export class OutsideWrites {
 			model.$signals.gone(modelClass.table.columns.keys());
 			model.$signals.dropped();
 		} else {
+			this.map.gone(modelClass, signature);
 			model = new modelClass() as Model;
 			model.$attributes.accept(
 				Object.fromEntries(

@@ -1,4 +1,3 @@
-import { Clock } from '../database/clock';
 import {
 	Statement,
 	type Row,
@@ -403,15 +402,12 @@ export class ModelQuery<M extends Model, R = any>
 	async getArray(tx?: Transaction, keepLoaded = false): Promise<M[]> {
 		this.assertUngrouped('get');
 
-		const began = Clock.now();
-		const rows = await this.run(this.rowsOfModel(), tx);
-		const hydrator = new Hydrator(
+		this.assertCurrent();
+		const models = await new Hydrator(
 			this.modelClass,
 			this.generation,
 			tx,
-			began,
-		);
-		const models = rows.map(row => hydrator.hydrate(row));
+		).hydrate(this.run(this.rowsOfModel(), tx));
 
 		const held = keepLoaded ? 'kept' : 'anew';
 		await new EagerLoader(this.eager, tx, held).load(

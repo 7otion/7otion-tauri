@@ -23,6 +23,9 @@ export class Attributes {
 	private readonly writtenIn = new Map<string, Transaction>();
 	/** When each column was last written, on `Clock`. */
 	private readonly writtenAt = new Map<string, number>();
+	/** When the read that gave the values began, on `Clock`, but for the columns `columnsReadAt` holds. */
+	private readAt = 0;
+	private columnsReadAt: Map<string, number> | null = null;
 	/** The transaction each committed value was written or read in, which its rollback takes back; none for a value from outside one. */
 	private readonly committedIn = new Map<string, Transaction>();
 	/** @internal */
@@ -148,6 +151,48 @@ export class Attributes {
 		return isRefusingEdits ? type.copy(value) : value;
 	}
 
+	/**
+	 * @internal What `other`, a second instance of the row, was told later than this one. `seen` is
+	 * the write it was first read after, though before its answer: of what that one wrote, but for
+	 * what was written here since, it knows more.
+	 */
+	takeNewer(
+		other: Attributes,
+		seen?: { columns: ReadonlySet<string>; at: number },
+	): void {
+		for (const [name, value] of Object.entries(other.committed)) {
+			const isOfSeen =
+				seen?.columns.has(name) === true &&
+				(this.writtenAt.get(name) ?? 0) <= seen.at;
+			if (
+				!isOfSeen &&
+				name in this.committed &&
+				other.knownAt(name) <= this.knownAt(name)
+			)
+				continue;
+			this.commit(name, value);
+			this.noteRead([name], other.knownAt(name));
+		}
+	}
+
+	/** Since when the value is known: what a transaction wrote, since it was over. */
+	private knownAt(name: string): number {
+		return Math.max(
+			this.writtenAt.get(name) ?? 0,
+			this.writtenIn.get(name)?.settledAt ?? 0,
+			this.columnsReadAt?.get(name) ?? this.readAt,
+		);
+	}
+
+	/** @internal The edits of `other`, a second instance of the row, on the columns that have none here. */
+	takeEdits(other: Attributes): void {
+		for (const column of other.dirty()) {
+			if (this.dirty().includes(column)) continue;
+			this.pending[column] = other.pending[column];
+			this.unedited.delete(column);
+		}
+	}
+
 	isPending(column: string): boolean {
 		return column in this.pending;
 	}
@@ -230,67 +275,132 @@ export class Attributes {
 		);
 	}
 
-	/** @internal A row as read: those columns are committed, and any pending edit on them is dropped. */
-	accept(values: Readonly<Record<string, unknown>>): void {
+	/** @internal A row as read by what `began` then: those columns are committed, and any pending edit on them is dropped. */
+	accept(values: Readonly<Record<string, unknown>>, began = 0): void {
 		for (const [column, value] of Object.entries(values)) {
 			this.committed[column] = this.table.column(column).frozen(value);
 			delete this.pending[column];
 			this.unedited.delete(column);
 		}
+		this.readAt = began;
 		this.loaded = true;
 	}
 
 	/**
 	 * @internal A fresh read, made in `readIn`. Pending edits stay; a column written in another
-	 * transaction not over when the read `began` keeps its value, and so does one written since.
-	 * Returns the columns that hold another value now.
+	 * transaction not over when the read `began` keeps its value, and so does one written, or read
+	 * by a later read, since. A read that shows what a write under way sends leaves it to that write
+	 * to tell, unless the row was told of as written elsewhere. Returns the columns that hold another
+	 * value now.
 	 */
 	refreshed(
 		values: Readonly<Record<string, unknown>>,
 		readIn?: Transaction,
 		began = Clock.now(),
+		isTold = false,
 	): string[] {
 		const changed: string[] = [];
+		const isEarly =
+			!isTold && this.flights.areUnderWay && this.showsUnderWay(values);
+		const read: string[] = [];
 		for (const [name, value] of Object.entries(values)) {
-			const writer = this.writtenIn.get(name);
+			const isKnown = this.loaded && name in this.committed;
 			if (
-				writer &&
-				writer !== readIn &&
-				(writer.settledAt === null || writer.settledAt > began)
+				(isKnown && (isEarly || this.isReadSince(name, began))) ||
+				this.isWrittenSince(name, began, readIn)
 			)
 				continue;
-			if ((this.writtenAt.get(name) ?? 0) > began) continue;
 			const column = this.table.column(name);
-			if (
-				!this.loaded ||
-				!(name in this.committed) ||
-				!column.storesAs(value, this.committed[name])
-			) {
+			if (!isKnown || !column.storesAs(value, this.committed[name]))
 				changed.push(name);
-			}
 			this.commit(name, column.frozen(value), readIn);
+			read.push(name);
 		}
+		this.noteRead(read, began);
 		this.loaded = true;
 		return changed;
+	}
+
+	private noteRead(columns: readonly string[], began: number): void {
+		if (columns.length === Object.keys(this.committed).length) {
+			this.readAt = began;
+			this.columnsReadAt = null;
+			return;
+		}
+		this.columnsReadAt ??= new Map();
+		for (const name of columns) this.columnsReadAt.set(name, began);
+	}
+
+	/** Written since `moment`, or in a transaction other than `own` not over by then. */
+	private isWrittenSince(
+		name: string,
+		moment: number,
+		own?: Transaction,
+	): boolean {
+		const writer = this.writtenIn.get(name);
+		if (
+			writer &&
+			writer !== own &&
+			(writer.settledAt === null || writer.settledAt > moment)
+		)
+			return true;
+		return (this.writtenAt.get(name) ?? 0) > moment;
+	}
+
+	/** @internal Whether a read begun since `moment` gave any of the values. */
+	wasReadSince(moment: number): boolean {
+		return (
+			this.readAt > moment ||
+			[...(this.columnsReadAt?.values() ?? [])].some(at => at > moment)
+		);
+	}
+
+	private isReadSince(name: string, moment: number): boolean {
+		return (this.columnsReadAt?.get(name) ?? this.readAt) > moment;
+	}
+
+	/** Whether `values` is the row as a write under way leaves it, landed before its answer came. */
+	private showsUnderWay(values: Readonly<Record<string, unknown>>): boolean {
+		return this.flights.some(sent => {
+			const read = Object.keys(sent).filter(name => name in values);
+			return (
+				read.every(name =>
+					this.table.column(name).storesAs(values[name], sent[name]),
+				) &&
+				read.some(
+					name =>
+						!this.table
+							.column(name)
+							.storesAs(values[name], this.committed[name]),
+				)
+			);
+		});
 	}
 
 	/**
 	 * @internal What `own`, `from`'s own instance of the row, held once `from` had committed, its
 	 * last write at `at`. A column written since keeps its value, by `from` through this instance
-	 * included, and so does one another transaction still open wrote.
+	 * included, and so does one read since the commit, or that another transaction still open wrote.
+	 * Returns those transactions: should one roll back, what `own` held is to be taken then.
 	 */
-	adopt(own: Attributes, at: number, from: Transaction): void {
+	adopt(own: Attributes, at: number, from: Transaction): Set<Transaction> {
+		const open = new Set<Transaction>();
 		for (const [name, value] of Object.entries(own.committed)) {
 			const writer = this.writtenIn.get(name);
-			if (writer?.settledAt === null) continue;
+			if (writer?.settledAt === null) {
+				open.add(writer);
+				continue;
+			}
 			const theirs = own.writtenAt.get(name);
 			// Only read there, it is what this instance wrote in the same transaction, or older.
 			if (theirs === undefined && writer === from) continue;
 			if ((this.writtenAt.get(name) ?? 0) > (theirs ?? at)) continue;
+			if (this.isReadSince(name, from.settledAt ?? at)) continue;
 			this.writtenIn.set(name, from);
 			this.commit(name, this.table.column(name).frozen(value), from);
 		}
 		this.loaded = true;
+		return open;
 	}
 
 	/**
@@ -571,6 +681,6 @@ export class Attributes {
 export interface Checkpoint {
 	/** Records the pending values the write is about to send. */
 	sending(): void;
-	/** Puts back the committed values the transaction changed, and the pending edits the write had cleared, but for edits made since. */
-	restore(): void;
+	/** Puts back the committed values the transaction changed, and the pending edits the write had cleared, but for edits made since. A function it returns runs once everything else is put back. */
+	restore(): (() => unknown) | undefined;
 }

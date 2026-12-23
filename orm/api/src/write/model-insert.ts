@@ -175,10 +175,13 @@ export class ModelInsert<M extends Model> {
 			if (this.ignoring && !returned[index]) return [];
 			const supplied = this.supplied(unsent, returned[index]);
 			model.$attributes.written(sent[index]!, supplied, tx);
-			model.$exists = true;
+			model.$stands(true, tx);
 			// Inserted, the model is its row's instance.
-			const giveBack = IdentityMap.holding(model).take(model);
-			tx?.onRollback(giveBack);
+			const { replaced, undo } = IdentityMap.holding(model).take(
+				model,
+				tx,
+			);
+			tx?.onRollback(undo);
 			model.$repin();
 			// What the database filled in, a generated id above all, is written too.
 			return {
@@ -187,6 +190,7 @@ export class ModelInsert<M extends Model> {
 					...sent[index]!,
 					...supplied,
 				}),
+				replaced,
 			};
 		});
 	}
@@ -255,8 +259,12 @@ export class ModelInsert<M extends Model> {
 			// A model without an id leaves it out, for the database to generate.
 			const generated = table.primaryKey.generatedIn(values);
 			if (generated) delete values[generated];
-			// A deleted row saved again still shows what the database computed for it.
-			for (const column of table.computed) delete values[column];
+			// A deleted row saved again still shows what the database computed for it, and what a
+			// join or a raw selection read beside it.
+			for (const column of Object.keys(values)) {
+				if (!table.has(column) || table.computed.includes(column))
+					delete values[column];
+			}
 
 			// Taken now: a value the app assigns or edits while the INSERT runs belongs to the
 			// next save, not this one.

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import { Statement } from '../../src/database/statement';
-import { User } from '../harness/models';
+import { Post, User } from '../harness/models';
 import { OrmBed } from '../harness/orm';
 import { rejection } from '../../test-kit/rejection';
 
@@ -217,4 +217,24 @@ describe('an update when one of its rows is missing', () => {
 		},
 		TIMEOUT,
 	);
+});
+
+describe('a row read with more than its columns', () => {
+	const orm = OrmBed.use();
+
+	test('is deleted and saved again without them', async () => {
+		const db = await orm.open();
+		await orm.seed(db, [
+			"INSERT INTO users (id, name) VALUES (1, 'Ann')",
+			"INSERT INTO posts (id, user_id, title) VALUES (1, 1, 'One')",
+		]);
+		const post = await Post.query()
+			.selectRaw('posts.*, length(title) AS size')
+			.firstOrFail();
+
+		await post.delete();
+		await post.save();
+
+		expect(await Post.query().count()).toBe(1);
+	});
 });

@@ -11,6 +11,7 @@ export class DraftReaders {
 	private readonly shown = new Set<string>();
 	private readonly unshown = new Set<string>();
 	private holds = 0;
+	private hasEnded = false;
 
 	private constructor(private readonly model: Model) {}
 
@@ -27,6 +28,12 @@ export class DraftReaders {
 			released = true;
 			readers.release();
 		};
+	}
+
+	/** `model` answers for another, whose readers its edits go by. */
+	static end(model: Model): void {
+		const readers = DraftReaders.readers.get(model);
+		if (readers) readers.hasEnded = true;
 	}
 
 	private static of(model: Model): DraftReaders {
@@ -85,7 +92,7 @@ export class DraftReaders {
 	}
 
 	private dropUnshown(): void {
-		if (this.holds > 0) return;
+		if (this.holds > 0 || this.hasEnded) return;
 		const columns = [...this.unshown].filter(
 			column =>
 				!this.shown.has(column) &&

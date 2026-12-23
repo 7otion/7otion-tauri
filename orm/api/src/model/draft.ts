@@ -1,6 +1,7 @@
 import { DraftJson } from './draft-json';
 import { DraftReaders } from './draft-readers';
 import type { Model } from './model';
+import { StandIns } from './stand-ins';
 import type { ModelClass, ModelRef } from './types';
 
 /** Members a draft answers for itself; every other method of `Model` runs on the owner. */
@@ -39,11 +40,7 @@ export class Drafts {
 
 	/** The models given to a write, a draft standing for its model, each once. */
 	static models<M extends Model>(given: readonly M[]): M[] {
-		return [
-			...new Set(
-				given.map(value => (value as { $owner?: M }).$owner ?? value),
-			),
-		];
+		return [...new Set(given.map(value => StandIns.owner(value)))];
 	}
 
 	/**

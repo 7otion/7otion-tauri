@@ -149,34 +149,55 @@ export class ModelUpdate<M extends Model> {
 		lifecycle.answered();
 		if (missing.length > 0) throw this.missingError(missing, rows.length);
 
-		const landed: Landed<M>[] = rows.map(({ model, sent, rekeyed }) => {
+		const landed: Landed<M>[] = rows.map(row => {
+			const { sent, rekeyed } = row;
+			const model = this.instanceOf(row);
 			const before = model.$attributes.persistedKeySignature();
-			const supplied = {
-				...stamp,
-				...this.recomputed(model, computed.get(model)),
-			};
+			const calculated = computed.get(row.model) ?? {};
 			const changes = this.changesBetween(model, {
 				...sent,
-				...supplied,
+				...stamp,
+				...this.recomputed(model, calculated),
 			});
 			// Marks as saved what the statement carried. A column the app assigned while it
 			// was running was not carried, so it stays unsaved.
-			model.$attributes.written(sent, supplied, lifecycle.tx);
-			model.$attributes.arrived(this.flights.get(model)!);
+			model.$attributes.written(
+				sent,
+				{ ...stamp, ...calculated },
+				lifecycle.tx,
+			);
+			row.model.$attributes.arrived(this.flights.get(row.model)!);
+			let replaced: Model | undefined;
 			if (
 				rekeyed &&
 				model.$attributes.persistedKeySignature() !== before
 			) {
+				const { tx } = lifecycle;
 				const map = IdentityMap.holding(model);
-				const giveBack = [map.leave(model, before), map.take(model)];
-				for (const undo of giveBack) lifecycle.tx?.onRollback(undo);
+				const left = map.leave(model, before, tx);
+				const taken = map.take(model, tx);
+				for (const undo of [left, taken.undo]) tx?.onRollback(undo);
+				replaced = taken.replaced;
 			}
 			model.$repin();
-			return { model, changes };
+			return { model, changes, replaced };
 		});
 
 		await lifecycle.finish(landed);
 		return landed.map(({ model }) => model);
+	}
+
+	/** The model of the row the write reached: another, where the key it was sent with has passed to a row made while it waited its turn. */
+	private instanceOf({ model, key }: PlannedRow<M>): M {
+		const { table } = this.modelClass;
+		const reached = table.storedSignature(table.primaryKey.columns, key);
+		const isIts =
+			model.$exists &&
+			model.$attributes.persistedKeySignature() === reached;
+		if (isIts || reached === null) return model;
+		return (
+			IdentityMap.holding(model).get(this.modelClass, reached) ?? model
+		);
 	}
 
 	/** The columns this write carries for `model` as they stand, each from its committed value to the one it writes. */
@@ -436,11 +457,11 @@ export class ModelUpdate<M extends Model> {
 
 	private recomputed(
 		model: M,
-		values: Record<string, unknown> | undefined,
+		values: Readonly<Record<string, unknown>>,
 	): Record<string, unknown> {
 		const { table } = this.modelClass;
 		return Object.fromEntries(
-			Object.entries(values ?? {}).filter(
+			Object.entries(values).filter(
 				([column, value]) =>
 					!table
 						.column(column)

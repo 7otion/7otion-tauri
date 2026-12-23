@@ -462,6 +462,14 @@ export class LoadedRelations {
 		for (const head of heads) this.forget(head);
 	}
 
+	/** Loads what `paths` records on a relation held by none here. */
+	async loadMissing(paths: EagerPaths): Promise<void> {
+		const missing = new Map(
+			[...paths].filter(([path]) => !this.has(path.split('.')[0]!)),
+		);
+		if (missing.size > 0) await this.replay(missing);
+	}
+
 	/** Includes every path leading to each one, so a parent segment reloads as it was loaded. */
 	recorded(paths?: readonly string[]): EagerPaths {
 		if (!paths) return new Map(this.paths);

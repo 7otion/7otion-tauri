@@ -149,16 +149,17 @@ export class ModelDelete<M extends Model> {
 			const removed = await this.send(mine, lifecycle.tx);
 			lifecycle.answered();
 			for (const model of models) {
-				if (!mine.includes(model)) model.$exists = false;
+				if (!mine.includes(model)) model.$stands(false, lifecycle.tx);
 			}
 			// A row that was already missing counts as deleted: the caller wanted it gone, and it is.
 			// Its pending edits go with it: nothing is left to save them on.
 			for (const model of mine) {
-				model.$exists = false;
+				model.$stands(false, lifecycle.tx);
 				model.$attributes.discard();
 				const giveBack = IdentityMap.holding(model).leave(
 					model,
 					model.$attributes.persistedKeySignature(),
+					lifecycle.tx,
 				);
 				lifecycle.tx?.onRollback(giveBack);
 				model.$repin();
@@ -230,6 +231,12 @@ export class ModelDelete<M extends Model> {
 		const { table, database } = this.modelClass;
 		const keyColumns = table.primaryKey.columns;
 		const removed = new Set<string | null>();
+		const sent = new Map(
+			models.map(model => [
+				model,
+				model.$attributes.persistedKeySignature(),
+			]),
+		);
 
 		for (const chunk of this.keyChunks(models)) {
 			const result = await database.run(
@@ -246,9 +253,17 @@ export class ModelDelete<M extends Model> {
 			}
 		}
 
-		return models.filter(model =>
-			removed.has(model.$attributes.persistedKeySignature()),
+		const isRemoved = (model: M) => removed.has(sent.get(model)!);
+		// Given another key by a transaction it waited for, a row is where its model says now.
+		const moved = models.filter(
+			model =>
+				!isRemoved(model) &&
+				model.$attributes.persistedKeySignature() !== sent.get(model),
 		);
+		return [
+			...models.filter(isRemoved),
+			...(moved.length > 0 ? await this.send(moved, tx) : []),
+		];
 	}
 
 	/** The models' keys, split so no statement binds more values than SQLite allows. */
