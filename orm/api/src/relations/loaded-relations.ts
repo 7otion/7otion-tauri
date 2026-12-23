@@ -321,8 +321,8 @@ export class LoadedRelations {
 				continue;
 			}
 			const constraint = this.paths.get(name);
-			const source = relation.sourceFor?.(this.model, name, constraint);
-			const found = relation.fromMap?.(this.model, constraint);
+			const source = relation.sourceFor(this.model, name, constraint);
+			const found = relation.fromMap(this.model, constraint);
 			const right =
 				held === null
 					? found === null

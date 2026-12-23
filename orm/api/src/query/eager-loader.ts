@@ -114,7 +114,12 @@ export class EagerLoader {
 		const again: Model[] = [];
 		const constraint = this.constraintFor(here, relation);
 		// Taken before the read: a commit put right before the rows are delivered is asked again for.
-		const seen = relation.version?.(name, constraint);
+		const seen = new Map(
+			parents.map(parent => [
+				parent,
+				relation.version(parent, name, constraint),
+			]),
+		);
 		await relation.eagerLoad(
 			parents,
 			name,
@@ -123,13 +128,13 @@ export class EagerLoader {
 					again.push(parent);
 					return;
 				}
-				const source = relation.sourceFor?.(parent, name, constraint);
+				const source = relation.sourceFor(parent, name, constraint);
 				parent.$relations.deliver(
 					name,
 					value,
 					tokens.get(parent)!,
 					this.tx,
-					source && { ...source, seen },
+					source && { ...source, seen: seen.get(parent) },
 				);
 				this.pointBack(parent, relation);
 				if (!parent.$relations.has(name)) {

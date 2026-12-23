@@ -1,3 +1,4 @@
+import type { StoredValue } from '../database/statement';
 import type { Transaction } from '../database/transaction';
 import { OrmError } from '../errors';
 import { IdentityMap } from '../model/identity-map';
@@ -104,7 +105,11 @@ export abstract class KeyedRelation<
 		return this.shaped(name, constraint).builder.others() as Decider[];
 	}
 
-	version(name: string, constraint?: EagerConstraint): number {
+	version(
+		_parent: Model,
+		name: string,
+		constraint?: EagerConstraint,
+	): number {
 		return LiveRelation.of(this, name, constraint).version();
 	}
 
@@ -363,11 +368,24 @@ export abstract class KeyedRelation<
 			const stored = Column.asStored(
 				parentTable.column(name).encode(values[index]),
 			);
-			try {
-				return related.column(relatedColumns[index]!).decode(stored);
-			} catch {
-				return values[index];
-			}
+			return KeyedRelation.decoded(
+				related.column(relatedColumns[index]!),
+				stored,
+				values[index],
+			);
 		});
+	}
+
+	/** `stored` as `column` reads it, or `refused` where it cannot: a key that points at no row. */
+	protected static decoded(
+		column: Column,
+		stored: StoredValue,
+		refused: unknown,
+	): unknown {
+		try {
+			return column.decode(stored);
+		} catch {
+			return refused;
+		}
 	}
 }

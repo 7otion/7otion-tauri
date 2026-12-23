@@ -274,7 +274,13 @@ export class BelongsToMany<R extends Model, RC = unknown> extends KeyedRelation<
 					.map(link => link[relatedPivotKey] ?? null)
 					.filter(value => value !== null),
 			),
-		].map(stored => [related.table.column(this.relatedKey).decode(stored)]);
+		].map(stored => [
+			KeyedRelation.decoded(
+				related.table.column(this.relatedKey),
+				stored,
+				stored,
+			),
+		]);
 
 		return ModelQuery.forLoad(
 			related,
