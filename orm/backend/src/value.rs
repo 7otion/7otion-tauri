@@ -15,7 +15,12 @@ const MAX_SAFE_INTEGER: i64 = (1 << 53) - 1;
 /// A whole number JavaScript holds exactly binds as INTEGER, any other number as REAL,
 /// `{ "blob": base64 }` as BLOB. A larger whole number is refused: an INTEGER column stores it
 /// as an integer whatever it was bound as, and an integer beyond 2^53 cannot be read back.
-pub(crate) fn bind(query: SqliteQuery<'_>, value: JsonValue) -> Result<SqliteQuery<'_>> {
+/// `place` counts the statement's params from one.
+pub(crate) fn bind(
+    query: SqliteQuery<'_>,
+    place: usize,
+    value: JsonValue,
+) -> Result<SqliteQuery<'_>> {
     Ok(match value {
         JsonValue::Null => query.bind(None::<String>),
         JsonValue::Bool(value) => query.bind(i64::from(value)),
@@ -29,7 +34,7 @@ pub(crate) fn bind(query: SqliteQuery<'_>, value: JsonValue) -> Result<SqliteQue
                 .as_f64()
                 .ok_or(Error::Unbindable("a number beyond f64"))?;
             if float.fract() == 0.0 && float.abs() > MAX_SAFE_INTEGER as f64 {
-                return Err(Error::WholeNumberRange(number.to_string()));
+                return Err(Error::WholeNumberRange(place));
             }
             query.bind(float)
         }

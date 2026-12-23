@@ -482,8 +482,8 @@ impl Database {
 
         let text = numbered(sql);
         let mut query = sqlx::query(&text);
-        for param in params {
-            query = value::bind(query, param)?;
+        for (index, param) in params.into_iter().enumerate() {
+            query = value::bind(query, index + 1, param)?;
         }
 
         let rows = query

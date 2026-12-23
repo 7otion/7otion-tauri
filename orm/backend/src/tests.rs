@@ -585,6 +585,22 @@ fn a_whole_number_javascript_cannot_hold_exactly_is_refused() {
                 .unwrap_err();
             assert_eq!(refused.error.code(), Code::Value);
         }
+
+        let message = database
+            .run(
+                handle,
+                "SELECT ?, ?",
+                vec![json!(1), json!(9_007_199_254_740_995_i64)],
+                None,
+            )
+            .await
+            .unwrap_err()
+            .error
+            .to_string();
+        assert!(
+            !message.contains("90071992547409") && message.contains("param 2"),
+            "a message names a param by its place, never by what it holds: {message}"
+        );
     });
 }
 

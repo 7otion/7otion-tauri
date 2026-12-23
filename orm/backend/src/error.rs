@@ -73,8 +73,9 @@ pub enum Error {
     #[error("the integer {0} is beyond 2^53 and cannot cross as a number")]
     IntegerRange(i64),
 
-    #[error("the whole number {0} is beyond 2^53: stored, it could not be read back")]
-    WholeNumberRange(String),
+    /// The param is named by its place: what it holds is in no message.
+    #[error("param {0} is a whole number beyond 2^53: stored, it could not be read back")]
+    WholeNumberRange(usize),
 
     #[error("the value {0} is not finite and cannot cross as a number")]
     NotFinite(f64),
