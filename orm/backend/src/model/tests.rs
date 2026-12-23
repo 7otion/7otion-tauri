@@ -266,6 +266,27 @@ fn a_transaction_commits_or_rolls_back() {
 }
 
 #[test]
+fn many_rows_are_created_together_or_not_at_all() {
+    let directory = TempDirectory::new("together");
+    run(async {
+        let db = database(&directory).await;
+
+        let refused = Variable::create_many(
+            &*db,
+            vec![
+                crate::values! { r#ref: "a" },
+                crate::values! { r#ref: "b" },
+                crate::values! { r#ref: "a" },
+            ],
+        )
+        .await;
+
+        assert!(refused.is_err());
+        assert_eq!(Variable::query().count(&*db).await.unwrap(), 0);
+    });
+}
+
+#[test]
 fn an_unknown_column_is_refused() {
     let directory = TempDirectory::new("unknown");
     run(async {

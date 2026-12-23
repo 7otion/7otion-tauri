@@ -221,7 +221,20 @@ pub async fn create<M: Model>(db: &impl Executor, values: Values) -> Result<M> {
     M::from_row(row.ok_or(Error::RowGone { table: M::TABLE })?)
 }
 
+/// All of the rows or none of them.
 pub async fn create_many<M: Model>(db: &impl Executor, rows: Vec<Values>) -> Result<Vec<M>> {
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let Some(transaction) = db.begin().await? else {
+        return created_each(db, rows).await;
+    };
+    let created = created_each(&transaction, rows).await?;
+    transaction.commit().await?;
+    Ok(created)
+}
+
+async fn created_each<M: Model>(db: &impl Executor, rows: Vec<Values>) -> Result<Vec<M>> {
     let mut created = Vec::with_capacity(rows.len());
     for values in rows {
         created.push(create(db, values).await?);

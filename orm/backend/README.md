@@ -138,7 +138,8 @@ named by a keyword is written `r#ref`.
 | call                                                | does                                         |
 | --------------------------------------------------- | -------------------------------------------- |
 | `Save::find(db, id)`                                | the row, or `None`                           |
-| `Save::create(db, values)`, `create_many(db, rows)` | inserts, and answers the rows as stored      |
+| `Save::create(db, values)`                          | inserts, and answers the row as stored       |
+| `Save::create_many(db, rows)`                       | the same for each, in one transaction        |
 | `Save::update_or_create(db, find, set)`             | one transaction for the lookup and the write |
 | `save.update(db, values)`                           | answers the new row; `RowGone` without one   |
 | `save.delete(db)`, `Save::delete_many(db, &saves)`  | deletes                                      |
