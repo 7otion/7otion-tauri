@@ -56,13 +56,19 @@ export class LiveValue<T> implements Live {
 		let held = this.held;
 		// Moved by a write the read may have counted, it would count it twice.
 		let asks = write <= this.read;
+		/** The rows created or deleted so far. */
+		const told = new Set<Model>();
 		for (const entry of entries) {
 			if (decidedElsewhere(source, entry)) {
 				asks = true;
 				continue;
 			}
 			if (entry.model.constructor !== source.modelClass) continue;
-			if (entry.isStray) continue;
+			// Of two instances of one row, either may show the values it was counted with.
+			if (entry.isStray) {
+				asks = true;
+				continue;
+			}
 			if (entry.kind === 'updated') {
 				if (
 					Object.keys(entry.changes).some(column =>
@@ -73,8 +79,10 @@ export class LiveValue<T> implements Live {
 				}
 				continue;
 			}
-			// Deleted and saved again, it shows the values it came back with, not those it was counted with.
-			if (entry.kind === 'deleted' && entry.model.$exists) {
+			// Deleted and saved again, however often, it shows the values it has last, not those it was counted with.
+			const isAgain = told.has(entry.model);
+			told.add(entry.model);
+			if (isAgain || (entry.kind === 'deleted' && entry.model.$exists)) {
 				asks = true;
 				continue;
 			}

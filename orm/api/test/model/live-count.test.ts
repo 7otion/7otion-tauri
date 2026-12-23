@@ -55,6 +55,45 @@ describe('a live count follows the rows it counts', () => {
 		expect(active.current).toBe(2);
 	});
 
+	test('a row deleted, saved again with another value and deleted once more is counted out once', async () => {
+		const db = await open();
+		const ann = await User.findOrFail(1);
+		const active = await User.query().where('active', true).liveCount();
+		const before = active.current;
+
+		await db.transaction(async tx => {
+			await ann.delete(tx);
+			ann.draft().active = false;
+			await ann.save(tx);
+			await ann.delete(tx);
+		});
+
+		expect(active.current).toBe(before - 1);
+		expect(active.current).toBe(
+			await User.query().where('active', true).count(),
+		);
+	});
+
+	test('a delete that waited while a transaction made the row again counts out the row it reached', async () => {
+		const db = await open();
+		const ann = await User.findOrFail(1);
+		const inactive = await User.query().where('active', false).liveCount();
+
+		let deleting!: Promise<boolean>;
+		await db.transaction(async tx => {
+			deleting = ann.delete();
+			const own = await User.findOrFail(1, tx);
+			await own.delete(tx);
+			own.draft().active = false;
+			await own.save(tx);
+		});
+		await deleting;
+
+		expect(inactive.current).toBe(
+			await User.query().where('active', false).count(),
+		);
+	});
+
 	test('a change to a column the query does not filter on asks for nothing', async () => {
 		await open();
 		const active = await User.query()
