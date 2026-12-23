@@ -11,6 +11,7 @@ import {
 	Order,
 	OrderLine,
 	Post,
+	PostTag,
 	Profile,
 	Role,
 	User,
@@ -646,6 +647,25 @@ describe('sync', () => {
 		).toEqual([
 			['b', 5],
 			['c', 0],
+		]);
+	});
+
+	test('sync takes models never saved by the values on their drafts', async () => {
+		await open();
+		const post = (await Post.find(1))!;
+		await post.sync('tags', [{ tag: 'a', sort: 1 }]);
+
+		const result = await post.sync('tags', [
+			new PostTag().fill({ tag: 'a', sort: 2 }),
+			new PostTag().fill({ tag: 'b', sort: 3 }),
+		]);
+
+		expect(result).toMatchObject({ attached: 1, detached: 0, updated: 1 });
+		expect(
+			await PostTag.query().orderBy('tag').select('tag', 'sort').rows(),
+		).toEqual([
+			{ tag: 'a', sort: 2 },
+			{ tag: 'b', sort: 3 },
 		]);
 	});
 
