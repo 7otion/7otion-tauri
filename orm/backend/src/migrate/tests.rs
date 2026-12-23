@@ -817,6 +817,51 @@ fn a_view_the_tables_no_longer_fit_rolls_the_migration_back() {
     });
 }
 
+struct RemarkedView;
+
+impl Migration for RemarkedView {
+    const NAME: &'static str = "remarked_view";
+
+    fn up(schema: &mut Schema) {
+        schema.view(
+            "remarks",
+            "SELECT ';' AS mark /* one; */; -- the only one; so far\n",
+        );
+    }
+}
+
+#[test]
+fn a_view_may_end_in_a_semicolon_and_a_remark() {
+    let directory = TempDirectory::new("view-remark");
+    run(async {
+        session(&directory, crate::migrations![RemarkedView])
+            .await
+            .unwrap();
+        let (_databases, database) = open(&directory, crate::migrations![RemarkedView]).await;
+
+        assert_eq!(
+            strings(&database, "SELECT mark FROM remarks").await,
+            [";"]
+        );
+    });
+}
+
+struct TwoStatementView;
+
+impl Migration for TwoStatementView {
+    const NAME: &'static str = "two_statement_view";
+
+    fn up(schema: &mut Schema) {
+        schema.view("ones", "SELECT 1; DELETE FROM users;");
+    }
+}
+
+#[test]
+#[should_panic(expected = "view ones was given more than its SELECT")]
+fn a_view_of_two_statements_is_refused_when_the_set_is_built() {
+    let _ = crate::migrations![CreateUsers, TwoStatementView];
+}
+
 #[test]
 fn a_view_changed_by_hand_is_refused() {
     let directory = TempDirectory::new("view-drift");

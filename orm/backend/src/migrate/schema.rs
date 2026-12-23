@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 
 use super::blueprint::{Blueprint, Step};
 use super::column::{Column, DefaultValue, Type};
+use super::select::kept_select;
 use super::statement::Statement;
 use super::table::{Declared, Index, Table, Tables, View, Views};
 use super::{Layout, Planned, quote};
@@ -62,8 +63,10 @@ impl Schema {
     }
 
     pub fn view(&mut self, name: &str, select: &str) {
-        // SQLite keeps the text without these, and a file is checked against what it keeps.
-        let select = select.trim_end_matches(|end: char| end.is_whitespace() || end == ';');
+        // A file is checked against the text SQLite keeps.
+        let Some(select) = kept_select(select) else {
+            self.fail(format!("view {name} was given more than its SELECT"));
+        };
         self.assert_name(name);
         if self.tables.contains_key(name) {
             self.fail(format!("{name} names a table, so it cannot name a view"));
