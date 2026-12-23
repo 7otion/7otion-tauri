@@ -744,6 +744,19 @@ describe('the check on the first statement', () => {
 		expect(second).toBe(first);
 	});
 
+	test('is asked again when the database did not answer it', async () => {
+		const database = await bed.databaseWith(LIBRARY);
+		Model.connect(database);
+		bed.crate.failNext('run', {
+			code: 'busy',
+			message: 'database is locked',
+			transactionEnded: false,
+		});
+
+		expect((await rejection(Shelf.all())).code).toBe('busy');
+		expect((await Shelf.all()).length).toBe(0);
+	});
+
 	test('refuses nullify on a NOT NULL column', async () => {
 		const database = await bed.databaseWith([
 			SHELVES,

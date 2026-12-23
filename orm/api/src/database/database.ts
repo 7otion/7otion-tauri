@@ -337,7 +337,14 @@ export class Database {
 					this.check = null;
 					this.checking = null;
 				},
-				() => {},
+				error => {
+					// The database did not answer, which says nothing of the models: asked again.
+					if (
+						error instanceof DatabaseError &&
+						this.checking === checking
+					)
+						this.checking = null;
+				},
 			);
 		}
 		// Made after the check: made before, its rejection on a closed database would wait unheld, for ever if the check failed.
