@@ -21,7 +21,8 @@ const total = await active.count(); // still just `active`
 Column names and value types are checked by TypeScript.
 
 A query names the model it reads as `query.model`, so a helper handed a query
-finds the table there (`query.model.table.name`) instead of being told it.
+finds the table there (`query.model.table.name`) instead of being told it. Its
+type is `ModelQuery<Post>`.
 
 ## Finding
 
@@ -50,12 +51,13 @@ await open.first!.update({ done: true }); // gone from `open`
 A written row is judged against the query in memory and put in its place, with
 the relations the query loads, without reading the list again. The query is
 read again when the row's fate depends on something the judge does not decide:
-`LIKE`, raw SQL, `whereHas`, a join, `distinct`, a group, raw ordering, a JSON
-or custom column, or values of different types. A query with a limit or offset
-is read again when a written row matches it, one with an offset also when a
-column it filters or sorts by changed on any row, and one with a `selectRaw`
-when a row is created or such a column changed. Declare `nocase()` on every
-`COLLATE NOCASE` column, since the judge compares as the declaration says.
+`LIKE`, raw SQL, `whereHas`, a `whereIn` given a query, a join, `distinct`, raw
+ordering, a JSON or custom column, or values of different types. A query with a
+limit or offset is read again when a written row matches it, one with an offset
+also when a column it filters or sorts by changed on any row, and one with a
+`selectRaw` when a row is created or such a column changed. Declare `nocase()`
+on every `COLLATE NOCASE` column, since the judge compares as the declaration
+says.
 
 Rows selected without their primary key are copies no write reaches, so such a
 query is read again after every write to its table.
@@ -97,8 +99,9 @@ query.whereKey(7);
 query.whereAttributes({ role: 'admin', active: true });
 ```
 
-Each has an `or` variant. Values are converted the way the column stores them,
-so a `Date` or a boolean works as expected. Passing `undefined` throws.
+Each but `whereKey` and `whereAttributes` has an `or` variant. Values are
+converted the way the column stores them, so a `Date` or a boolean works as
+expected. Passing `undefined` throws.
 
 ### Long lists
 
@@ -112,7 +115,8 @@ Up to 1,000 values bind one by one, as `IN (?, ?, …)`. A longer list binds as
 one JSON array, read back with `IN (SELECT +value FROM json_each(?))`. It stays
 one statement, so ordering, limits, counts, `update()`, `delete()`, `whereHas`
 and live queries need no splitting, and a key or indexed column is still looked
-up by its index. A null in the list means the same in both forms.
+up by its index. In both forms a null in a `whereIn` list matches the rows
+holding NULL, and one in a `whereNotIn` list leaves them out.
 
 A list holding bytes always binds one by one, since JSON has none, and SQLite
 takes at most 32,766 values in one statement; past that the statement is
@@ -172,7 +176,8 @@ User.query().whereHas('posts.comments');
 ```
 
 `orWhereHas` and `orWhereDoesntHave` exist too, and all four work inside a group
-([Groups](#groups)). Not supported for `morphTo`.
+([Groups](#groups)). Not supported for `morphTo`, nor for a relation of a model
+to itself, except a `belongsToMany`.
 
 ## Selecting, ordering, joins
 
@@ -207,7 +212,10 @@ await query.value('email');
 await query.paginate(2, 20); // { data, total }, pages start at 1
 ```
 
-Each has a live form that stays up to date:
+The first five ignore a limit and offset, and throw on a `distinct()` query. The
+`data` of a page is a live collection; its `total` is not.
+
+`count`, `sum`, `avg`, `min` and `max` have a live form that stays up to date:
 
 ```ts
 const open = await Task.query().where('done', false).liveCount();
@@ -282,5 +290,7 @@ await db.transaction(async tx => {
 	const posts = await Post.query().where('user_id', 1).get(tx);
 });
 ```
+
+A collection read with `tx` is a snapshot: it follows no write.
 
 See [Transactions](transactions.md).

@@ -21,6 +21,9 @@ my-app/
     src/migrations/mod.rs
 ```
 
+Run `bun install` in `7otion-tauri/orm/api` once: the library's imports resolve
+to its own packages before the preload gives it the app's.
+
 ## 1. The harness binary
 
 `orm/backend/harness` is a library as well as the library's own binary:
@@ -53,14 +56,14 @@ mod migrations;
 
 fn main() {
     harness::run(
-        harness::sqlite::Builder::new().migrations("library", migrations::all()),
+        harness::sqlite::Builder::new().migrations("app", migrations::app()),
         |app| app,
     );
 }
 ```
 
-`migrations::all()` stands for whatever the app passes to `.migrations(…)` in
-its own `main.rs`; the module is included by path, so the binary runs the app's
+`migrations::app()` is what the app passes to `.migrations(…)` in its own
+`lib.rs`; the module is included by path, so the binary runs the app's
 migrations as they are. The empty `[workspace]` keeps the binary out of the
 app's own workspace, so it has its own `Cargo.lock` and its own `target/`. The
 second argument can add to the mock app; a command of the app's whose module can
@@ -160,9 +163,7 @@ bun test --conditions browser
 
 `--conditions browser` is required: Svelte's server build runs no effect, so no
 store would load. `@7otion-tauri/orm` and the app's own aliases resolve through
-`tsconfig.json` `paths`, which Bun reads; a SvelteKit app has them in the
-generated `.svelte-kit/tsconfig.json` its `tsconfig.json` extends, from
-`kit.alias`:
+`paths` in `tsconfig.json`, which Bun reads:
 
 ```json
 "paths": {
@@ -173,7 +174,7 @@ generated `.svelte-kit/tsconfig.json` its `tsconfig.json` extends, from
 The kit is imported as source, so the app's type check reads it too. It is
 checked under `strict` with `strictPropertyInitialization`,
 `noUncheckedIndexedAccess`, `verbatimModuleSyntax` and `isolatedModules`
-(`tsconfig.kit.json`), which covers what a SvelteKit app sets.
+(`tsconfig.kit.json`).
 
 ## 4. Writing tests
 
@@ -196,14 +197,14 @@ import { describe, expect, test } from 'bun:test';
 import { Model } from '@7otion-tauri/orm';
 
 import { TestBed } from '../../../7otion-tauri/orm/api/test-kit/database';
-import { Item } from '$lib/models';
-import { ShelfStore } from '$lib/store';
+import { Item } from '../../src/lib/models';
+import { ShelfStore } from '../../src/lib/store';
 
 describe('the shelf', () => {
 	const bed = TestBed.use();
 
 	test('shows what is added', async () => {
-		Model.connect(bed.database({ migrations: 'library' }));
+		Model.connect(bed.database({ migrations: 'app' }));
 		const shelf = ShelfStore.get();
 
 		await Item.create({ name: 'pear' });
@@ -221,16 +222,21 @@ read only inside a test. Disconnect the models after a test
 (`await Model.disconnect()`) when the next one connects its own; a file the
 harness still holds open stays until the run ends.
 
+Stored values do carry over, and so does a `Store`, which lives for the whole
+run: call `storage.clear()` in `beforeEach` where a store keeps values.
+
 `bed.crate.direct(file)` is a connection of the test's own on a file the crate
-has open, to set up a schema or read what was stored past the models.
+has open, to set up a schema or read what was stored past the models. Its
+integers are `bigint`.
 `bed.crate.failNext(command, failure)` makes the next call of a command of the
 SQLite plugin (`run`, `begin`, `commit`, …) fail with `failure` without reaching
 SQLite. A failed `commit` or `rollback`, or a failure whose `transactionEnded`
 is true, rolls the transaction back as the crate would, so the next transaction
 begins at once.
 
-A store's loaded value that fails while nobody awaits it hands the error to
-`Unawaited.report` ([State](state.md)), which by default turns it into an
+A store's query, count or loaded value that fails hands the error to
+`Unawaited.report`, `settled()` awaited or not
+([State](state.md#when-a-load-fails)), which by default turns it into an
 unhandled rejection: Bun reports that as an error between tests and fails the
 run. A test that expects such a failure collects it instead:
 

@@ -34,7 +34,8 @@ t('greet', { name: 'Luna' });
 
 A table whose keys are all plural categories (`zero`, `one`, `two`, `few`,
 `many`, `other`) is one message. Its form is picked by `count` with the
-language's own rule; `other` is required.
+language's own rule; `other` is required. Without it the table is read as nested
+keys, `saves.one` and so on, and `saves` shows as the key.
 
 ```toml
 saves = { one = "{count} save", other = "{count} saves" }
@@ -73,12 +74,11 @@ runtime, an add-on, the app's own additions. It holds a table of messages per
 language, each read with `readMessages` from a file without `[language]`.
 Give the store the layers in order.
 
-Precedence goes by source first and language second. For a key, the last
-layer that has it in any language wins; from that layer, the current language
-is used when it has the key, else the fallback language. So a source that
-ships only the fallback language changes the text for every language until it
-is translated, and a source that ships only a translation reaches that
-language.
+Precedence goes by source first and language second. For a key, the last layer
+that has it in the current language or in English wins, and its current language
+goes before its English. A key it has only in a third language changes nothing.
+So a source that ships only English changes the text for every language until it
+is translated, and one that ships only a translation reaches that language.
 
 ```ts
 language.layers = [

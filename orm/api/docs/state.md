@@ -25,7 +25,7 @@ export class Library extends ConnectionStore {
 
 ```svelte
 <script lang="ts">
-	import { Library } from '$lib/stores/library.svelte';
+	import { Library } from '../stores/library.svelte';
 
 	const library = Library.get();
 </script>
@@ -110,8 +110,10 @@ A constraint on a relation to load is compared by the statement it built when
 the query was asked for, so one that reads state is asked again once that
 changes and the query is built again.
 
-A component can also own a query with `new Query(() => …)`; it ends with the
-component.
+A component can also own a query with `new Query(() => …)`, a count with
+`new Count(() => …)`, and another aggregate with
+`new Aggregate(() => …, query => query.liveSum('size'), 0)`, where the last
+argument shows until the first load. Each ends with the component.
 
 ### Counts and other aggregates
 
@@ -269,7 +271,9 @@ Values are replaced as a whole; mutating a stored array in place isn't saved.
 valid.
 
 Keys of a connection store are prefixed with the database's `namespace`, so
-each project keeps its own values. `Stored.erase('alpha.')` removes everything
+each project keeps its own values. A tab store's have the name given to its
+`TabScope` after that, so tabs given one name share what they keep. A `Store`'s
+have no prefix. `Stored.erase('alpha.')` removes everything
 under a prefix.
 
 ### Where values are kept
@@ -339,8 +343,9 @@ constructor() {
 | `ConnectionStore` | while the current database stays connected |
 | `TabStore`        | while its `TabScope` (one tab) is open     |
 
-Connecting another database or calling `Model.disconnect()` ends every
-connection store, and the next `get()` creates fresh ones for the new database.
+Connecting another database, calling `Model.disconnect()` or closing the database
+ends every connection store and every `TabScope`. The next `get()` creates a
+fresh connection store for the new database; a tab needs a new `TabScope`.
 
 When switching projects, key the project's pages on the open project, so they
 are recreated and pick up the new stores:

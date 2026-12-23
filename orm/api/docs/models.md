@@ -159,14 +159,14 @@ reads: () => [Asset.reading('file_id'), File.updating('size', 'duration')],
 | `Column.date(storage?)`     | `Date`       | see below   |
 | `Column.custom(codec)`      | your type    | your choice |
 
-| modifier        | effect                                                                                                                                                    |
-| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `nullable()`    | Allows `null`.                                                                                                                                            |
-| `primary()`     | Part of the primary key; several make a composite key.                                                                                                    |
-| `generated()`   | On the key, the database fills it on insert; on any other column, the database computes it, it is read back after every write, and it cannot be assigned. |
-| `emptyToNull()` | Stores `''` as `NULL`.                                                                                                                                    |
-| `nocase()`      | The column is `COLLATE NOCASE`.                                                                                                                           |
-| `oneOf(values)` | Takes only `values`, and is typed by them.                                                                                                                |
+| modifier        | effect                                                                                                                                                                                     |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `nullable()`    | Allows `null`.                                                                                                                                                                             |
+| `primary()`     | Part of the primary key; several make a composite key.                                                                                                                                     |
+| `generated()`   | On the key, the database fills it on insert; on any other column, the database computes it, it is read back after every write, and it cannot be assigned; `fill()` and `create()` skip it. |
+| `emptyToNull()` | Stores `''` as `NULL`.                                                                                                                                                                     |
+| `nocase()`      | The column is `COLLATE NOCASE`.                                                                                                                                                            |
+| `oneOf(values)` | Takes only `values`, and is typed by them.                                                                                                                                                 |
 
 Conversions apply everywhere, including values passed to `where()`.
 
@@ -199,8 +199,9 @@ JSON are compared by what they hold. Values given to `where()` are not checked.
 | `unix`     | seconds                              |
 | `unix_ms`  | milliseconds                         |
 
-A date column also accepts a number: milliseconds for `unix_ms`, seconds for
-everything else. `unix` drops milliseconds.
+`create()`, `fill()` and `update()` also take a number for a date column:
+milliseconds for `unix_ms`, seconds for everything else. The draft and `where()`
+take a `Date`. `unix` drops milliseconds.
 
 ### Custom codecs
 
@@ -229,7 +230,8 @@ class Product extends Model<typeof Product.schema> {
 await Product.query().where('price', new Money(250)).get();
 ```
 
-A codec may also define `clone(value)` and `equals(a, b)`. `encode` must return
+A codec may also define `clone(value)`, `equals(a, b)`, and `accept(value)`,
+which turns what is assigned into the column's value. `encode` must return
 `null`, a boolean, a finite number, a string or a `Uint8Array`.
 
 ## Composite keys

@@ -1,7 +1,7 @@
 # Starting an app
 
-From an empty Tauri 2 + SvelteKit app to a model on screen. The paths below
-assume the app sits next to this repository:
+From an empty Tauri 2 app with Svelte and Vite to a model on screen. The paths
+below assume the app sits next to this repository:
 
 ```
 7otion-tauri/        this repository
@@ -14,8 +14,7 @@ my-app/
 
 - Rust 1.88+
 - Tauri 2.11+ and `@tauri-apps/api` 2
-- Svelte 5.57+
-- SvelteKit 2 with `@sveltejs/adapter-static`
+- Svelte 5.57+ and Vite, with `@sveltejs/vite-plugin-svelte`
 
 ## Install
 
@@ -24,54 +23,48 @@ source.
 
 ```bash
 bun add @tauri-apps/api
-bun add -d svelte @sveltejs/kit @sveltejs/adapter-static @sveltejs/vite-plugin-svelte
+bun add -d svelte vite @sveltejs/vite-plugin-svelte
+bun install --cwd ../7otion-tauri/orm/api
 ```
+
+The last line installs the library's own packages, which its source resolves to
+outside Vite: in the type check and in tests.
 
 ```ts
 // vite.config.ts
-import adapter from '@sveltejs/adapter-static';
-import { sveltekit } from '@sveltejs/kit/vite';
+import { fileURLToPath } from 'node:url';
+
+import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { defineConfig } from 'vite';
 
+const orm = fileURLToPath(
+	new URL('../7otion-tauri/orm/api/src', import.meta.url),
+);
+
 export default defineConfig({
-	plugins: [
-		sveltekit({
-			compilerOptions: {
-				runes: ({ filename }) =>
-					filename.split(/[/\\]/).includes('node_modules')
-						? undefined
-						: true,
-			},
-			adapter: adapter({ fallback: 'index.html' }),
-			alias: {
-				'@7otion-tauri/orm': '../7otion-tauri/orm/api/src/index.ts',
-			},
-		}),
-	],
+	plugins: [svelte()],
 	resolve: {
+		alias: { '@7otion-tauri/orm': `${orm}/index.ts` },
 		dedupe: ['svelte', '@tauri-apps/api'],
 	},
 	server: {
-		fs: {
-			allow: ['../7otion-tauri/orm/api/src'],
-		},
+		fs: { allow: ['.', orm] },
 	},
 });
 ```
 
-- Put `alias` in SvelteKit's options, not `resolve.alias`, so TypeScript and
-  `svelte-check` pick it up too.
+```json
+// tsconfig.json, under compilerOptions
+"paths": {
+	"@7otion-tauri/orm": ["../7otion-tauri/orm/api/src/index.ts"]
+}
+```
+
+- `paths` is the alias again, for TypeScript, `svelte-check` and `bun test`.
 - `resolve.dedupe` matters: with two copies of Svelte, nothing on screen
   updates after a write.
 
-Turn off server rendering, since the library needs the webview:
-
-```ts
-// src/routes/+layout.ts
-export const ssr = false;
-```
-
-And add the crate:
+Add the crate:
 
 ```toml
 # src-tauri/Cargo.toml
@@ -178,13 +171,15 @@ export class Note extends Model<typeof Note.schema> {
 
 ## Connecting
 
-Connect before any page asks for a store, for example in the root layout:
+Connect before any component asks for a store, so before the app is mounted:
 
 ```ts
-// src/routes/+layout.ts
+// src/main.ts
 import { Database, Model } from '@7otion-tauri/orm';
+import { mount } from 'svelte';
 
-export const ssr = false;
+import App from './App.svelte';
+import './lib/models/note';
 
 Model.connect(
 	new Database({
@@ -193,7 +188,12 @@ Model.connect(
 		loggerEnabled: import.meta.env.DEV,
 	}),
 );
+
+mount(App, { target: document.getElementById('app')! });
 ```
+
+Import every model here: the first statement checks each foreign key of the file
+against the models it knows ([Relationships](relationships.md)).
 
 The file opens on the first query, so a failing migration shows up there.
 
@@ -206,7 +206,7 @@ For an app with one database file per project, see
 ```ts
 // src/lib/store/notes.svelte.ts
 import { ConnectionStore } from '@7otion-tauri/orm';
-import { Note } from '$lib/models/note';
+import { Note } from '../models/note';
 
 export class Notes extends ConnectionStore {
 	readonly all = this.query(() => Note.query().orderBy('created_at', 'desc'));
@@ -218,8 +218,9 @@ export class Notes extends ConnectionStore {
 ```
 
 ```svelte
+<!-- src/App.svelte -->
 <script lang="ts">
-	import { Notes } from '$lib/store/notes.svelte';
+	import { Notes } from './lib/store/notes.svelte';
 
 	const notes = Notes.get();
 </script>
@@ -237,13 +238,21 @@ The list updates by itself when a note is created, edited or deleted.
 If Rust code needs the same file, load it from Rust first (in `setup`, or in
 the command that opens a project) and keep the handle in managed state. The
 JavaScript `Database` then attaches to the same connections, as long as it
-names the same migration set.
+names the same migration set and gives no other options than Rust did.
+
+```toml
+# src-tauri/Cargo.toml
+sqlx = { version = "0.8", default-features = false, features = ["sqlite", "runtime-tokio"] }
+```
 
 ```rust
+use tauri_plugin_7otion_sqlite::SqliteExt;
+
 let database = app.sqlite().load("app.sqlite", Some("app"), None).await?;
 let mut connection = database.lock().await?;
 sqlx::query("DELETE FROM sessions").execute(&mut *connection).await?;
 ```
 
-`lock()` holds the writer, so keep it short. See
+`lock()` holds the writer, so keep it short. A write from Rust updates nothing on
+screen; what it changed shows on the next read. See
 [the crate's README](../../backend/README.md#using-it-from-rust).

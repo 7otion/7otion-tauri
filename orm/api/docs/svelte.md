@@ -5,7 +5,7 @@ Models, drafts and collections are reactive. Read them in markup, `$derived` or
 
 ```svelte
 <script lang="ts">
-	import type { Character } from '$lib/models';
+	import type { Character } from '../models';
 
 	let { character }: { character: Character } = $props();
 </script>
@@ -29,8 +29,10 @@ reads of columns never written, which show the same value.
 | `model.isDirty`   | the draft or the row changes                 |
 | `collection.rows` | a row joins, leaves or moves                 |
 
-Models and values are handed out as they are, not wrapped in proxies, so `===`,
-`structuredClone` and `invoke` work on them. Keep a model in `$state.raw`:
+Models and their values are handed out as they are, not wrapped in proxies, so
+`===` and `invoke` work on them. JSON read from a draft is the exception: it is a
+proxy, so an edit inside it is seen. `draft.toObject()` gives plain copies. Keep
+a model in `$state.raw`:
 
 ```ts
 selected = $state.raw<Character | null>(null);

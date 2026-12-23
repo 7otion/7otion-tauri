@@ -44,8 +44,15 @@ so models can refer to each other.
 `hasOne`, `hasMany`, `belongsTo` and `morphMany` accept composite keys as
 arrays.
 
-If the pivot table has its own model, pass it as `pivot: () => UserRole`. Then
-loaded lists also update when pivot rows are created or deleted.
+A pivot table with foreign keys needs a model of its own, whose `belongsTo`s say
+`onDelete`. Pass it as `pivot: () => UserRole`; loaded lists then follow the
+pivot rows written through it, which is how rows are linked and unlinked:
+
+```ts
+await UserRole.create({ user_id: user.id, role_id: role.id });
+```
+
+A `morphTo` names the model of each type:
 
 ```ts
 class Note extends Model<typeof Note.schema> {
@@ -73,7 +80,8 @@ const users = await User.query()
 ```
 
 One query per relation, however many parents. A constraint callback must return
-the query it builds.
+the query it builds. A `limit()` in it counts the rows of all the parents
+together, not of each.
 
 ## Lazy loading
 
@@ -121,8 +129,9 @@ post: this.belongsTo(() => Post, { foreignKey: 'post_id', onDelete: 'cascade' })
 | `restrict` | a reason to refuse the delete              |
 
 `morphTo` takes it too. Every foreign key needs one: the first statement after
-`Model.connect` fails, naming each that has none. The parent's `delete:before`
-runs first and still sees its children.
+`Model.connect` fails, naming each that has none, and so does every one after
+it. A model counts once its file is imported, so import them all where you
+connect. The parent's `delete:before` runs first and still sees its children.
 
 ## Loaded relations stay up to date
 

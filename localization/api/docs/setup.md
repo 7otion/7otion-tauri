@@ -36,6 +36,11 @@ to start from. Leave it out when the app offers no template.
 
 ```ts
 // vite.config.ts
+import { fileURLToPath } from 'node:url';
+
+import { svelte } from '@sveltejs/vite-plugin-svelte';
+import { defineConfig } from 'vite';
+
 import { localization } from '../7otion-tauri/localization/api/src/vite.ts';
 
 export default defineConfig({
@@ -58,6 +63,9 @@ export default defineConfig({
 	},
 });
 ```
+
+TypeScript does not read `resolve.alias`: repeat it under `paths` in
+`tsconfig.json`.
 
 The plugin turns every `.toml` import into data at build time. With `keys`, it
 writes the `MessageKey` type from the English file when the build starts and

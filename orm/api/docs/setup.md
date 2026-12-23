@@ -27,7 +27,8 @@ models' `onDelete` rules first ([Relationships](relationships.md)).
 Files open in WAL mode with foreign keys on. Prefer passing an encryption key
 from Rust; one passed from JavaScript crosses IPC, and a warning is logged.
 
-All models share the one connected database.
+All models share the one connected database. `Model.database` is it, and a
+connection or tab store has it as `this.database`.
 
 ### Switching files
 
@@ -112,15 +113,15 @@ are read again.
 
 Every error extends `OrmError`.
 
-| class                | when                                                                   |
-| -------------------- | ---------------------------------------------------------------------- |
-| `DatabaseError`      | SQLite or the plugin rejected a statement. Has `code` and `statement`. |
-| `QueryError`         | A query could not be built, e.g. an unknown operator.                  |
-| `TransactionError`   | A transaction handle was misused.                                      |
-| `ModelNotFoundError` | `findOrFail` and `firstOrFail`.                                        |
-| `AfterCommitError`   | The write committed, but a `:committed` handler threw.                 |
-| `StoreError`         | A store was misused, e.g. created with `new`.                          |
+| class                | when                                                                                          |
+| -------------------- | --------------------------------------------------------------------------------------------- |
+| `DatabaseError`      | SQLite or the plugin rejected a statement. Has `code` and `statement`.                        |
+| `QueryError`         | A query could not be built, e.g. an unknown operator.                                         |
+| `TransactionError`   | A transaction handle was misused.                                                             |
+| `ModelNotFoundError` | `findOrFail` and `firstOrFail`.                                                               |
+| `AfterCommitError`   | The write committed, but a `:committed` handler, or a live value read again after it, failed. |
+| `StoreError`         | A store was misused, e.g. created with `new`.                                                 |
 
 `DatabaseError.code` is one of `unique`, `foreign_key`, `not_null`, `check`,
-`busy`, `read_only`, `value`, `misuse`, `protocol`, `unknown`. Error messages
-never include params.
+`busy`, `read_only`, `value`, `misuse`, `protocol`, `unknown`. Its message never
+includes params.

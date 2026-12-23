@@ -67,6 +67,8 @@ on it work unchanged.
 
 - Channels.
 - Binary request bodies. Arguments travel as JSON.
+- `isTauri()`, which is false, and what a plugin's init script puts on `window`.
+- A command's raw bytes arrive as a `Uint8Array`, not an `ArrayBuffer`.
 
 ## License
 

@@ -32,14 +32,17 @@ connections, in WAL mode.
 Relative paths resolve against the app data directory. Loading the same file
 twice shares its connections. Handles left open by a reloaded page or a closed
 window are closed and their transactions rolled back. Closing the last one waits
-up to a second for the reads under way, then moves the `-wal` file's contents into the file, so
-it can be copied or replaced. A handle belongs to the webview that
-loaded it, or to the client named in an `x-7otion-client` header, which the
+up to a second for the reads under way, then moves the `-wal` file's contents
+into the file, so it can be copied or replaced. A handle belongs to the webview
+that loaded it, or to the client named in an `x-7otion-client` header, which the
 IPC plugin sets for each browser connection; a client's handles are released
 when the event `7otion-ipc://client-closed` names it.
 
 Default pragmas: `journal_mode = WAL`, `foreign_keys = ON`,
-`synchronous = NORMAL`, `temp_store = MEMORY`, `busy_timeout = 5000`.
+`synchronous = NORMAL`, `temp_store = MEMORY`, `busy_timeout = 5000`. `load`
+takes a `DatabaseConfig` that changes them with `pragma(name, value)`, the wait
+for the writer with `writer_wait(duration)`, and the number of readers, 4, with
+`readers(count)`. An open file refuses a load with another config.
 
 ## Values and errors
 
@@ -59,14 +62,99 @@ sqlx::query("DELETE FROM sessions").execute(&mut *writer).await?;
 ```
 
 `lock()` takes the writer, so JavaScript writes wait until the guard is dropped.
-Keep it short.
+Keep it short. The app needs sqlx itself for it, in the plugin's version:
+
+```toml
+sqlx = { version = "0.8", default-features = false, features = ["sqlite", "runtime-tokio"] }
+```
+
+JavaScript is not told of a write from Rust: its models and live queries show it
+at their next read.
 
 `db.back_up("copy.sqlite").await?` writes the database as it stands to a new
 file through SQLite's `VACUUM INTO`, on a reader, so writes go on meanwhile. A
 relative path here is relative to the process's working directory.
 
 If Rust opens a file that JavaScript also uses, pass the same migration set name
-on both sides. Call `app.sqlite().release(db.id())` when Rust is done with it.
+on both sides. Call `app.sqlite().release(db.id())` when Rust is done with it:
+Rust holds a file once however often it loads it, so one `release` lets go.
+`close(db.id())` closes it outright, ending JavaScript's handles too.
+
+### Models
+
+A typed row for Rust, for the tables the migrations made. It has no relations,
+events or drafts; those are the JavaScript side's.
+
+```rust
+use tauri_plugin_7otion_sqlite::model::{Json, UnixMs};
+use tauri_plugin_7otion_sqlite::{Database, Result, model, text_enum, values};
+
+text_enum! {
+    #[derive(Clone, Copy, Debug)]
+    pub enum SaveKind {
+        Manual = "manual",
+        Auto = "auto",
+    }
+}
+
+model! {
+    #[derive(Clone, Debug)]
+    pub Save in "saves" {
+        id: i64 = primary,
+        slot: Option<i64>,
+        kind: SaveKind,
+        tags: Json<Vec<String>>,
+        created_at: UnixMs,
+        updated_at: UnixMs,
+    }
+}
+
+pub async fn autosave(db: &Database, tags: Vec<String>) -> Result<Save> {
+    let tx = db.transaction().await?;
+    let save = Save::create(
+        &tx,
+        values! { kind: SaveKind::Auto, tags: Json(tags) },
+    )
+    .await?;
+    let old = Save::query()
+        .where_eq("kind", SaveKind::Auto)
+        .order_by_desc("id")
+        .offset(10)
+        .all(&tx)
+        .await?;
+    Save::delete_many(&tx, &old).await?;
+    tx.commit().await?;
+    Ok(save)
+}
+```
+
+Fields are `i64`, `i32`, `f64`, `bool`, `String`, `Vec<u8>`, `Option<T>`,
+`Json<T>`, `UnixMs`, a `text_enum!`, or a type that implements `Field`. A column
+named by a keyword is written `r#ref`.
+
+| call                                                | does                                         |
+| --------------------------------------------------- | -------------------------------------------- |
+| `Save::find(db, id)`                                | the row, or `None`                           |
+| `Save::create(db, values)`, `create_many(db, rows)` | inserts, and answers the rows as stored      |
+| `Save::update_or_create(db, find, set)`             | one transaction for the lookup and the write |
+| `save.update(db, values)`                           | answers the new row; `RowGone` without one   |
+| `save.delete(db)`, `Save::delete_many(db, &saves)`  | deletes                                      |
+| `Save::query()` … `.all(db)`, `.first(db)`          | the rows every condition matches             |
+| … `.count(db)`                                      | all that match, whatever the limit or offset |
+| … `.delete(db)`                                     | refused with a limit or an offset            |
+
+Conditions are `where_eq`, `where_ne`, `where_lt`, `where_gt`, `where_in`,
+`where_null` and `where_not_null`; `where_eq` with `None` asks `IS NULL`.
+
+`db` is the `&Database`, where a read takes a reader and a write the writer, or
+`&tx`. A transaction holds the writer until `commit` or `rollback`, and dropping
+it rolls back. While it is open, a write through the database waits for it and
+fails as `busy`.
+
+- `created_at` and `updated_at`, when the model has them, are filled in
+  milliseconds: declare them `DateStorage::UnixMs`, or pass the value.
+- Deleting a row that others reference fails: `onDelete` is JavaScript's.
+- An integer beyond 2^53 is stored, but JavaScript cannot read it.
 
 ## Migrations
 
@@ -146,8 +234,8 @@ schema.create("jobs", |table| {
 
 SQLite gives the id of a deleted row to the next new one when it was the
 highest. `never_reused()` makes the key `AUTOINCREMENT`, so an id that is kept
-outside the database never comes to mean another row. The schema check does
-not look for it.
+outside the database never comes to mean another row. It is set when the table is
+created. The schema check does not look for it.
 
 ### Text whatever its case
 
@@ -160,8 +248,8 @@ schema.create("files", |table| {
 
 `nocase()` makes the column `COLLATE NOCASE`: `=`, `IN`, sorting, its indexes
 and its uniqueness take `A` and `a` as one, for A-Z only. Its model marks the
-column [`nocase()`](../api/docs/models.md#columns) too. The schema check does
-not compare collations.
+column [`nocase()`](../api/docs/models.md#columns) too. It is set when the column
+is added; `change` cannot give it. The schema check does not compare collations.
 
 ### Generated columns
 
@@ -221,13 +309,18 @@ use tauri_plugin_7otion_sqlite::{DatabaseConfig, SqliteExt};
 app.sqlite().load("app.sqlite", None, Some(DatabaseConfig::new().key(key))).await?;
 ```
 
+Load it before JavaScript's first statement. `new Database({ path })` then shares
+the connections and needs no `key`.
+
 `key` takes a passphrase, or a raw key of 256 bits as `x'<64 hexadecimal
 digits>'`, which SQLCipher does not stretch. It is held as a `Key`, wiped from
 memory when the database's last `Arc` drops, and handed to SQLCipher itself, not
 as a `PRAGMA`, whose text would leave copies.
 
 A wrong key, a damaged first page and a file that is no database are one error,
-SQLite's code 26. sqlx logs none of an encrypted database's statements.
+SQLite's code 26. sqlx logs none of an encrypted database's statements; the
+plugin's own `tracing` events at the debug level carry their text, without the
+params.
 
 An OpenSSL built as a static library needs `user32` and `advapi32` on Windows,
 which the crate links.

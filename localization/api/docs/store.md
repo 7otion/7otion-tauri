@@ -37,9 +37,9 @@ the words around it. The `Message` component does that in markup:
 ## Changing language
 
 `choose(id)` keeps the choice; the store loads the pack and every text follows.
-The page's `lang` follows too. Until the pack has loaded, English is shown. A
-later choice wins over one still loading, and only the latest choice reports a
-failure.
+The page's `lang` follows too. Until the pack has loaded, the language shown
+before stays; at the start that is English. A later choice wins over one still
+loading, and only the latest choice reports a failure.
 
 A choice that fails to load shows English and calls `onLoadError`, which the
 app may override to tell the user. The error is a `LanguageError` with reason

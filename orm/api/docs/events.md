@@ -29,7 +29,8 @@ What happens to the rows pointing at a deleted model is declared with
 `onDelete` on their relation, not written in a handler: see
 [Relationships](relationships.md).
 
-Handlers can also be set at runtime. Passing `null` removes it:
+Handlers can also be set at runtime, in place of the declared one. Passing
+`null` removes it, and the declared one runs again:
 
 ```ts
 File.registerEvent('delete:committed', written => removeFiles(written));

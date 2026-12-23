@@ -76,13 +76,15 @@ const user = await User.find(id);
 ## Rollbacks
 
 When a transaction or savepoint rolls back, models written inside it are
-restored: created models become new again, updates are pending again, and
-deleted models exist again.
+restored: created models become new again, saved edits are pending again, and
+deleted models exist again. What `update()` wrote is undone, and not kept as an
+edit.
 
 ## Things that fail
 
-- Running two pieces of work on one handle at the same time throws a
-  `TransactionError`.
+- Two pieces of work on one handle must not run at the same time. Overlapping
+  savepoints throw a `TransactionError`; a write made beside a savepoint that
+  rolls back is undone with it.
 - If SQLite aborts the transaction itself (full disk, I/O error), the rest of it
   is refused and the models are restored.
 - Reloading the page or closing the `Database` rolls back open transactions.

@@ -15,8 +15,8 @@ extends.
   picks its form by `count` with the language's own rule, and a selection picks
   its form by any value it names, such as the player's sex.
 - **Layers.** Texts from another source laid over the base, in whatever
-  languages it has. The last source that has a key wins, in the current
-  language when it has it, else the fallback. Layers are merged into one
+  languages it has. The last source that has a key in the current language or
+  in English wins, the current language first. Layers are merged into one
   table when they change, so a lookup stays one hit however many there are.
 - **Fast on large screens.** A message is compiled on first use and kept; a text
   with nothing to fill is a constant. The whole language is one signal, so a

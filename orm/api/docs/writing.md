@@ -31,6 +31,7 @@ await User.create(input);
 ```
 
 `fill()` only sets declared columns, and respects `fillable` and `guarded`.
+`update()` respects neither.
 
 ## Find or create
 

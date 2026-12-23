@@ -12,6 +12,8 @@ Not published. Use it from source:
 
 ```ts
 // vite.config.ts
+import { defineConfig } from 'vite';
+
 import { ipc } from '../7otion-tauri/ipc/shim/src/vite';
 
 export default defineConfig({
@@ -20,7 +22,8 @@ export default defineConfig({
 ```
 
 `ipc({ port })` names the port when the Rust side does not use the default,
-which is the Vite port plus two.
+which is the Vite port plus two. The shim is put into the app's `index.html`, so
+under a framework that writes its own HTML nothing is installed.
 
 Then run `tauri dev` with the Rust plugin enabled and open the Vite URL in a
 browser.
