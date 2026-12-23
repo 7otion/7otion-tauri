@@ -489,16 +489,18 @@ export class ModelQuery<M extends Model, R = any>
 		// Added to the selection, which an ORDER BY or HAVING may name, rather than replacing it,
 		// unless the selection computes a value under that name, which is then the one asked for.
 		const { builder } = this;
+		const computed = builder.computed(column);
 		const rows = await this.run(
 			!builder.hasSelection
 				? builder.select(this.ofThisTable(column))
-				: builder.computes(column)
+				: computed !== null
 					? builder
 					: this.including([column]).builder,
 			tx,
 		);
+		const type = this.table.column(column);
 		return rows.map(
-			row => this.table.decode(row)[column] as ColumnsOf<M>[K],
+			row => type.decode(row[computed ?? column]) as ColumnsOf<M>[K],
 		);
 	}
 
