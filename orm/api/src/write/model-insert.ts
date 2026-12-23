@@ -152,7 +152,6 @@ export class ModelInsert<M extends Model> {
 			),
 			tx,
 		);
-		lifecycle.answered();
 
 		if (
 			!this.ignoring &&
@@ -170,13 +169,12 @@ export class ModelInsert<M extends Model> {
 		return models.flatMap((model, index) => {
 			if (this.ignoring && !returned[index]) return [];
 			const supplied = this.supplied(unsent, returned[index]);
-			const before = model.$attributes.shownSnapshot();
 			model.$attributes.written(sent[index]!, supplied, tx);
 			model.$exists = true;
 			// Inserted, the model is its row's instance.
 			const giveBack = IdentityMap.holding(model).take(model);
 			tx?.onRollback(giveBack);
-			model.$edited(model.$attributes.shownChangedSince(before));
+			model.$repin();
 			// What the database filled in, a generated id above all, is written too.
 			return {
 				model,

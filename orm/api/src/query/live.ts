@@ -1,7 +1,10 @@
+import { tick } from 'svelte';
+
 import type { Database } from '../database/database';
 import type { Changes } from '../model/types';
 import type { Model } from '../model/model';
 import { Unawaited } from '../errors';
+import { Notices } from '../reactivity/notices';
 import type { Table } from '../schema/table';
 import { decides, viewDeciders } from './reads';
 
@@ -93,6 +96,23 @@ export class LiveRegistry {
 		const mine = Promise.all([this.last, ...this.reads]).then(work);
 		this.last = LiveRegistry.over(mine);
 		return mine;
+	}
+
+	/**
+	 * Runs `work`, which puts what one commit changed right, in a turn, and shows all of it at
+	 * once when it is done. What reads it has run again before this resolves.
+	 */
+	async commit<T>(work: () => Promise<T>): Promise<T> {
+		const done = await this.turn(async () => {
+			Notices.hold();
+			try {
+				return await work();
+			} finally {
+				Notices.release();
+			}
+		});
+		await tick();
+		return done;
 	}
 
 	/**

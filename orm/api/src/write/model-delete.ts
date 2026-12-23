@@ -135,7 +135,6 @@ export class ModelDelete<M extends Model> {
 		try {
 			lifecycle.sending(mine);
 			const removed = await this.send(mine, lifecycle.tx);
-			lifecycle.answered();
 			for (const model of models) {
 				if (!mine.includes(model)) model.$exists = false;
 			}
@@ -143,14 +142,13 @@ export class ModelDelete<M extends Model> {
 			// Its pending edits go with it: nothing is left to save them on.
 			for (const model of mine) {
 				model.$exists = false;
-				const before = model.$attributes.shownSnapshot();
 				model.$attributes.discard();
 				const giveBack = IdentityMap.holding(model).leave(
 					model,
 					model.$attributes.persistedKeySignature(),
 				);
 				lifecycle.tx?.onRollback(giveBack);
-				model.$edited(model.$attributes.shownChangedSince(before));
+				model.$repin();
 			}
 			// A row found already gone is in no commit to tell of it.
 			for (const model of mine) {

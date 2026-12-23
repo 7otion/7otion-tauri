@@ -88,7 +88,9 @@ export class LoadedRelations {
 			? this.standingOf(before.value)
 			: undefined;
 		if (standing && followed && !tx) {
-			standing.renew(followed, value as Model[]);
+			this.model.$signals.relate(() =>
+				standing.renew(followed, value as Model[]),
+			);
 			if (before.value === standing) return;
 			LoadedRelations.release(before);
 			this.related.set(name, standing);

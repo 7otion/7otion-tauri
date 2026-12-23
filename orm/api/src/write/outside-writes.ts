@@ -1,5 +1,3 @@
-import { tick } from 'svelte';
-
 import { Clock } from '../database/clock';
 import type { Database } from '../database/database';
 import { decodeWire, type WireWritten } from '../history/wire';
@@ -10,7 +8,6 @@ import { Model } from '../model/model';
 import type { ModelClass } from '../model/types';
 import { Hydrator } from '../query/hydrator';
 import { LiveRegistry, type Entry } from '../query/live';
-import { Notices } from '../reactivity/notices';
 import { DeleteRules } from '../relations/delete-rules';
 import { Chunks } from '../sql/chunks';
 import type { Row } from '../database/statement';
@@ -45,18 +42,10 @@ export class OutsideWrites {
 		stand: () => void,
 		isAsked: boolean,
 	): Promise<{ moved: MovedRow[]; failures: AfterCommitFailure[] }> {
-		const shown = await this.registry.turn(async () => {
-			Notices.hold();
-			try {
-				stand();
-				return await this.settle(rows, isAsked);
-			} finally {
-				Notices.release();
-			}
+		return this.registry.commit(() => {
+			stand();
+			return this.settle(rows, isAsked);
 		});
-		// What reads the models has run again before the caller goes on.
-		await tick();
-		return shown;
 	}
 
 	private async settle(
@@ -289,6 +278,7 @@ export class OutsideWrites {
 		if (model) {
 			this.map.retire(model);
 			model.$signals.gone(modelClass.table.columns.keys());
+			model.$signals.dropped();
 		} else {
 			model = new modelClass() as Model;
 			model.$attributes.accept(

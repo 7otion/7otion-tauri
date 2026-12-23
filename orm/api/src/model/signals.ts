@@ -1,3 +1,4 @@
+import { Notices } from '../reactivity/notices';
 import { Signal } from '../reactivity/signal.svelte';
 
 const edit = (column: string): string => `$edit:${column}`;
@@ -8,6 +9,10 @@ export class ModelSignals {
 	private readonly edits = new Signal();
 	private readonly unwritten = new Signal();
 	private written: Map<string, Signal> | null = null;
+	/** The writes without a transaction that landed and are not settled. */
+	private unsettled = 0;
+	/** What the relations loaded again for those writes have to tell. */
+	private kept: (() => void)[] = [];
 
 	committed(columns: readonly string[]): void {
 		this.bump(columns);
@@ -20,18 +25,41 @@ export class ModelSignals {
 		this.exists.bump();
 	}
 
-	created(): void {
+	/** The row is gone, and its edits with it. */
+	dropped(): void {
+		this.edits.bump();
+	}
+
+	created(columns: Iterable<string> = []): void {
+		this.bumpAll(columns);
 		this.row.bump();
 		this.exists.bump();
 	}
 
+	/** An edit of the app's own, which waits for no commit. */
 	edited(columns: readonly string[]): void {
-		this.bump(columns.map(edit));
-		this.edits.bump();
+		for (const signal of this.of(columns.map(edit))) signal.tell();
+		this.edits.tell();
 	}
 
 	pointed(name: string): void {
-		this.bump([name]);
+		this.relate(() => this.bump([name]));
+	}
+
+	/** Runs `work`, which changes what a relation holds; it is told with the write that landed, if one waits to be settled. */
+	relate(work: () => void): void {
+		if (this.unsettled > 0) Notices.during(this.kept, work);
+		else work();
+	}
+
+	/** A write without a transaction landed: what its relations change is kept until `settled`. */
+	landed(): void {
+		this.unsettled++;
+	}
+
+	settled(): void {
+		this.unsettled--;
+		for (const notice of this.kept.splice(0)) Notices.send(notice);
 	}
 
 	readRow(): void {
@@ -64,7 +92,13 @@ export class ModelSignals {
 	}
 
 	private bump(keys: readonly string[]): void {
-		const written = (this.written ??= new Map());
+		for (const signal of this.of(keys)) signal.bump();
+	}
+
+	/** What the readers of `keys` depend on; those of a key written for the first time read `unwritten`. */
+	private of(keys: readonly string[]): Signal[] {
+		const written = (this.written ??= new Map<string, Signal>());
+		const signals: Signal[] = [];
 		let first = false;
 		for (const key of keys) {
 			let signal = written.get(key);
@@ -73,9 +107,10 @@ export class ModelSignals {
 				written.set(key, signal);
 				first = true;
 			}
-			signal.bump();
+			signals.push(signal);
 		}
-		if (first) this.unwritten.bump();
+		if (first) signals.push(this.unwritten);
+		return signals;
 	}
 
 	private bumpAll(keys: Iterable<string>): void {

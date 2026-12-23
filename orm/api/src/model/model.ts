@@ -495,7 +495,7 @@ abstract class BaseModel {
 		this.$edited(this.$attributes.shownChangedSince(before));
 	}
 
-	/** @internal Pins while dirty, and tells the columns the draft now shows differently. */
+	/** @internal Pins while dirty, and tells at once the columns the draft now shows differently. What a write saved or dropped is told with its commit. */
 	$edited(columns: readonly string[]): void {
 		this.$repin();
 		if (columns.length > 0) this.$signals.edited(columns);

@@ -1,5 +1,6 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
 
+import { Held } from '../harness/held';
 import { Post, User } from '../harness/models';
 import { OrmBed } from '../harness/orm';
 import { rejection } from '../../test-kit/rejection';
@@ -7,6 +8,12 @@ import { Watch } from '../../test-kit/watch.svelte';
 
 describe('what a commit tells Svelte', () => {
 	const orm = OrmBed.use();
+	let held: Held | null = null;
+	afterEach(() => {
+		held?.release();
+		held?.restore();
+		held = null;
+	});
 
 	test('a write without a transaction tells what reads its row once it is done', async () => {
 		await orm.open();
@@ -94,6 +101,74 @@ describe('what a commit tells Svelte', () => {
 		});
 
 		expect(age.seen).toEqual([null, 5]);
+	});
+
+	test('a commit is shown once it is put right, whatever other commits wait', async () => {
+		await orm.open();
+		const users = await User.query().where('name', 'LIKE', '%n%').get();
+		const posts = await Post.query().where('title', 'LIKE', '%l%').get();
+		const names = new Watch(() => users.pluck('name').join());
+		const usersRead = new Held(orm.crate, sql =>
+			sql.startsWith('SELECT * FROM `users`'),
+		);
+		held = new Held(orm.crate, sql =>
+			sql.startsWith('SELECT * FROM `posts`'),
+		);
+
+		const creatingAnn = User.create({ name: 'Ann' });
+		await usersRead.reached(1);
+		const postLanded = held.answered(sql => sql.startsWith('INSERT'));
+		const creatingPost = Post.create({ title: 'Hello' });
+		await postLanded;
+		usersRead.release();
+		await creatingAnn;
+		await held.reached(1);
+
+		expect(names.last).toBe('Ann');
+
+		held.release();
+		await creatingPost;
+		expect(posts.length).toBe(1);
+	});
+
+	test('an edit on a draft is shown at once while a commit is being put right', async () => {
+		await orm.open();
+		const ann = await User.create({ name: 'Ann' });
+		const posts = await Post.query().where('title', 'LIKE', '%l%').get();
+		const shown = new Watch(() => `${ann.draft().name} ${ann.isDirty}`);
+		held = new Held(orm.crate, sql =>
+			sql.startsWith('SELECT * FROM `posts`'),
+		);
+
+		const creating = Post.create({ title: 'Hello' });
+		await held.reached(1);
+		ann.draft().name = 'Annie';
+
+		expect(shown.last).toBe('Annie true');
+
+		held.release();
+		await creating;
+		expect(posts.length).toBe(1);
+	});
+
+	test('a loaded relation is shown with the write that moved it while other commits overlap', async () => {
+		await orm.open();
+		const ann = await User.create({ name: 'Ann' });
+		const bob = await User.create({ name: 'Bob' });
+		const post = await Post.create({ user_id: ann.id, title: 'Hi' });
+		await post.load('author');
+		await bob.load('posts');
+		const shown = new Watch(
+			() => `${post.user_id} ${post.author?.name} ${bob.posts.length}`,
+		);
+
+		await Promise.all([
+			...['Cy', 'Dan', 'Eve'].map(name => User.create({ name })),
+			post.update({ user_id: bob.id }),
+			...['Fay', 'Gil', 'Hal'].map(name => User.create({ name })),
+		]);
+
+		expect(shown.seen).toEqual(['1 Ann 0', '2 Bob 1']);
 	});
 
 	test('a :committed handler that takes its time holds back no other commit', async () => {

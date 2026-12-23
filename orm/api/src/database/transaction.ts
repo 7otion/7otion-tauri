@@ -1,7 +1,5 @@
-import { tick } from 'svelte';
-
 import { TransactionError, type AfterCommitFailure } from '../errors';
-import { Notices } from '../reactivity/notices';
+import { LiveRegistry } from '../query/live';
 import type { Database } from './database';
 import { Statement } from './statement';
 
@@ -190,9 +188,9 @@ export class Transaction {
 	}
 
 	/**
-	 * @internal Each task runs whatever the others do; a throw is its failure, and a list it
-	 * returns is failures of its own. Svelte is told of all of them at once, then what they
-	 * returned to run afterwards runs.
+	 * @internal Each task runs whatever the others do, all in one turn; a throw is its failure,
+	 * and a list it returns is failures of its own. Svelte is told of all of them at once, then
+	 * what they returned to run afterwards runs.
 	 */
 	async runAfterCommit(): Promise<AfterCommitFailure[]> {
 		const failures: AfterCommitFailure[] = [];
@@ -204,8 +202,7 @@ export class Transaction {
 				afterwards.push({ source, run: result as () => unknown });
 		};
 
-		Notices.hold();
-		try {
+		await LiveRegistry.of(this.database).commit(async () => {
 			for (const { source, run } of this.journal<AfterCommitTask>(
 				AFTER_COMMIT,
 			).splice(0)) {
@@ -217,11 +214,7 @@ export class Transaction {
 			}
 			for (const notice of this.journal<() => void>(NOTICES).splice(0))
 				notice();
-		} finally {
-			Notices.release();
-		}
-		// What reads the models has run again before a handler does.
-		await tick();
+		});
 
 		for (const { source, run } of afterwards) {
 			try {
