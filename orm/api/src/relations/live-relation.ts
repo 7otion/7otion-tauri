@@ -194,7 +194,18 @@ export class LiveRelation<R extends Model> implements Live {
 			.filter(result => result !== null)
 			.map(result => result.reason);
 		if (reasons.length === 1) throw reasons[0];
-		if (reasons.length > 1) throw new AggregateError(reasons);
+		if (reasons.length > 1) {
+			throw new AggregateError(
+				reasons,
+				reasons
+					.map(reason =>
+						reason instanceof Error
+							? reason.message
+							: String(reason),
+					)
+					.join('; '),
+			);
+		}
 	}
 
 	private unmoved(entry: Entry): boolean {
