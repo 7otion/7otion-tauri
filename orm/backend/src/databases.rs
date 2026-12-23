@@ -261,15 +261,15 @@ impl Databases {
     }
 
     fn resolve(&self, path: &Path) -> Result<PathBuf> {
-        if path.is_absolute() {
-            return Ok(path.to_path_buf());
-        }
-
-        let data_directory = self
-            .data_directory
-            .as_ref()
-            .ok_or_else(|| Error::NoDataDirectory(path.display().to_string()))?;
-        let resolved = data_directory.join(path);
+        let resolved = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            let data_directory = self
+                .data_directory
+                .as_ref()
+                .ok_or_else(|| Error::NoDataDirectory(path.display().to_string()))?;
+            data_directory.join(path)
+        };
 
         if let Some(parent) = resolved.parent() {
             std::fs::create_dir_all(parent)?;
