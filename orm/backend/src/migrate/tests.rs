@@ -14,6 +14,7 @@ use crate::database::Database;
 use crate::{Code, Databases, Error};
 
 mod altering;
+mod names;
 
 struct TempDirectory(PathBuf);
 

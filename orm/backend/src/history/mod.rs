@@ -32,7 +32,7 @@ pub use rewrite::ConvertRow;
 
 pub(crate) use carried::Carried;
 pub(crate) use clash::Keep;
-pub(crate) use log::WRITTEN_PREFIX;
+pub(crate) use log::{WRITTEN_PREFIX, literal};
 pub(crate) use moves::{Destination, Difference, Direction, Listed, Moved, Relations};
 pub(crate) use position::Position;
 pub(crate) use recorder::Recorder;

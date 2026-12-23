@@ -5,7 +5,7 @@ use super::column::{Column, DefaultValue, Type};
 use super::statement::Statement;
 use super::table::{Declared, Index, Table, Tables, View, Views};
 use super::{Layout, Planned, quote};
-use crate::history::{ConvertRow, PREFIX, Recorder, Rewrite, TABLES, WRITTEN_PREFIX};
+use crate::history::{ConvertRow, PREFIX, Recorder, Rewrite, TABLES, WRITTEN_PREFIX, literal};
 
 /// What a migration's `up` is given: the schema as the migrations before it left it.
 /// A declaration that cannot hold panics, naming the migration, when the set is built.
@@ -478,10 +478,13 @@ impl Schema {
         if physical.never_reuses_keys() {
             // The copied rows count up to the highest of them alone.
             self.push(format!(
-                "DELETE FROM sqlite_sequence WHERE name = '{temporary}'"
+                "DELETE FROM sqlite_sequence WHERE name = {}",
+                literal(&temporary)
             ));
             self.push(format!(
-                "INSERT INTO sqlite_sequence (name, seq) SELECT '{temporary}', seq FROM sqlite_sequence WHERE name = '{name}'"
+                "INSERT INTO sqlite_sequence (name, seq) SELECT {}, seq FROM sqlite_sequence WHERE name = {}",
+                literal(&temporary),
+                literal(name)
             ));
         }
         self.push(format!("DROP TABLE {}", quote(name)));
