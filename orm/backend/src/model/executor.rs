@@ -131,13 +131,15 @@ pub struct Transaction<'a> {
 
 impl Database {
     pub async fn transaction(&self) -> Result<Transaction<'_>> {
-        // Made before BEGIN is sent, so a call dropped while it waits is rolled back.
-        let transaction = Transaction {
+        // A call dropped while BEGIN waits lets go of the writer, which rolls it back.
+        let mut writer = self.hold_writer().await?;
+        sqlx::query("BEGIN IMMEDIATE")
+            .execute(opened(&mut writer, self)?)
+            .await?;
+        Ok(Transaction {
             database: self,
-            writer: Mutex::new(Some(self.hold_writer().await?)),
-        };
-        transaction.execute("BEGIN IMMEDIATE", Vec::new()).await?;
-        Ok(transaction)
+            writer: Mutex::new(Some(writer)),
+        })
     }
 }
 
@@ -151,15 +153,31 @@ impl Transaction<'_> {
     }
 
     async fn finish(self, sql: &str) -> Result<()> {
-        let Some(mut writer) = self.writer.lock().await.take() else {
-            return Ok(());
-        };
-        let connection = opened(&mut writer, self.database)?;
-        let result = sqlx::query(sql).execute(&mut *connection).await;
+        let mut held = self.writer.lock().await;
+        let result = sqlx::query(sql)
+            .execute(self.connection(&mut held).await?)
+            .await;
         // One that failed to end is rolled back as the writer is let go.
-        writer.let_go().await;
+        if let Some(writer) = held.take() {
+            writer.let_go().await;
+        }
         result?;
         Ok(())
+    }
+
+    /// Refused once SQLite is out of the transaction, where a write would be kept by itself.
+    async fn connection<'w>(
+        &self,
+        held: &'w mut Option<HeldWriter>,
+    ) -> Result<&'w mut SqliteConnection> {
+        let connection = held
+            .as_mut()
+            .and_then(HeldWriter::connection_mut)
+            .ok_or_else(|| Error::Closed(self.database.id().to_owned()))?;
+        if Database::ended(connection).await == Some(true) {
+            return Err(Error::TransactionEnded);
+        }
+        Ok(connection)
     }
 }
 
@@ -170,19 +188,13 @@ impl Executor for Transaction<'_> {
         sql: &str,
         params: Vec<SqlValue>,
     ) -> Result<Vec<Row>> {
-        let mut guard = self.writer.lock().await;
-        let writer = guard
-            .as_mut()
-            .ok_or_else(|| Error::Closed(self.database.id().to_owned()))?;
-        fetch(opened(writer, self.database)?, table, sql, params).await
+        let mut held = self.writer.lock().await;
+        fetch(self.connection(&mut held).await?, table, sql, params).await
     }
 
     async fn execute(&self, sql: &str, params: Vec<SqlValue>) -> Result<u64> {
-        let mut guard = self.writer.lock().await;
-        let writer = guard
-            .as_mut()
-            .ok_or_else(|| Error::Closed(self.database.id().to_owned()))?;
-        run(opened(writer, self.database)?, sql, params).await
+        let mut held = self.writer.lock().await;
+        run(self.connection(&mut held).await?, sql, params).await
     }
 }
 

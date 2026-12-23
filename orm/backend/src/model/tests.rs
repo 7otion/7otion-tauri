@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use super::{Json, UnixMs};
+use super::{Executor, Json, UnixMs};
 use crate::{Databases, Error};
 
 struct TempDirectory(PathBuf);
@@ -283,6 +283,37 @@ fn many_rows_are_created_together_or_not_at_all() {
 
         assert!(refused.is_err());
         assert_eq!(Variable::query().count(&*db).await.unwrap(), 0);
+    });
+}
+
+#[test]
+fn a_transaction_sqlite_rolled_back_takes_no_more_writes() {
+    let directory = TempDirectory::new("ended");
+    run(async {
+        let db = database(&directory).await;
+        Variable::create(&*db, crate::values! { r#ref: "kept" })
+            .await
+            .unwrap();
+        db.execute(
+            "CREATE TRIGGER keep BEFORE DELETE ON variables \
+             BEGIN SELECT RAISE(ROLLBACK, 'kept'); END",
+            Vec::new(),
+        )
+        .await
+        .unwrap();
+
+        let tx = db.transaction().await.unwrap();
+        Variable::create(&tx, crate::values! { r#ref: "before" })
+            .await
+            .unwrap();
+        assert!(Variable::query().delete(&tx).await.is_err());
+        let after = Variable::create(&tx, crate::values! { r#ref: "after" }).await;
+
+        assert!(matches!(after, Err(Error::TransactionEnded)));
+        assert!(matches!(tx.commit().await, Err(Error::TransactionEnded)));
+        let variables = Variable::query().all(&*db).await.unwrap();
+        assert_eq!(variables.len(), 1);
+        assert_eq!(variables[0].r#ref, "kept");
     });
 }
 
