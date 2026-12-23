@@ -1,6 +1,7 @@
 //! What a file's history promises, against real files.
 
 mod carrying;
+mod clearing;
 mod keys;
 mod pointing;
 mod recording;

@@ -1,5 +1,6 @@
 pub(crate) mod begin;
 pub(crate) mod changes;
+pub(crate) mod clear;
 pub(crate) mod close;
 pub(crate) mod commit;
 pub(crate) mod compare;

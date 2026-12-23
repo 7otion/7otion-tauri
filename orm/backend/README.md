@@ -278,6 +278,9 @@ transaction, or one statement outside any.
 - Triggers do the recording, and the schema check refuses a file whose own were
   changed. The connection has `recursive_triggers` on, so a `REPLACE` is recorded
   whole.
+- `db.clear_history()` forgets every step, so there is nothing to undo or redo, and
+  leaves the tables as they are. `tx.clear_history()` forgets what the transaction wrote
+  before as well, once it commits.
 - Tables beginning with `_history_` and `_written_` are the crate's.
 
 ### Migrating recorded tables

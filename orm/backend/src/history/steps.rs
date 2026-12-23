@@ -314,6 +314,21 @@ impl Steps<'_> {
         Ok(())
     }
 
+    /// Forgets every step: the file as it is now is the one before the first. The ids go on, so
+    /// none names two steps, and an open transaction keeps the one it was given.
+    pub(crate) async fn clear(&mut self) -> Result<()> {
+        for sql in [
+            "DELETE FROM \"_history_values\"",
+            "DELETE FROM \"_history_rows\"",
+            "DELETE FROM \"_history_steps\" WHERE \"id\" <> 0",
+            "UPDATE \"_history_steps\" SET \"redo_id\" = NULL",
+            "UPDATE \"_history_state\" SET \"current_id\" = 0, \"floor_id\" = 0",
+        ] {
+            sqlx::query(sql).execute(&mut *self.0).await?;
+        }
+        Ok(())
+    }
+
     async fn node(&mut self, step: i64) -> Result<Node> {
         let (parent_id, redo_id, has_rows) = sqlx::query_as(
             "SELECT \"parent_id\", \"redo_id\", EXISTS ( \

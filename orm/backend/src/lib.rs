@@ -84,6 +84,7 @@ impl Builder {
                 commands::compare::compare,
                 commands::changes::changes,
                 commands::steps::steps,
+                commands::clear::clear,
             ])
             .setup(move |app, _api| {
                 let teller = app.clone();

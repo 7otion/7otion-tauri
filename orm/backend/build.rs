@@ -1,6 +1,6 @@
 const COMMANDS: &[&str] = &[
     "load", "run", "begin", "commit", "rollback", "close", "travel", "repeat", "compare",
-    "changes", "steps",
+    "changes", "steps", "clear",
 ];
 
 fn main() {

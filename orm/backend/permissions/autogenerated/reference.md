@@ -1,6 +1,6 @@
 ## Default Permission
 
-Allows loading, reading, writing and closing databases, running transactions, and going back and forth in their history.
+Allows loading, reading, writing and closing databases, running transactions, and going back and forth in their history or clearing it.
 
 #### This default permission set includes the following:
 
@@ -15,6 +15,7 @@ Allows loading, reading, writing and closing databases, running transactions, an
 - `allow-compare`
 - `allow-changes`
 - `allow-steps`
+- `allow-clear`
 
 ## Permission Table
 
@@ -73,6 +74,32 @@ Enables the changes command without any pre-configured scope.
 <td>
 
 Denies the changes command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`7otion-sqlite:allow-clear`
+
+</td>
+<td>
+
+Enables the clear command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`7otion-sqlite:deny-clear`
+
+</td>
+<td>
+
+Denies the clear command without any pre-configured scope.
 
 </td>
 </tr>

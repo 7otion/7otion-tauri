@@ -157,6 +157,31 @@ changed while the user was deciding is asked again. A row whose relation says
 
 `bringBack` takes the same options.
 
+## Clearing it
+
+```ts
+await history.clear();
+```
+
+`clear` forgets every step for good: there is nothing to undo or redo, and the
+tables stay as they are. What is written next can be undone again, back to here
+and no further.
+
+A new file wants it, or the first undo would take back what the app itself put
+there. With the transaction, what it wrote before is forgotten together with the
+rest, and a rollback forgets nothing:
+
+```ts
+await Model.database.transaction(async tx => {
+	await Project.create({ title }, tx);
+	await Model.database.history.clear(tx);
+});
+```
+
+`changes`, `goTo` and the others refuse a step that was forgotten. Its id is never
+given to another, so a table of the app's own that names steps can drop those rows
+or keep them.
+
 ## What cannot be undone
 
 - **Tables that are not recorded.** `Model.connect` refuses a relation that
@@ -175,4 +200,5 @@ the way or gone, or where one was left out before. They then change nothing and
 throw a `ClashError` with its `clashes`; `{ leaveOut: true }` goes on without what
 no longer fits.
 
-The history is never trimmed. The file grows by the values each step changed.
+The history is never trimmed by itself. The file grows by the values each step
+changed, and writes after a `clear` use the room again.

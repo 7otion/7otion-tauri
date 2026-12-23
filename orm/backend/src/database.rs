@@ -48,12 +48,12 @@ pub(crate) struct Writer {
 }
 
 /// A transaction: the writer, held from BEGIN until COMMIT or ROLLBACK.
-struct Pinned {
+pub(crate) struct Pinned {
     handle: HandleId,
     /// The step it makes once it changes a recorded row; none in a file that keeps no history.
     step: Option<i64>,
     /// Locked for each statement, so the statements of one transaction run one at a time.
-    writer: Mutex<OwnedMutexGuard<Writer>>,
+    pub(crate) writer: Mutex<OwnedMutexGuard<Writer>>,
 }
 
 /// What `run` answers: rows as column names plus positional values,
@@ -419,7 +419,7 @@ impl Database {
         &self.teller
     }
 
-    async fn pinned(&self, handle: HandleId, tx: TxId) -> Result<Arc<Pinned>> {
+    pub(crate) async fn pinned(&self, handle: HandleId, tx: TxId) -> Result<Arc<Pinned>> {
         match self.transactions.lock().await.get(&tx) {
             Some(pinned) if pinned.handle == handle => Ok(pinned.clone()),
             _ => Err(Error::UnknownTransaction(tx)),

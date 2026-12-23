@@ -100,11 +100,21 @@ export class Database {
 	}
 
 	/** @internal Runs a command of the history, logged by `name` as a statement is. */
-	$ask<T>(name: string, call: (bridge: Bridge) => Promise<T>): Promise<T> {
+	$ask<T>(
+		name: string,
+		call: (bridge: Bridge) => Promise<T>,
+		tx?: Transaction,
+	): Promise<T> {
 		// An edit nobody shows is kept while the rows under it change, as beside any write.
 		return DraftReaders.writing(async () => {
 			const bridge = await this.bridge();
-			return this.attempt(new Statement(name), null, () => call(bridge));
+			const asked = new Statement(name);
+			if (!tx) return this.attempt(asked, null, () => call(bridge));
+
+			tx.assertBelongsTo(this);
+			return tx.send(() =>
+				this.attempt(asked, tx.id, () => call(bridge)),
+			);
 		});
 	}
 

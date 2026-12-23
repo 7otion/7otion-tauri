@@ -8,6 +8,7 @@ use super::field::{Field, SqlValue};
 use crate::database::Database;
 use crate::error::{Error, Result};
 use crate::held_writer::HeldWriter;
+use crate::history::Steps;
 
 pub struct Row {
     table: &'static str,
@@ -200,6 +201,16 @@ impl Database {
     }
 }
 
+impl Database {
+    /// Forgets every step of the history, so there is nothing to undo or redo; the tables stay as
+    /// they are.
+    pub async fn clear_history(&self) -> Result<()> {
+        let transaction = self.transaction().await?;
+        transaction.clear_history().await?;
+        transaction.commit().await
+    }
+}
+
 impl Transaction<'_> {
     pub async fn commit(self) -> Result<()> {
         self.finish("COMMIT").await
@@ -207,6 +218,13 @@ impl Transaction<'_> {
 
     pub async fn rollback(self) -> Result<()> {
         self.finish("ROLLBACK").await
+    }
+
+    /// As `Database::clear_history`, with what this transaction wrote so far, once it commits.
+    pub async fn clear_history(&self) -> Result<()> {
+        self.database.recording()?;
+        let mut held = self.writer.lock().await;
+        Steps(self.connection(&mut held).await?).clear().await
     }
 
     async fn finish(self, sql: &str) -> Result<()> {

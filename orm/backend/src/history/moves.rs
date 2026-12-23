@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 use sqlx::sqlite::SqliteConnection;
 
-use crate::database::Database;
+use crate::database::{Database, TxId};
 use crate::databases::HandleId;
 use crate::error::{Code, Error, Result};
 
@@ -207,6 +207,31 @@ impl Database {
         differences(teller, HISTORY.read(&mut reader, Some(step)).await?)
     }
 
+    /// Forgets every step, within `tx` where one is given. Where the history stands after it;
+    /// none while the transaction is open, whose commit tells.
+    pub(crate) async fn clear(&self, by: HandleId, tx: Option<TxId>) -> Result<Option<Position>> {
+        let teller = self.recording()?;
+        if let Some(tx) = tx {
+            let pinned = self.pinned(by, tx).await?;
+            let mut writer = pinned.writer.lock().await;
+            let connection = writer.open(self.id())?;
+            if Self::ended(connection).await == Some(true) {
+                return Err(Error::UnknownTransaction(tx));
+            }
+            Steps(connection).clear().await?;
+            return Ok(None);
+        }
+
+        let mut writer = self.acquire_writer().await?;
+        let connection = writer.open(self.id())?;
+        begin(connection).await?;
+        let cleared = Steps(connection).clear().await;
+        end(connection, cleared).await?;
+        let position = teller.position(connection).await;
+        teller.send(Some(by), Vec::new(), position);
+        Ok(position)
+    }
+
     /// The tables the file keeps the changes of.
     pub(crate) fn recorded(&self) -> Vec<String> {
         self.teller()
@@ -241,7 +266,7 @@ impl Database {
             .collect())
     }
 
-    fn recording(&self) -> Result<&Teller> {
+    pub(crate) fn recording(&self) -> Result<&Teller> {
         let teller = self.teller();
         if teller.has_history {
             Ok(teller)
