@@ -1,0 +1,23 @@
+{
+	"compilerOptions": {
+		"target": "es2022",
+		"module": "ESNext",
+		"lib": ["es2022", "DOM", "DOM.Iterable"],
+		"moduleResolution": "bundler",
+		"types": ["bun", "svelte"],
+		"noEmit": true,
+		"strict": true,
+		"skipLibCheck": true,
+		"forceConsistentCasingInFileNames": true,
+		"noUnusedLocals": true,
+		"noUnusedParameters": true,
+		"noImplicitReturns": true,
+		"noFallthroughCasesInSwitch": true,
+		"noUncheckedIndexedAccess": true,
+		"paths": {
+			"@7otion-tauri/color-picker": ["./src/index.ts"]
+		}
+	},
+	"include": ["src/**/*", "test/**/*", "demo/**/*"],
+	"exclude": ["node_modules"]
+}

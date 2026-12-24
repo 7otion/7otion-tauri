@@ -1,0 +1,4 @@
+node_modules
+bun.lock
+.svelte-check
+demo.html

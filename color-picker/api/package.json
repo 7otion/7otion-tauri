@@ -1,0 +1,49 @@
+{
+	"name": "@7otion-tauri/color-picker",
+	"version": "0.0.1",
+	"author": "Burak Kartal",
+	"description": "A color picker for Svelte: a grid of ready-made colors, and any other by hex, hue and lightness.",
+	"type": "module",
+	"files": [
+		"src",
+		"README.md",
+		"LICENSE"
+	],
+	"keywords": [
+		"color-picker",
+		"color",
+		"swatches",
+		"tauri",
+		"svelte"
+	],
+	"license": "MIT",
+	"svelte": "./src/index.ts",
+	"exports": {
+		".": {
+			"types": "./src/index.ts",
+			"svelte": "./src/index.ts",
+			"default": "./src/index.ts"
+		}
+	},
+	"scripts": {
+		"check": "rm -rf .svelte-check && tsgo && svelte-check --tsconfig ./tsconfig.json --tsgo && bun run test",
+		"test": "bun test --conditions browser",
+		"demo": "bun demo/build.ts",
+		"format": "prettier --write ."
+	},
+	"devDependencies": {
+		"@sveltejs/vite-plugin-svelte": "^7.4.0",
+		"@types/bun": "^1.4.2",
+		"@typescript/native-preview": "^7.0.0-dev.20260707.2",
+		"happy-dom": "^21.0.4",
+		"prettier": "^3",
+		"prettier-plugin-svelte": "^4.1.0",
+		"svelte": "^5.63.0",
+		"svelte-check": "^4.8.2",
+		"typescript": "^6.0.3",
+		"vite": "^8.4.6"
+	},
+	"peerDependencies": {
+		"svelte": "^5.57"
+	}
+}

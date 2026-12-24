@@ -73,6 +73,16 @@ written one after another.
 
 - [`order/api`](order/api): the TypeScript package (`@7otion-tauri/order`)
 
+## color-picker
+
+A color picker for Svelte: a grid of ready-made colors, and any other by hex,
+hue and lightness. The colors, their size, the columns and the look of every part
+are the app's to set.
+
+- [`color-picker/api`](color-picker/api): the TypeScript package
+  (`@7otion-tauri/color-picker`), with a [demo](color-picker/api/demo.html) that
+  opens in a browser
+
 ## Status
 
 Early and not yet published to npm or crates.io. Use it from source; APIs may
