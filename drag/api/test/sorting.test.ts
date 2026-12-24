@@ -154,6 +154,18 @@ describe('dragging a row', () => {
 		expect(shown.keys.join('')).toBe('Hba');
 	});
 
+	test('in a list that scrolls itself the row stays under the pointer', () => {
+		const shown = sorted('abcdefghij');
+		shown.element.overflowY = 'auto';
+		shown.element.height = 100;
+		shown.element.scrollTop = 60;
+		const before = shown.row('e').getBoundingClientRect().top;
+		shown.drag('e', 15);
+
+		expect(shown.row('e').getBoundingClientRect().top).toBe(before + 15);
+		expect(shown.list.order.join('')).toBe('abcdfeghij');
+	});
+
 	test('it scrolls at an edge, and the row stays under the pointer', () => {
 		const shown = sorted('abcdefghij', { viewport: 100 });
 		shown.drag('a', 88);

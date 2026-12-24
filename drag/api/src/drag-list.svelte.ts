@@ -253,8 +253,10 @@ export class DragList<Key> implements DragHost {
 		return !this.#preview && !this.#options.isLocked?.();
 	}
 
+	/** Where the rows begin on the page, which a list that scrolls itself carries along. */
 	private get listTop(): number {
-		return this.#element!.getBoundingClientRect().top;
+		const { top } = this.#element!.getBoundingClientRect();
+		return top - this.#element!.scrollTop;
 	}
 
 	private arm(event: PointerEvent): void {
