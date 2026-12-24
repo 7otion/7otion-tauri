@@ -23,8 +23,8 @@ export type VirtualRows<Key> = {
 export type DragListOptions<Key> = {
 	/** The keys of the rows, in order. */
 	keys: () => readonly Key[];
-	/** Saves a new order. Without it rows are not sorted here, only dragged out as a ghost. */
-	reorder?: (keys: Key[]) => unknown;
+	/** Saves a new order, told which drag made it. Without it rows are not sorted here, only dragged out as a ghost. */
+	reorder?: (keys: Key[], drag: Drag) => unknown;
 	/** The keys that travel when `key` is grabbed, itself among them; none when it may not be dragged. */
 	carried?: (key: Key) => readonly Key[];
 	isLocked?: () => boolean;
@@ -231,7 +231,8 @@ export class DragList<Key> implements DragHost {
 		const preview = this.#block && this.#preview;
 		this.letGo();
 		if (!drag) return false;
-		if (drag.source === this) return preview ? this.settle(preview) : false;
+		if (drag.source === this)
+			return preview ? this.settle(preview, drag) : false;
 		if (!place || !this.accepts(drag)) return false;
 		return (await this.#options.insert?.(drag, place.index)) ?? false;
 	}
@@ -429,13 +430,13 @@ export class DragList<Key> implements DragHost {
 		this.#rows.arrange(isOut ? new Map() : this.settledOffsets(block));
 	}
 
-	private async settle(order: readonly Key[]): Promise<boolean> {
+	private async settle(order: readonly Key[], drag: Drag): Promise<boolean> {
 		if (DragList.isSame(order, this.#options.keys())) {
 			this.putBack();
 			return false;
 		}
 		try {
-			await this.#options.reorder!([...order]);
+			await this.#options.reorder!([...order], drag);
 		} catch (error) {
 			this.putBack();
 			throw error;

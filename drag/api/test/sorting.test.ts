@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { flushSync } from 'svelte';
 
+import type { Drag } from '../src/drag-session.svelte';
 import { FakeElement, page } from './harness/page';
 import { Save, settled, ShownList } from './harness/shown-list.svelte';
 
@@ -179,6 +180,21 @@ describe('dropping a row', () => {
 		expect(shown.isClean).toBe(true);
 		expect(page.isTicking).toBe(false);
 		expect(page.body.style.cursor).toBe('');
+	});
+
+	test('says which row was dragged, which the order alone does not', async () => {
+		const saved: string[] = [];
+		const reorder = (keys: string[], drag: Drag) =>
+			saved.push(`${drag.grabbed} makes ${keys.join('')}`);
+
+		sorted('ab', { reorder }).drag('a', 25);
+		page.release();
+		await settled();
+		sorted('ab', { reorder }).drag('b', -25);
+		page.release();
+		await settled();
+
+		expect(saved).toEqual(['a makes ba', 'b makes ba']);
 	});
 
 	test('no row jumps when the new order arrives, even halfway through its slide', async () => {

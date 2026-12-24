@@ -39,7 +39,7 @@ scrolls instead.
 | option           | meaning                                                                                   |
 | ---------------- | ----------------------------------------------------------------------------------------- |
 | `keys`           | The keys of the rows, in order. Read as state, so the list follows it.                    |
-| `reorder`        | Saves the new order, all keys of it. May be async.                                        |
+| `reorder`        | Saves the new order, all keys of it, and is told the drag that made it. May be async.     |
 | `carried`        | The keys that travel when one is grabbed, that one included. An empty list: it stays put. |
 | `isLocked`       | No drag starts while it says true, as while a filter hides rows.                          |
 | `canDropBetween` | Whether rows may be dropped between two others. Without it they may anywhere.             |
@@ -69,6 +69,15 @@ no further than the first and the last of them. Where they were picked up is
 always open.
 
 ## The drop
+
+`reorder` gets the new order and the drag that made it. The order alone doesn't
+say which row was moved: two neighbours that change places read the same
+whichever of them was dragged. `drag.grabbed` is the key of the row under the
+pointer, `drag.keys` are the keys of all rows that travelled:
+
+```ts
+reorder: (ids, drag) => store.reorder(ids, `Moved ${titleOf(drag.grabbed)}`),
+```
 
 The new order stays on screen while `reorder` saves it. Once `keys` gives it, the
 rows are handed back to the page without a jump, even halfway through their
