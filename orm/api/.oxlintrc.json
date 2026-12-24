@@ -1,0 +1,29 @@
+{
+	"$schema": "./node_modules/oxlint/configuration_schema.json",
+	"plugins": ["typescript", "unicorn", "oxc", "import"],
+	"categories": {
+		"correctness": "error",
+		"suspicious": "warn"
+	},
+	"rules": {
+		// A constructor may be all there is to call, as for something that then follows the page.
+		"no-new": "off",
+		// A helper stands in the function or the tests it is for.
+		"unicorn/consistent-function-scoping": "off",
+		// Their replacements, toReversed and toSorted, are newer than the ES2022 this is written for.
+		"unicorn/no-array-reverse": "off",
+		"unicorn/no-array-sort": "off",
+		// Tauri's own name.
+		"no-underscore-dangle": ["warn", { "allow": ["__TAURI_INTERNALS__"] }],
+		// TypeScript's noUnusedLocals tells these, also where one is used through another instance.
+		"no-unused-private-class-members": "off",
+		// Runs for what it adds to the page.
+		"import/no-unassigned-import": ["warn", { "allow": ["./storage"] }],
+		"typescript/no-extraneous-class": [
+			"warn",
+			{ "allowStaticOnly": true, "allowEmpty": true }
+		],
+		// Takes a model's `fill` for an array's.
+		"unicorn/no-array-fill-with-reference-type": "off"
+	}
+}

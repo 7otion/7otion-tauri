@@ -2,4 +2,3 @@ node_modules
 dist
 bun.lock
 src/message.svelte
-.svelte-check

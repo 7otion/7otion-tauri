@@ -64,8 +64,8 @@ bun run check
 bun run demo
 ```
 
-`check` type-checks the TypeScript and the Svelte components, and runs the
-tests. They run without a browser, over a stand-in for the page
+`check` lints with oxlint, type-checks the TypeScript and the Svelte components,
+and runs the tests. They run without a browser, over a stand-in for the page
 (`test/harness/page.ts`), so how a drag looks and feels is judged in the demo:
 `demo` serves a page with every kind of list at `http://localhost:2230`.
 

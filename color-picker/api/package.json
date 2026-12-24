@@ -26,21 +26,23 @@
 		}
 	},
 	"scripts": {
-		"check": "rm -rf .svelte-check && tsgo && svelte-check --tsconfig ./tsconfig.json --tsgo && bun run test",
+		"check": "bun run lint && svelte-check --tsconfig ./tsconfig.json --fail-on-warnings && bun run test",
+		"lint": "oxlint --deny-warnings",
 		"test": "bun test --conditions browser",
 		"demo": "bun demo/build.ts",
 		"format": "prettier --write ."
 	},
 	"devDependencies": {
+		"@sveltejs/ts-content-mapper": "^0.2.2",
 		"@sveltejs/vite-plugin-svelte": "^7.4.0",
 		"@types/bun": "^1.4.2",
-		"@typescript/native-preview": "^7.0.0-dev.20260707.2",
 		"happy-dom": "^21.0.4",
+		"oxlint": "^1.99.0",
 		"prettier": "^3",
 		"prettier-plugin-svelte": "^4.1.0",
 		"svelte": "^5.63.0",
 		"svelte-check": "^4.8.2",
-		"typescript": "^6.0.3",
+		"typescript": "^7.1.2",
 		"vite": "^8.4.6"
 	},
 	"peerDependencies": {

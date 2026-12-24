@@ -30,7 +30,8 @@
 		}
 	},
 	"scripts": {
-		"check": "bun run harness && bun run typecheck && bun run test",
+		"check": "bun run lint && bun run harness && bun run typecheck && bun run test",
+		"lint": "oxlint --deny-warnings",
 		"harness": "cargo build --manifest-path ../backend/harness/Cargo.toml --bins --examples",
 		"typecheck": "tsc && tsc -p tsconfig.kit.json",
 		"test": "bun test --conditions browser",
@@ -39,9 +40,10 @@
 	"devDependencies": {
 		"@tauri-apps/api": "^2",
 		"@types/bun": "^1.3.14",
+		"oxlint": "^1.99.0",
 		"prettier": "^3",
 		"svelte": "^5.57.3",
-		"typescript": "^7"
+		"typescript": "^7.1.2"
 	},
 	"peerDependencies": {
 		"@tauri-apps/api": "^2",

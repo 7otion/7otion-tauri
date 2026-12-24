@@ -114,7 +114,8 @@ bun run check
 bun run demo
 ```
 
-`check` type-checks the TypeScript and the Svelte component, and runs the tests.
+`check` lints with oxlint, type-checks the TypeScript and the Svelte component,
+and runs the tests.
 `demo` writes `demo.html` again from `demo/`; run it after a change to either.
 
 ## License

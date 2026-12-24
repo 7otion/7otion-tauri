@@ -112,7 +112,7 @@ bun install
 bun run check
 ```
 
-`check` type-checks the TypeScript and runs the tests.
+`check` lints with oxlint, type-checks the TypeScript and runs the tests.
 
 ## License
 

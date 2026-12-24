@@ -7,7 +7,6 @@
 		"types": ["bun", "svelte"],
 		"noEmit": true,
 		"strict": true,
-		"esModuleInterop": true,
 		"skipLibCheck": true,
 		"forceConsistentCasingInFileNames": true,
 		"noUnusedLocals": true,
@@ -22,6 +21,7 @@
 			"@7otion-tauri/orm": ["../../orm/api/src/index.ts"]
 		}
 	},
+	"contentMappers": [{ "package": "@sveltejs/ts-content-mapper" }],
 	"include": ["src/**/*", "test/**/*"],
 	"exclude": ["node_modules"]
 }

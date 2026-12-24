@@ -99,10 +99,8 @@ bun install
 bun run check
 ```
 
-`check` type-checks the TypeScript and the Svelte component, and runs the tests.
-The type checker is TypeScript 7 (`tsgo`) beside TypeScript 6, which
-svelte-check still needs; its scratch output in `.svelte-check` is removed
-first and ignored by git.
+`check` lints with oxlint, type-checks the TypeScript and the Svelte component,
+and runs the tests.
 
 ## License
 

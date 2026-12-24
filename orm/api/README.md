@@ -150,7 +150,8 @@ bun install
 bun run check
 ```
 
-`check` builds the Tauri test harness, type-checks, and runs the tests.
+`check` lints with oxlint, builds the Tauri test harness, type-checks, and runs
+the tests.
 
 ## License
 
