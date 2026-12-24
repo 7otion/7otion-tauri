@@ -6,7 +6,7 @@ import { Model } from '../model/model';
 import type { ModelClass } from '../model/types';
 import type { Decider } from '../query/collection.svelte';
 import { LiveRegistry, type Entry, type Live } from '../query/live';
-import { decides, deciders, type Reading } from '../query/reads';
+import { decides, decidersOf, type Reading } from '../query/reads';
 import { Pause } from '../reactivity/pause.svelte';
 import { Signal } from '../reactivity/signal.svelte';
 
@@ -74,7 +74,7 @@ export class Loaded<T> {
 		options: LoadedOptions = {},
 	) {
 		this.#current = initial;
-		const read = deciders(options.reads?.() ?? []);
+		const read = decidersOf(options.reads?.() ?? []);
 		const writes = read.length > 0 ? new Writes(read) : null;
 		try {
 			$effect(() => {

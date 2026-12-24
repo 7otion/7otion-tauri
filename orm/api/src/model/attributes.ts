@@ -617,7 +617,7 @@ export class Attributes {
 			},
 			restore: () => {
 				// Only what `tx` put there: a value from outside it was not rolled back.
-				for (const [name, setIn] of [...this.committedIn]) {
+				for (const [name, setIn] of this.committedIn) {
 					if (setIn !== tx) continue;
 					if (name in committed)
 						this.committed[name] = committed[name];

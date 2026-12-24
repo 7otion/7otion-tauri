@@ -331,9 +331,9 @@ export async function usage(): Promise<void> {
 	// @ts-expect-error models read through an annotated query keep their column types
 	annotated.at(0)!.title = 1;
 	// @ts-expect-error price is Money, through the annotation as well
-	(query: ModelQuery<Book>) => query.where('price', 999);
+	void ((query: ModelQuery<Book>) => query.where('price', 999));
 	// @ts-expect-error the model's columns are still checked through the annotation
-	(query: ModelQuery<Book>) => query.where('nope', 1);
+	void ((query: ModelQuery<Book>) => query.where('nope', 1));
 	const cheap = <R>(query: ModelQuery<Book, R>) =>
 		query.where('in_print', true);
 	// @ts-expect-error a helper generic over R keeps the relation paths checked
@@ -357,7 +357,7 @@ export async function usage(): Promise<void> {
 	Book.query().where(group =>
 		group
 			.where('in_print', false)
-			.orWhereHas('chapters', chapters => chapters.where('number', 1))
+			.orWhereHas('chapters', inner => inner.where('number', 1))
 			.orWhere(inner => inner.whereDoesntHave('author.books')),
 	);
 	// @ts-expect-error a group's relation paths are the model's own

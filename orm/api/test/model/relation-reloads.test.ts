@@ -7,6 +7,7 @@ import type { Collection } from '../../src/query/collection.svelte';
 import { Column } from '../../src/schema/column';
 import { Comment, Post, User } from '../harness/models';
 import { OrmBed } from '../harness/orm';
+import { until } from '../harness/until';
 import { rejection } from '../../test-kit/rejection';
 
 const SEED = [
@@ -83,9 +84,7 @@ describe('a loaded relation follows the row it hangs off', () => {
 
 		let isRefreshing = true;
 		const refreshing = ann.refresh().finally(() => (isRefreshing = false));
-		while (isRefreshing && posts.length === before) {
-			await new Promise(resolve => setTimeout(resolve, 1));
-		}
+		await until(() => !isRefreshing || posts.length !== before);
 		// Its comments, read slowly, are still on their way.
 		expect(isRefreshing).toBe(true);
 		const again = await ann.load('posts');

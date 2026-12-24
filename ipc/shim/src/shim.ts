@@ -202,16 +202,17 @@ class Bridge {
 
 	private connect(): void {
 		this.socket = new WebSocket(`${this.url}/ipc`);
-		this.socket.onopen = () => {
+		this.socket.addEventListener('open', () => {
 			this.isOpen = true;
 			for (const { event, target } of this.subscriptions())
 				this.send({ subscribe: event, target });
 			for (const message of this.queued.splice(0))
 				this.socket.send(message);
-		};
-		this.socket.onmessage = event =>
-			this.receive(JSON.parse(event.data as string) as Answer);
-		this.socket.onclose = () => {
+		});
+		this.socket.addEventListener('message', event =>
+			this.receive(JSON.parse(event.data as string) as Answer),
+		);
+		this.socket.addEventListener('close', () => {
 			this.isOpen = false;
 			const closed = new Error(
 				'[7otion-ipc] the connection to the app closed.',
@@ -220,7 +221,7 @@ class Bridge {
 			this.pending.clear();
 			this.queued.length = 0;
 			setTimeout(() => this.connect(), 1000);
-		};
+		});
 	}
 
 	private receive(answer: Answer): void {
@@ -233,7 +234,9 @@ class Bridge {
 		if (answer.event) {
 			const { event, target, id, payload } = answer.event;
 			const key = subscriptionKey(event, target);
-			for (const listener of [...this.listeners.values()])
+			// Copied: a handler may listen for more, which this event is not for.
+			const listeners = [...this.listeners.values()];
+			for (const listener of listeners)
 				if (subscriptionKey(listener.event, listener.target) === key)
 					this.callbacks.get(listener.handler)?.({
 						event,

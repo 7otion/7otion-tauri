@@ -45,16 +45,16 @@ export class DraftJson {
 		const proxy = new Proxy(target, {
 			get(inner, key, receiver) {
 				seen();
-				const value = Reflect.get(inner, key, receiver);
-				return value !== null &&
-					typeof value === 'object' &&
-					DraftJson.wraps(value)
-					? DraftJson.of(owner, value, column)
-					: value;
+				const part = Reflect.get(inner, key, receiver);
+				return part !== null &&
+					typeof part === 'object' &&
+					DraftJson.wraps(part)
+					? DraftJson.of(owner, part, column)
+					: part;
 			},
 			// An array's `push` sets the index and then a `length` it already has: the same value is no edit.
-			set: (inner, key, value) => {
-				const taken = DraftJson.taken(owner, value, column);
+			set: (inner, key, assigned) => {
+				const taken = DraftJson.taken(owner, assigned, column);
 				const same =
 					key in inner && Object.is(Reflect.get(inner, key), taken);
 				return Reflect.set(inner, key, taken) && (same || noted());

@@ -382,9 +382,12 @@ export abstract class KeyedRelation<
 		}
 
 		for (const parent of parents) {
-			const rows = found.get(signatures.get(parent) ?? null);
+			const matches = found.get(signatures.get(parent) ?? null);
 			// Copied: two parents on one key would otherwise share the list.
-			deliver(parent, many ? [...(rows ?? [])] : (rows?.[0] ?? null));
+			deliver(
+				parent,
+				many ? [...(matches ?? [])] : (matches?.[0] ?? null),
+			);
 		}
 	}
 

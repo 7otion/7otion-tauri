@@ -117,7 +117,7 @@ describe('statement logging', () => {
 
 		expect(timing.waitedMs).toBeGreaterThanOrEqual(30);
 		const line = printed
-			.map(line => line.text)
+			.map(({ text }) => text)
 			.find(text => text.startsWith('db '))!;
 		const parts = [...line.matchAll(/(\w+) (\d+\.\d+)ms/g)].map(m => [
 			m[1],

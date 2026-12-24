@@ -35,7 +35,7 @@ export function rawReads(
 		if (typeof read === 'string') columns.push(read);
 		else others.push(read);
 	}
-	return { columns, others: deciders(others) };
+	return { columns, others: decidersOf(others) };
 }
 
 /** `model` with `columns`, checked against its own; a model over a view is refused. */
@@ -86,7 +86,7 @@ export function decides(deciders: readonly Decider[], entry: Entry): boolean {
  * The tables, and their columns, whose writes concern what `reads` names. A model over a view
  * stands for what its own `reads` names; one reached again on the way is skipped.
  */
-export function deciders(
+export function decidersOf(
 	reads: readonly Read[],
 	passing: ReadonlySet<object> = new Set(),
 ): Decider[] {
@@ -117,7 +117,7 @@ export function viewDeciders(
 	const known = expanded.get(viewClass);
 	if (known) return known;
 	const { table } = viewClass as { table: Table };
-	const found = deciders(table.reads, new Set([...passing, viewClass]));
+	const found = decidersOf(table.reads, new Set([...passing, viewClass]));
 	if (passing.size === 0) expanded.set(viewClass, found);
 	return found;
 }

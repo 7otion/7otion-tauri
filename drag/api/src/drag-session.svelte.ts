@@ -164,8 +164,9 @@ export class DragSession {
 		const pending = [...hosts];
 		let landed = false;
 		try {
-			while (!isCanceled && pending.length)
-				if (await pending.shift()!.drop()) landed = true;
+			if (!isCanceled)
+				while (pending.length)
+					if (await pending.shift()!.drop()) landed = true;
 		} finally {
 			for (const host of pending) host.cancel();
 			for (const host of hosts) host.end(drag, landed);

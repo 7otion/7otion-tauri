@@ -31,7 +31,7 @@ class MemoryStorage implements Storage {
 	}
 
 	clear(): void {
-		for (const key of [...this.#items.keys()]) this.removeItem(key);
+		for (const key of this.#items.keys()) this.removeItem(key);
 	}
 }
 

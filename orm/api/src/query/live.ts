@@ -90,7 +90,7 @@ export class LiveRegistry {
 			const behind = [...this.behind];
 			this.behind.clear();
 			const failures = await this.settled(
-				behind.map(live => [live, () => live.refetch()]),
+				behind.map(late => [late, () => late.refetch()]),
 			);
 			for (const failure of failures) Unawaited.hand(failure);
 		});

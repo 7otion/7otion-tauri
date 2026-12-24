@@ -15,7 +15,7 @@ export async function writeKeysFromViteConfig(
 	);
 	if (!loaded) throw new Error(`[localization] No vite config in ${root}.`);
 	const plugins = await flatten(loaded.config.plugins ?? []);
-	const plugin = plugins.find(plugin => plugin.name === PLUGIN);
+	const plugin = plugins.find(({ name }) => name === PLUGIN);
 	if (!plugin)
 		throw new Error(
 			`[localization] ${loaded.path} does not use the localization plugin.`,

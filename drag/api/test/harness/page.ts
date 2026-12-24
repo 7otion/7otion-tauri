@@ -237,7 +237,7 @@ class Page {
 	/** Puts every slide of `list`'s rows at `progress`, from 0 to 1; at 1 they finish. */
 	slideTo(list: FakeElement, progress: number): void {
 		for (const row of list.children) {
-			for (const slide of [...row.animations]) {
+			for (const slide of row.animations) {
 				slide.progress = progress;
 				if (progress < 1) continue;
 				slide.cancel();

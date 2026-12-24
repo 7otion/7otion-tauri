@@ -277,10 +277,10 @@ describe('onDelete', () => {
 	}
 
 	async function rows(table: string): Promise<number> {
-		const { rows } = await Model.database.run(
+		const counted = await Model.database.run(
 			new Statement(`SELECT COUNT(*) AS n FROM ${table}`),
 		);
-		return Number(rows[0]!['n']);
+		return Number(counted.rows[0]!['n']);
 	}
 
 	async function shelfWithBooks(): Promise<{ shelf: Shelf; books: Book[] }> {

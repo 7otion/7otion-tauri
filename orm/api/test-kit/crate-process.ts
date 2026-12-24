@@ -300,8 +300,8 @@ export class CrateProcess {
 	private async send(command: string, args: object): Promise<unknown> {
 		const socket = await this.socket;
 		const id = this.next++;
-		const settled = new Promise((resolve, reject) => {
-			this.waiting.set(id, { resolve, reject });
+		const settled = new Promise((answer, fail) => {
+			this.waiting.set(id, { resolve: answer, reject: fail });
 		});
 
 		socket.send(JSON.stringify({ id, cmd: command, args }));
@@ -315,7 +315,7 @@ export class CrateProcess {
 		} else if (command === 'commit' || command === 'rollback') {
 			this.transactions.delete(args.tx);
 		} else if (command === 'close') {
-			for (const [tx, handle] of [...this.transactions]) {
+			for (const [tx, handle] of this.transactions) {
 				if (handle === args.handle) this.transactions.delete(tx);
 			}
 		} else if (
@@ -327,7 +327,7 @@ export class CrateProcess {
 	}
 
 	private connect(): Promise<WebSocket> {
-		return new Promise((resolve, reject) => {
+		return new Promise((connected, failed) => {
 			let url: string | null = null;
 			let isReady = false;
 			let socket: WebSocket | null = null;
@@ -335,25 +335,29 @@ export class CrateProcess {
 			const open = () => {
 				if (socket || !url || !isReady) return;
 				socket = new BunWebSocket(url, { headers: { Origin: ORIGIN } });
-				socket.onopen = () => {
+				socket.addEventListener('open', () => {
 					socket!.send(
 						JSON.stringify({
 							subscribe: WRITTEN,
 							target: { kind: 'Any' },
 						}),
 					);
-					resolve(socket!);
-				};
-				socket.onerror = () =>
-					reject(new Error('[test] The harness refused the socket.'));
-				socket.onmessage = event =>
-					this.settle(JSON.parse(String(event.data)) as Answer);
-				socket.onclose = () => {
-					for (const { reject } of this.waiting.values()) {
-						reject(new Error('[test] The harness process ended.'));
+					connected(socket!);
+				});
+				socket.addEventListener('error', () =>
+					failed(new Error('[test] The harness refused the socket.')),
+				);
+				socket.addEventListener('message', event =>
+					this.settle(JSON.parse(String(event.data)) as Answer),
+				);
+				socket.addEventListener('close', () => {
+					for (const call of this.waiting.values()) {
+						call.reject(
+							new Error('[test] The harness process ended.'),
+						);
 					}
 					this.waiting.clear();
-				};
+				});
 			};
 
 			this.reading = this.read(line => {
@@ -361,7 +365,7 @@ export class CrateProcess {
 				if (line.includes(READY)) isReady = true;
 				open();
 			}).then(() =>
-				reject(
+				failed(
 					new Error('[test] The harness ended before it listened.'),
 				),
 			);

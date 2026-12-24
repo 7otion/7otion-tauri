@@ -434,18 +434,18 @@ describe('a loaded value that names models in reads', () => {
 		const before = following(db);
 		const scope = new TabScope();
 		const tab = TabCensus.get(scope);
-		const census = Census.get();
+		const connected = Census.get();
 		await tab.users.settled();
-		await census.users.settled();
+		await connected.users.settled();
 
 		await User.create({ name: 'Ann' });
 		expect(await tab.users.settled()).toBe(1);
-		expect(await census.users.settled()).toBe(1);
+		expect(await connected.users.settled()).toBe(1);
 		expect(following(db)).toBe(before + 2);
 
 		scope.end();
 		await User.create({ name: 'Bob' });
-		expect(await census.users.settled()).toBe(2);
+		expect(await connected.users.settled()).toBe(2);
 		expect(tab.runs).toBe(2);
 		expect(following(db)).toBe(before + 1);
 

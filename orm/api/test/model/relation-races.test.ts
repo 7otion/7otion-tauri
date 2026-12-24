@@ -12,6 +12,7 @@ import { Column } from '../../src/schema/column';
 import { Held } from '../harness/held';
 import { Post, Role, User } from '../harness/models';
 import { OrmBed } from '../harness/orm';
+import { until } from '../harness/until';
 import { rejection } from '../../test-kit/rejection';
 
 class Person extends Model<typeof Person.schema> {
@@ -204,7 +205,7 @@ describe('lazy loads racing', () => {
 		};
 
 		const loading = ann.load('posts.comments');
-		while (!held) await new Promise(resolve => setTimeout(resolve, 0));
+		await until(() => held);
 		post.$relations.clear('comments');
 		release();
 		await loading;

@@ -539,7 +539,7 @@ export class LoadedRelations {
 
 	/** @internal The loads on their way for `name` and beneath it are joined by no later call. */
 	forget(name: string): void {
-		for (const path of [...this.promises.keys()]) {
+		for (const path of this.promises.keys()) {
 			if (path === name || path.startsWith(`${name}.`))
 				this.promises.delete(path);
 		}

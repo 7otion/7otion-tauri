@@ -138,7 +138,7 @@ describe('the language store', () => {
 		await settle();
 		const error = await mislabelled
 			.options()
-			.catch((error: unknown) => error);
+			.catch((reason: unknown) => reason);
 		expect(String(error)).toContain('must be "fr"');
 	});
 });
@@ -148,7 +148,7 @@ describe('installing', () => {
 		installed.readable['/downloads/ru.toml'] = RUSSIAN_FILE;
 		const error = await language
 			.install('/downloads/ru.toml')
-			.catch((error: unknown) => error);
+			.catch((reason: unknown) => reason);
 		expect(error).toBeInstanceOf(LanguageError);
 		expect((error as LanguageError).reason).toBe('builtIn');
 		expect(installed.copied).toEqual([]);

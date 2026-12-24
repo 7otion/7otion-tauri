@@ -152,7 +152,7 @@ export class ModelUpdate<M extends Model> {
 		const landed: Landed<M>[] = rows.map(row => {
 			const { sent, rekeyed } = row;
 			const model = this.instanceOf(row);
-			const before = model.$attributes.persistedKeySignature();
+			const keyBefore = model.$attributes.persistedKeySignature();
 			const calculated = computed.get(row.model) ?? {};
 			const changes = this.changesBetween(model, {
 				...sent,
@@ -170,11 +170,11 @@ export class ModelUpdate<M extends Model> {
 			let replaced: Model | undefined;
 			if (
 				rekeyed &&
-				model.$attributes.persistedKeySignature() !== before
+				model.$attributes.persistedKeySignature() !== keyBefore
 			) {
 				const { tx } = lifecycle;
 				const map = IdentityMap.holding(model);
-				const left = map.leave(model, before, tx);
+				const left = map.leave(model, keyBefore, tx);
 				const taken = map.take(model, tx);
 				for (const undo of [left, taken.undo]) tx?.onRollback(undo);
 				replaced = taken.replaced;

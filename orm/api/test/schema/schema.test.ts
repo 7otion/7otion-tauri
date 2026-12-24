@@ -247,16 +247,16 @@ describe('Table', () => {
 					},
 				}),
 		).toThrow('single-column');
-		const table = new Table({
+		const computed = new Table({
 			table: 't',
 			columns: {
 				a: Column.integer().primary(),
 				b: Column.integer().generated(),
 			},
 		});
-		expect(table.primaryKey.generated).toBeNull();
-		expect(table.computed).toEqual(['b']);
-		expect(table.fillable('b')).toBe(false);
+		expect(computed.primaryKey.generated).toBeNull();
+		expect(computed.computed).toEqual(['b']);
+		expect(computed.fillable('b')).toBe(false);
 	});
 
 	test('timestamps must be declared, as date columns', () => {

@@ -53,7 +53,7 @@ describe('writing a row whose other instance wrote it in the same transaction', 
 		const { db, post } = await open();
 		const heard: unknown[] = [];
 		Post.registerEvent('update:committed', written => {
-			for (const [, { published }] of written) heard.push(published);
+			for (const [, changes] of written) heard.push(changes.published);
 		});
 
 		await db.transaction(async tx => {

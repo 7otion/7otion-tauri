@@ -40,13 +40,13 @@ describe('a live value read while a write lands', () => {
 	afterEach(() => {
 		held?.restore();
 		held = null;
-		made.splice(0).forEach(mount => mount.unmount());
+		made.splice(0).forEach(shown => shown.unmount());
 	});
 
 	const mount = <T>(make: () => T): T => {
-		const mount = mounted(make);
-		made.push(mount);
-		return mount.made;
+		const shown = mounted(make);
+		made.push(shown);
+		return shown.made;
 	};
 
 	async function open(seed: string[] = []): Promise<void> {
@@ -85,9 +85,9 @@ describe('a live value read while a write lands', () => {
 		await open();
 		const scan = await landedFirst(
 			() => {
-				const scan = Scan.get();
+				const built = Scan.get();
 				flushSync();
-				return scan;
+				return built;
 			},
 			() => User.create({ name: 'Ann', active: true }),
 		);

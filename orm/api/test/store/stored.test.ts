@@ -27,7 +27,7 @@ class Rows implements StoredBackend {
 
 	erase(prefix: string): void {
 		this.calls.push(`erase ${prefix}`);
-		for (const key of [...this.kept.keys()]) {
+		for (const key of this.kept.keys()) {
 			if (key.startsWith(prefix)) this.kept.delete(key);
 		}
 	}
