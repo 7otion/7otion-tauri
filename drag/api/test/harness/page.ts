@@ -1,5 +1,7 @@
-const ROW_LEFT_PX = 0;
-const ROW_WIDTH_PX = 200;
+import type { Point } from '../../src/drag-session.svelte';
+
+const LIST_WIDTH_PX = 200;
+export const ITEM_WIDTH_PX = 100;
 
 /** A slide begun with `animate`, at the point `page.slideTo` puts it. */
 export class FakeAnimation {
@@ -8,12 +10,16 @@ export class FakeAnimation {
 
 	constructor(
 		private readonly element: FakeElement,
-		readonly from: number,
-		readonly to: number,
+		readonly from: Point,
+		readonly to: Point,
 	) {}
 
-	get offset(): number {
-		return this.from + (this.to - this.from) * this.progress;
+	get offset(): Point {
+		const { from, to, progress } = this;
+		return {
+			x: from.x + (to.x - from.x) * progress,
+			y: from.y + (to.y - from.y) * progress,
+		};
 	}
 
 	cancel(): void {
@@ -21,9 +27,9 @@ export class FakeAnimation {
 	}
 }
 
-type Rect = Pick<DOMRect, 'top' | 'height' | 'bottom' | 'left' | 'width'>;
+type Rect = Omit<DOMRect, 'x' | 'y' | 'toJSON'>;
 
-/** What the library uses of an element, laid out as a column of its children. */
+/** What the library uses of an element, laid out as a column of its children or as a grid of them. */
 export class FakeElement extends EventTarget {
 	readonly children: FakeElement[] = [];
 	readonly dataset: Record<string, string | undefined> = {};
@@ -38,12 +44,18 @@ export class FakeElement extends EventTarget {
 	};
 	readonly offsetParent = null;
 	readonly clientTop = 0;
+	readonly clientLeft = 0;
 	parentElement: FakeElement | null = null;
+	overflowX = 'visible';
 	overflowY = 'visible';
 	/** Where it stands on the page, for an element that is not a row. */
 	pageTop = 0;
+	width = 0;
 	height = 0;
 	gap = 0;
+	/** How many items of a grid stand one below another before the next column; null for a list. */
+	lines: number | null = null;
+	#scrollLeft = 0;
 	#scrollTop = 0;
 
 	constructor(readonly tagName: string) {
@@ -61,22 +73,54 @@ export class FakeElement extends EventTarget {
 		this.append(...children);
 	}
 
-	get contentHeight(): number {
-		const gaps = Math.max(0, this.children.length - 1) * this.gap;
-		return this.children.reduce(
-			(sum, child) => sum + child.offsetHeight,
-			gaps,
-		);
+	/** Its children in the first column, which is all of them in a list. */
+	private get firstColumn(): FakeElement[] {
+		return this.children.slice(0, this.lines ?? this.children.length);
+	}
+
+	get scrollHeight(): number {
+		const children = this.firstColumn;
+		const gaps = Math.max(0, children.length - 1) * this.gap;
+		return children.reduce((sum, child) => sum + child.offsetHeight, gaps);
+	}
+
+	get scrollWidth(): number {
+		if (!this.lines) return this.children[0]?.offsetWidth ?? 0;
+		const columns = Math.ceil(this.children.length / this.lines);
+		return columns * (ITEM_WIDTH_PX + this.gap) - this.gap;
 	}
 
 	get offsetHeight(): number {
-		return this.height || this.contentHeight;
+		return this.height || this.scrollHeight;
+	}
+
+	get offsetWidth(): number {
+		if (this.width) return this.width;
+		if (this.parentElement?.lines) return ITEM_WIDTH_PX;
+		return this.lines ? this.scrollWidth : LIST_WIDTH_PX;
+	}
+
+	get clientHeight(): number {
+		return this.offsetHeight;
+	}
+
+	get clientWidth(): number {
+		return this.offsetWidth;
+	}
+
+	get offsetLeft(): number {
+		const parent = this.parentElement;
+		if (!parent?.lines) return 0;
+		const column = Math.floor(parent.children.indexOf(this) / parent.lines);
+		return column * (ITEM_WIDTH_PX + parent.gap);
 	}
 
 	get offsetTop(): number {
 		const parent = this.parentElement;
 		if (!parent || this.dataset.dragKey === undefined) return 0;
-		const above = parent.children.slice(0, parent.children.indexOf(this));
+		const at = parent.children.indexOf(this);
+		const inColumn = parent.lines ? at % parent.lines : at;
+		const above = parent.children.slice(at - inColumn, at);
 		return above.reduce(
 			(sum, row) => sum + row.offsetHeight + parent.gap,
 			0,
@@ -88,38 +132,50 @@ export class FakeElement extends EventTarget {
 	}
 
 	set scrollTop(value: number) {
-		const most = Math.max(0, this.contentHeight - this.offsetHeight);
+		const most = Math.max(0, this.scrollHeight - this.clientHeight);
 		this.#scrollTop = Math.min(Math.max(value, 0), most);
 	}
 
+	get scrollLeft(): number {
+		return this.#scrollLeft;
+	}
+
+	set scrollLeft(value: number) {
+		const most = Math.max(0, this.scrollWidth - this.clientWidth);
+		this.#scrollLeft = Math.min(Math.max(value, 0), most);
+	}
+
 	/** How far it is seen from its own place. */
-	get shift(): number {
+	get shift(): Point {
 		const [slide] = this.animations;
-		if (slide) return slide.offset;
-		const [, y] = this.style.translate.split(' ');
-		return y ? parseFloat(y) : 0;
+		return slide ? slide.offset : pointOf(this.style.translate);
 	}
 
 	getBoundingClientRect(): Rect {
 		const parent = this.parentElement;
-		const origin = parent
-			? parent.getBoundingClientRect().top - parent.scrollTop
-			: this.pageTop;
-		const top = origin + this.offsetTop + this.shift;
+		const around = parent?.getBoundingClientRect();
+		const left =
+			(around ? around.left - parent!.scrollLeft : 0) +
+			this.offsetLeft +
+			this.shift.x;
+		const top =
+			(around ? around.top - parent!.scrollTop : this.pageTop) +
+			this.offsetTop +
+			this.shift.y;
+		const width = this.offsetWidth;
 		const height = this.offsetHeight;
 		return {
 			top,
 			height,
 			bottom: top + height,
-			left: ROW_LEFT_PX,
-			width: ROW_WIDTH_PX,
+			left,
+			width,
+			right: left + width,
 		};
 	}
 
 	animate({ translate }: { translate: [string, string] }): FakeAnimation {
-		const [from, to] = translate.map(value =>
-			parseFloat(value.split(' ')[1]!),
-		) as [number, number];
+		const [from, to] = translate.map(pointOf) as [Point, Point];
 		const slide = new FakeAnimation(this, from, to);
 		this.animations.add(slide);
 		return slide;
@@ -141,13 +197,11 @@ export class FakeElement extends EventTarget {
 		return this.parentElement?.closest(selector) ?? null;
 	}
 
-	querySelector(selector: string): FakeElement | null {
-		for (const child of this.children) {
-			if (child.matches(selector)) return child;
-			const found = child.querySelector(selector);
-			if (found) return found;
-		}
-		return null;
+	querySelectorAll(selector: string): FakeElement[] {
+		return this.children.flatMap(child => [
+			...(child.matches(selector) ? [child] : []),
+			...child.querySelectorAll(selector),
+		]);
 	}
 
 	contains(other: FakeElement | null): boolean {
@@ -156,12 +210,17 @@ export class FakeElement extends EventTarget {
 	}
 }
 
+function pointOf(translate: string): Point {
+	const [x, y] = translate.split(' ');
+	return { x: parseFloat(x!) || 0, y: y ? parseFloat(y) : 0 };
+}
+
 /** The browser around the elements: its pointer, its frames, and what is under a point. */
 class Page {
 	readonly body = new FakeElement('body');
 	/** What `elementFromPoint` answers. */
 	under: FakeElement | null = null;
-	#y = 0;
+	#pointer: Point = { x: 0, y: 0 };
 	#frames = new Map<number, (now: number) => void>();
 	#lastFrame = 0;
 
@@ -175,9 +234,10 @@ class Page {
 				elementFromPoint: () => this.under,
 			},
 			getComputedStyle: (element: FakeElement) => ({
+				overflowX: element.overflowX,
 				overflowY: element.overflowY,
 				position: element.style.position || 'static',
-				translate: element.shift ? `0px ${element.shift}px` : 'none',
+				translate: `${element.shift.x}px ${element.shift.y}px`,
 			}),
 			matchMedia: () => ({ matches: false }),
 			requestAnimationFrame: (run: (now: number) => void) => {
@@ -199,15 +259,15 @@ class Page {
 		target: FakeElement,
 		init: { button?: number } = {},
 	): void {
-		const { top, height } = target.getBoundingClientRect();
-		this.#y = top + height / 2;
+		const { left, top, width, height } = target.getBoundingClientRect();
+		this.#pointer = { x: left + width / 2, y: top + height / 2 };
 		const event = this.pointer('pointerdown', init);
 		Object.defineProperty(event, 'target', { value: target });
 		on.dispatchEvent(event);
 	}
 
-	moveTo(y: number): void {
-		this.#y = y;
+	moveTo(y: number, x = this.#pointer.x): void {
+		this.#pointer = { x, y };
 		window.dispatchEvent(this.pointer('pointermove'));
 	}
 
@@ -250,8 +310,8 @@ class Page {
 		return Object.assign(new Event(type, { cancelable: true }), {
 			button: 0,
 			isPrimary: true,
-			clientX: 50,
-			clientY: this.#y,
+			clientX: this.#pointer.x,
+			clientY: this.#pointer.y,
 			...init,
 		});
 	}

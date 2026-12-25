@@ -60,8 +60,8 @@ chosen language through one signal, so large lists stay cheap.
 ## drag
 
 Drag and drop for lists in Svelte: rows lift and the others slide out of the
-way, in plain and virtual lists, several at once, and from one list into
-another.
+way, in plain and virtual lists and in grids, several at once, and from one list
+into another.
 
 - [`drag/api`](drag/api): the TypeScript package (`@7otion-tauri/drag`)
 

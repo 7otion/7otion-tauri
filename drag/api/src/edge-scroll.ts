@@ -1,28 +1,64 @@
-const EDGE_PX = 48;
-const MAX_PX_PER_MS = 2.3;
+import type { Point } from './drag-session.svelte';
 
-/** Scrolls a list while the pointer is held near the top or bottom edge of what scrolls it. */
+const EDGE_PX = 48;
+
+const AXES = {
+	x: {
+		coordinate: 'x',
+		overflow: 'overflowX',
+		content: 'scrollWidth',
+		view: 'clientWidth',
+		scrolled: 'scrollLeft',
+		start: 'left',
+		end: 'right',
+		// Columns are wide, and would rush by at the speed of rows.
+		maxPxPerMs: 1.2,
+	},
+	y: {
+		coordinate: 'y',
+		overflow: 'overflowY',
+		content: 'scrollHeight',
+		view: 'clientHeight',
+		scrolled: 'scrollTop',
+		start: 'top',
+		end: 'bottom',
+		maxPxPerMs: 2.3,
+	},
+} as const;
+
+/** Scrolls a list along one axis while the pointer is held near an edge of what scrolls it. */
 export class EdgeScroll {
+	readonly #axis: (typeof AXES)[keyof typeof AXES];
 	readonly #scroller: HTMLElement | null;
+	/** Scrolls no further than to the end of this. */
+	readonly #limit: HTMLElement | null;
 	#speed = 0;
 	/** What a frame was too short to scroll: an element scrolls by whole pixels. */
 	#remainder = 0;
 
-	constructor(list: HTMLElement) {
-		this.#scroller = EdgeScroll.scrollerOf(list);
+	constructor(
+		list: HTMLElement,
+		axis: keyof typeof AXES,
+		limit: HTMLElement | null = null,
+	) {
+		this.#axis = AXES[axis];
+		this.#scroller = this.scrollerOf(list);
+		this.#limit = limit;
 	}
 
 	get bounds(): DOMRect | null {
 		return this.#scroller?.getBoundingClientRect() ?? null;
 	}
 
-	aim(y: number): void {
+	aim(point: Point): void {
 		const { bounds } = this;
 		if (!bounds) return;
-		const above = bounds.top + EDGE_PX - y;
-		const below = y - (bounds.bottom - EDGE_PX);
-		if (above > 0) this.#speed = -EdgeScroll.speedAt(above);
-		else if (below > 0) this.#speed = EdgeScroll.speedAt(below);
+		const { coordinate, start, end } = this.#axis;
+		const at = point[coordinate];
+		const before = bounds[start] + EDGE_PX - at;
+		const beyond = at - (bounds[end] - EDGE_PX);
+		if (before > 0) this.#speed = -this.speedAt(before);
+		else if (beyond > 0) this.#speed = this.speedAt(beyond);
 		else this.stop();
 	}
 
@@ -33,24 +69,39 @@ export class EdgeScroll {
 
 	/** Returns whether the list moved under the pointer. */
 	tick(elapsedMs: number): boolean {
-		if (!this.#speed || !this.#scroller) return false;
+		if (!this.#speed || !this.#scroller || this.isAtLimit) return false;
+		const { scrolled } = this.#axis;
 		const distance = this.#speed * elapsedMs + this.#remainder;
 		const whole = Math.trunc(distance);
 		this.#remainder = distance - whole;
-		const before = this.#scroller.scrollTop;
-		this.#scroller.scrollTop += whole;
-		return this.#scroller.scrollTop !== before;
+		const before = this.#scroller[scrolled];
+		this.#scroller[scrolled] += whole;
+		return this.#scroller[scrolled] !== before;
 	}
 
-	private static speedAt(depth: number): number {
-		return Math.min(1, depth / EDGE_PX) * MAX_PX_PER_MS;
+	private get isAtLimit(): boolean {
+		if (!this.#limit || this.#limit === this.#scroller) return false;
+		const { start, end } = this.#axis;
+		const limit = this.#limit.getBoundingClientRect();
+		const bounds = this.bounds!;
+		return this.#speed < 0
+			? limit[start] >= bounds[start]
+			: limit[end] <= bounds[end];
 	}
 
-	private static scrollerOf(list: HTMLElement): HTMLElement | null {
+	private speedAt(depth: number): number {
+		return Math.min(1, depth / EDGE_PX) * this.#axis.maxPxPerMs;
+	}
+
+	private scrollerOf(list: HTMLElement): HTMLElement | null {
+		const { overflow, content, view } = this.#axis;
 		let element: HTMLElement | null = list;
 		while (element && element !== document.body) {
-			const { overflowY } = getComputedStyle(element);
-			if (overflowY === 'auto' || overflowY === 'scroll') return element;
+			const value = getComputedStyle(element)[overflow];
+			// What scrolls sideways alone is `auto` both ways.
+			const isLonger = element[content] > element[view];
+			if ((value === 'auto' || value === 'scroll') && isLonger)
+				return element;
 			element = element.parentElement;
 		}
 		return null;

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import BetweenLists from './between-lists.svelte';
+	import Grid from './grid.svelte';
 	import PlainList from './plain-list.svelte';
 	import VirtualList from './virtual-list.svelte';
 
@@ -27,6 +28,16 @@
 		<h2>Between lists</h2>
 		<p>Drag from the shelf into the bag and back. The bag sorts too.</p>
 		<BetweenLists />
+	</section>
+	<section class="wide">
+		<h2>Grid that fills columns</h2>
+		<p>Hold at a side to scroll. Ctrl+click selects several.</p>
+		<Grid count={31} isSideways />
+	</section>
+	<section>
+		<h2>Grid that fills rows</h2>
+		<p>As many columns as fit. Hold at an edge to scroll.</p>
+		<Grid count={40} />
 	</section>
 </main>
 
@@ -65,6 +76,9 @@
 		grid-template-columns: repeat(3, minmax(0, 1fr));
 		gap: 32px;
 		padding: 24px;
+	}
+	.wide {
+		grid-column: span 2;
 	}
 	p {
 		min-height: 40px;

@@ -1,15 +1,20 @@
 import { flushSync } from 'svelte';
 
-import { DragList, type DragListOptions } from '../../src/drag-list.svelte';
+import type { DragListOptions } from '../../src/drag-list-options';
+import { DragList } from '../../src/drag-list.svelte';
 import { FakeElement, page } from './page';
 
-type ShownOptions = Partial<DragListOptions<string>> & {
+export type ShownOptions = Partial<DragListOptions<string>> & {
 	/** Row heights by key; 20 for the others. */
 	heights?: Record<string, number>;
 	gap?: number;
 	hasHandle?: boolean;
 	/** The height of a scrolling element around the list. */
 	viewport?: number;
+	/** How many items of a grid stand one below another before the next column. */
+	lines?: number;
+	/** The width of an element around the list that scrolls sideways. */
+	viewportWidth?: number;
 };
 
 const ROW_PX = 20;
@@ -31,10 +36,14 @@ export class ShownList {
 		this.keys = [...keys];
 		this.#options = options;
 		this.element.gap = options.gap ?? 0;
-		if (options.viewport) {
+		this.element.lines = options.lines ?? null;
+		if (options.viewport || options.viewportWidth) {
 			this.scroller = new FakeElement('div').append(this.element);
+			// As in a browser, where one of the two makes both scroll.
+			this.scroller.overflowX = 'auto';
 			this.scroller.overflowY = 'auto';
-			this.scroller.height = options.viewport;
+			this.scroller.height = options.viewport ?? 0;
+			this.scroller.width = options.viewportWidth ?? 0;
 		}
 		(this.scroller ?? this.element).pageTop = LIST_TOP;
 		this.unmount = $effect.root(() => {
@@ -83,6 +92,17 @@ export class ShownList {
 			.join(' ');
 	}
 
+	/** Where each item of a grid is seen, from the corner of the list, in the order of the list. */
+	get corners(): string {
+		const list = this.element.getBoundingClientRect();
+		return this.keys
+			.map(key => {
+				const { left, top } = this.row(key).getBoundingClientRect();
+				return `${key}${left - list.left},${top - list.top}`;
+			})
+			.join(' ');
+	}
+
 	/** Whether the library left nothing on the rows. */
 	get isClean(): boolean {
 		return this.element.children.every(
@@ -92,12 +112,12 @@ export class ShownList {
 		);
 	}
 
-	/** Presses `key`'s row, or its handle, and carries it `distance` down; the page is up to date after it, as between two events of a pointer. */
-	drag(key: string, distance: number): void {
+	/** Presses `key`'s row, or its handle, and carries it `down` and `right`; the page is up to date after it, as between two events of a pointer. */
+	drag(key: string, down: number, right = 0): void {
 		const row = this.row(key);
-		const { top, height } = row.getBoundingClientRect();
+		const { left, top, width, height } = row.getBoundingClientRect();
 		page.press(this.element, row.children[0] ?? row);
-		page.moveTo(top + height / 2 + distance);
+		page.moveTo(top + height / 2 + down, left + width / 2 + right);
 		flushSync();
 	}
 

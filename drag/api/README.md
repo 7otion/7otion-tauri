@@ -1,12 +1,14 @@
 # @7otion-tauri/drag
 
-Drag and drop for lists in Svelte. The grabbed row lifts and follows the
-pointer inside its list, and the others slide out of its way.
+Drag and drop for lists and grids in Svelte. The grabbed row lifts and follows
+the pointer inside its list, and the others slide out of its way.
 
 - **One class.** A `DragList` per list, no provider around it. The list takes
   one attachment and each row a `data-drag-key`.
 - **Plain lists.** Rows of any height and any gap, in a dialog or out of it. The
   library moves them; the markup stays an ordinary `{#each}`.
+- **Grids.** Items of one size in rows and columns, whichever the page fills
+  first.
 - **Virtual lists.** Thousands of rows, placed by the app's own virtualizer from
   the order the library previews.
 - **Several rows at once.** A selection, or a heading with its rows, travels as
@@ -47,12 +49,14 @@ Not on npm yet. Use it from source with a Vite alias to
 ## Documentation
 
 - [Sorting a list](docs/sorting.md)
+- [Grids](docs/grids.md)
 - [Virtual lists](docs/virtual-lists.md)
 - [Between lists](docs/between-lists.md)
 
 ## Limitations
 
-- Lists run top to bottom. There are no horizontal lists and no grids.
+- Items beside each other have to be of one size.
+- A grid takes in no rows of another list and can't be virtual.
 - There is no dragging by keyboard.
 - Holding at an edge scrolls the nearest scrolling parent, not the page itself.
 

@@ -85,6 +85,32 @@ describe('starting a drag', () => {
 		expect(shown.list.isLifted('c')).toBe(false);
 	});
 
+	test('a handle in a list inside a row does not drag the row', () => {
+		const outer = sorted('ab', { hasHandle: true });
+		const inner = sorted('xy', { hasHandle: true, carried: () => [] });
+		outer.row('a').append(inner.element);
+		const innerHandle = inner.row('x').children[0]!;
+		// A press goes from the inner list on to the outer one.
+		page.press(inner.element, innerHandle);
+		page.press(outer.element, innerHandle);
+		page.moveTo(400);
+		expect(inner.list.isDragging).toBe(false);
+		expect(outer.list.isDragging).toBe(false);
+		page.release();
+
+		outer.drag('a', 25);
+		expect(outer.list.isDragging).toBe(true);
+	});
+
+	test('a row whose only handles are in a list inside it needs none', () => {
+		const outer = sorted('ab');
+		outer.row('a').append(sorted('xy', { hasHandle: true }).element);
+		page.press(outer.element, outer.row('a'));
+		page.moveTo(400);
+
+		expect(outer.list.isDragging).toBe(true);
+	});
+
 	test('a locked list and a row that carries nothing stay put', () => {
 		let isLocked = true;
 		const shown = sorted('abc', {
@@ -164,6 +190,17 @@ describe('dragging a row', () => {
 
 		expect(shown.row('e').getBoundingClientRect().top).toBe(before + 15);
 		expect(shown.list.order.join('')).toBe('abcdfeghij');
+	});
+
+	test('it stays under the pointer when the wheel scrolls the list', () => {
+		const shown = sorted('abcdefghij', { viewport: 100 });
+		shown.drag('a', 25);
+		const before = shown.row('a').getBoundingClientRect().top;
+		shown.scroller!.scrollTop = 40;
+		window.dispatchEvent(new Event('scroll'));
+
+		expect(shown.row('a').getBoundingClientRect().top).toBe(before);
+		expect(shown.list.order.join('')).toBe('bcdaefghij');
 	});
 
 	test('it scrolls at an edge, and the row stays under the pointer', () => {

@@ -15,7 +15,7 @@ function scrolling(): { scroll: EdgeScroll; scroller: FakeElement } {
 	scroller.height = VIEWPORT_PX;
 	scroller.pageTop = TOP;
 	return {
-		scroll: new EdgeScroll(list as unknown as HTMLElement),
+		scroll: new EdgeScroll(list as unknown as HTMLElement, 'y'),
 		scroller,
 	};
 }
@@ -23,7 +23,7 @@ function scrolling(): { scroll: EdgeScroll; scroller: FakeElement } {
 /** How far it scrolls in `ms`, a frame every `frameMs`. */
 function scrolled(y: number, ms: number, frameMs: number): number {
 	const { scroll, scroller } = scrolling();
-	scroll.aim(y);
+	scroll.aim({ x: 0, y });
 	for (let at = 0; at < ms; at += frameMs) scroll.tick(frameMs);
 	return scroller.scrollTop;
 }
@@ -52,7 +52,7 @@ describe('holding a drag at an edge', () => {
 	test('scrolls back up, and says so only while the list moves', () => {
 		const { scroll, scroller } = scrolling();
 		scroller.scrollTop = 30;
-		scroll.aim(TOP + 1);
+		scroll.aim({ x: 0, y: TOP + 1 });
 
 		expect(scroll.tick(10)).toBe(true);
 		scroll.tick(1000);
@@ -63,10 +63,39 @@ describe('holding a drag at an edge', () => {
 	test('does nothing for a list that nothing scrolls', () => {
 		const scroll = new EdgeScroll(
 			new FakeElement('ul') as unknown as HTMLElement,
+			'y',
 		);
-		scroll.aim(0);
+		scroll.aim({ x: 0, y: 0 });
 
 		expect(scroll.bounds).toBeNull();
 		expect(scroll.tick(100)).toBe(false);
+	});
+
+	test('passes over an element that has nothing to scroll that way', () => {
+		const { scroller } = scrolling();
+		const row = new FakeElement('div');
+		row.overflowY = 'auto';
+		row.append(...scroller.children);
+		scroller.replaceChildren(row);
+		const [list] = row.children;
+		const scroll = new EdgeScroll(list as unknown as HTMLElement, 'y');
+
+		expect(scroll.bounds).toMatchObject({ height: VIEWPORT_PX });
+	});
+
+	test('goes no further than to the end of its limit', () => {
+		const { scroller } = scrolling();
+		const limit = new FakeElement('ul');
+		limit.height = 300;
+		const below = new FakeElement('p');
+		below.height = 700;
+		scroller.replaceChildren(limit, below);
+		const list = limit as unknown as HTMLElement;
+		const scroll = new EdgeScroll(list, 'y', list);
+		scroll.aim({ x: 0, y: TOP + VIEWPORT_PX });
+		for (let frames = 0; frames < 100; frames++) scroll.tick(1);
+
+		expect(scroller.scrollTop).toBeGreaterThanOrEqual(100);
+		expect(scroller.scrollTop).toBeLessThan(105);
 	});
 });

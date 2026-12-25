@@ -119,6 +119,11 @@ export class DragSession {
 		window.addEventListener('pointercancel', cancel, { signal });
 		window.addEventListener('blur', cancel, { signal });
 		window.addEventListener('keydown', keydown, { signal, capture: true });
+		// The wheel moves the rows under a pointer that holds still.
+		window.addEventListener('scroll', () => this.track(), {
+			signal,
+			capture: true,
+		});
 		DragSession.keepPointer(signal);
 		const stopTicking = this.startTicking();
 		const { cursor } = document.body.style;

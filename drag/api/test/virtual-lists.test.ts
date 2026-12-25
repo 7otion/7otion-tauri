@@ -2,13 +2,18 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { flushSync } from 'svelte';
 
 import { page } from './harness/page';
-import { Save, settled, ShownList } from './harness/shown-list.svelte';
+import {
+	Save,
+	settled,
+	ShownList,
+	type ShownOptions,
+} from './harness/shown-list.svelte';
 
 afterEach(() => ShownList.clear());
 
 function virtual(
 	keys: string,
-	options: ConstructorParameters<typeof ShownList>[1] = {},
+	options: Omit<ShownOptions, 'layout'> = {},
 ): ShownList {
 	return new ShownList(keys, {
 		virtual: { heightOf: () => 20 },

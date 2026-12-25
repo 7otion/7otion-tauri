@@ -29,7 +29,8 @@ effects have to run just before and just after that component's rows change.
 - `data-drag-key` goes on each row, with the same key `keys` gives. Two keys that
   read the same as text, `1` and `'1'`, can't be in one list.
 - `data-drag-handle` is optional. A row that holds one is dragged only by it; a
-  row without one is dragged from anywhere but a text field.
+  row without one is dragged from anywhere but a text field. A handle in a list
+  inside a row belongs to that list's row.
 
 Give a handle `touch-action: none` when the app is used by touch, or the browser
 scrolls instead.
@@ -43,6 +44,7 @@ scrolls instead.
 | `carried`        | The keys that travel when one is grabbed, that one included. An empty list: it stays put. |
 | `isLocked`       | No drag starts while it says true, as while a filter hides rows.                          |
 | `canDropBetween` | Whether rows may be dropped between two others. Without it they may anywhere.             |
+| `layout`         | `'grid'` for items in rows and columns, see [Grids](grids.md).                            |
 | `onEnd`          | Runs after every drag of these rows, told whether it changed anything.                    |
 
 A selection travels together like this, and a heading with its rows the same way:

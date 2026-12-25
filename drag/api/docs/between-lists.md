@@ -66,6 +66,9 @@ selection:
 </span>
 ```
 
+The first of the keys that is in the list is the grabbed one. When none is, as
+with a selection on another page, the rows go as a ghost.
+
 ## The ghost and the line
 
 Both are shown in the browser's top layer, above dialogs, wherever the component
