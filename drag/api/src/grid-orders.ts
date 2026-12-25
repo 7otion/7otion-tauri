@@ -7,9 +7,14 @@ const DIAGONAL_WEIGHT = 2;
 type Side = 'first' | 'last';
 
 /**
- * The orders the items of a grid can take around the lifted ones. The others make room straight
- * along the way of the grabbed one; where that would part what belongs together, the order counts
- * in which they move least.
+ * How the others make room for the grabbed item: only those on its way, straight towards where it
+ * came from, or all between its old and its new place, which move on by one and keep their order.
+ */
+export type MakeRoom = 'on-the-way' | 'in-order';
+
+/**
+ * The orders the items of a grid can take around the lifted ones. Where making room on the way
+ * would part what belongs together, the order counts in which the others move least.
  */
 export class GridOrders<Key> {
 	readonly #cells: GridCells;
@@ -22,6 +27,7 @@ export class GridOrders<Key> {
 	readonly #openIndexes: readonly number[];
 	/** The others, those together that nothing may be dropped between. */
 	readonly #groups: readonly (readonly Key[])[];
+	readonly #makeRoom: MakeRoom;
 
 	constructor(
 		cells: GridCells,
@@ -29,7 +35,9 @@ export class GridOrders<Key> {
 		lifted: readonly Key[],
 		grabbed: Key,
 		canDropBetween: DropRule<Key>,
+		makeRoom: MakeRoom,
 	) {
+		this.#makeRoom = makeRoom;
 		this.#cells = cells;
 		this.#home = home;
 		this.#homeCells = new Map(home.map((key, cell) => [key, cell]));
@@ -44,6 +52,7 @@ export class GridOrders<Key> {
 	/** The order with the grabbed item in `target`, or as near to it as the items may be dropped. */
 	orderFor(target: number, isRowFirst: boolean): Key[] {
 		const cell = this.reachable(target);
+		if (this.#makeRoom === 'in-order') return this.inLine(cell);
 		const from = this.#homeCells.get(this.#grabbed)!;
 		const straight = [isRowFirst, !isRowFirst]
 			.map(isRow => this.#cells.route(from, cell, isRow))

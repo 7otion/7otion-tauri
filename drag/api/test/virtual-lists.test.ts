@@ -13,7 +13,7 @@ afterEach(() => ShownList.clear());
 
 function virtual(
 	keys: string,
-	options: Omit<ShownOptions, 'layout'> = {},
+	options: Omit<ShownOptions, 'layout' | 'makeRoom'> = {},
 ): ShownList {
 	return new ShownList(keys, {
 		virtual: { heightOf: () => 20 },

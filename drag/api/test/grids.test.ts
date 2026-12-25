@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { flushSync } from 'svelte';
 
 import type { Point } from '../src/drag-session.svelte';
+import type { MakeRoom } from '../src/grid-orders';
 import { GridSorting } from '../src/grid-sorting';
 import { FakeElement, page } from './harness/page';
 import {
@@ -17,7 +18,10 @@ afterEach(() => ShownList.clear());
 /** Items of 100 by 20 in columns of two: ace above bdf. */
 function grid(
 	keys: string,
-	options: Pick<ShownOptions, 'reorder' | 'carried' | 'viewportWidth'> = {},
+	options: Pick<
+		ShownOptions,
+		'reorder' | 'carried' | 'viewportWidth' | 'makeRoom'
+	> = {},
 ): ShownList {
 	const shown: ShownList = new ShownList(keys, {
 		layout: 'grid',
@@ -48,12 +52,14 @@ function sorting(
 		above: string | null,
 		below: string | null,
 	) => boolean = () => true,
+	makeRoom?: MakeRoom,
 ): GridSorting<string> {
 	return new GridSorting(
 		places(keys, columns),
 		new Set(lifted),
 		lifted[0]!,
 		canDropBetween,
+		makeRoom,
 	);
 }
 
@@ -91,6 +97,31 @@ describe('the order in a grid', () => {
 		expect(items.order.join('')).toBe('dbcaefgh');
 		items.moveTo({ x: 100, y: 100 });
 		expect(items.order.join('')).toBe('dbceafgh');
+	});
+
+	const anywhere = () => true;
+
+	test('in order, all between its old and its new place move on by one', () => {
+		const items = sorting('abcdefghi', 3, 'i', anywhere, 'in-order');
+		for (const [x, y, order] of [
+			[0, 0, 'iabcdefgh'],
+			[100, 100, 'abcdiefgh'],
+			[100, 0, 'aibcdefgh'],
+			[200, 200, 'abcdefghi'],
+		] as const) {
+			items.moveTo({ x, y });
+			expect(items.order.join('')).toBe(order);
+		}
+	});
+
+	test('in order, items carried together and what belongs together stay so', () => {
+		const together = sorting('abcdef', 3, 'cd', anywhere, 'in-order');
+		together.moveTo({ x: 200, y: 100 });
+		expect(together.order.join('')).toBe('abefcd');
+
+		const apart = sorting('abBc', 4, 'a', isApart, 'in-order');
+		apart.moveTo({ x: 110, y: 0 });
+		expect(apart.order.join('')).toBe('abBc');
 	});
 
 	test('held where the last row or column is empty, it goes to the end', () => {
@@ -184,6 +215,14 @@ describe('dragging an item of a grid', () => {
 		expect(shown.corners).toBe('a0,0 d0,20 b100,0 c100,20 e200,0 f200,20');
 		await settled();
 		expect(shown.isClean).toBe(true);
+	});
+
+	test('the grid it is made in says how the others make room', async () => {
+		const shown = grid('abcdef', { makeRoom: 'in-order' });
+		shown.drag('f', -20, -200);
+		page.release();
+		await settled();
+		expect(shown.keys.join('')).toBe('fabcde');
 	});
 
 	test('no item jumps when the new order arrives', async () => {

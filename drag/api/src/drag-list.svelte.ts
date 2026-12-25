@@ -344,6 +344,7 @@ export class DragList<Key> implements DragHost {
 			this.#lifted,
 			grabbed,
 			rule,
+			this.#options.makeRoom,
 		);
 	}
 

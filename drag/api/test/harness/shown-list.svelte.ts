@@ -4,7 +4,12 @@ import type { DragListOptions } from '../../src/drag-list-options';
 import { DragList } from '../../src/drag-list.svelte';
 import { FakeElement, page } from './page';
 
-export type ShownOptions = Partial<DragListOptions<string>> & {
+/** `Omit` alone would mix the options of a grid with those of a column. */
+type WithoutKeys<Options> = Options extends unknown
+	? Omit<Options, 'keys'>
+	: never;
+
+export type ShownOptions = WithoutKeys<DragListOptions<string>> & {
 	/** Row heights by key; 20 for the others. */
 	heights?: Record<string, number>;
 	gap?: number;

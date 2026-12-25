@@ -1,6 +1,6 @@
 import type { Point } from './drag-session.svelte';
 import { GridCells, type GridSpot } from './grid-cells';
-import { GridOrders } from './grid-orders';
+import { GridOrders, type MakeRoom } from './grid-orders';
 import type { DropRule } from './lifted-block';
 import type { Sorting } from './sorting';
 
@@ -32,6 +32,7 @@ export class GridSorting<Key> implements Sorting<Key> {
 		lifted: ReadonlySet<Key>,
 		grabbed: Key,
 		canDropBetween: DropRule<Key>,
+		makeRoom: MakeRoom = 'on-the-way',
 	) {
 		const all = [...homes.keys()];
 		this.keys = all.filter(key => lifted.has(key));
@@ -44,6 +45,7 @@ export class GridSorting<Key> implements Sorting<Key> {
 			this.keys,
 			grabbed,
 			canDropBetween,
+			makeRoom,
 		);
 	}
 

@@ -8,9 +8,10 @@
 		count: number;
 		/** Fills columns from top to bottom and scrolls sideways, instead of filling rows and scrolling down. */
 		isSideways?: boolean;
+		makeRoom?: 'on-the-way' | 'in-order';
 	};
 
-	let { count, isSideways = false }: Props = $props();
+	let { count, isSideways = false, makeRoom }: Props = $props();
 
 	// svelte-ignore state_referenced_locally
 	let numbers = $state.raw(Array.from({ length: count }, (_, at) => at + 1));
@@ -18,6 +19,8 @@
 
 	const grid = new DragList<number>({
 		layout: 'grid',
+		// svelte-ignore state_referenced_locally
+		makeRoom,
 		keys: () => numbers,
 		reorder: order => (numbers = order),
 		carried: number => (selected.has(number) ? [...selected] : [number]),

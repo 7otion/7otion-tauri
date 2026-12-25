@@ -36,8 +36,8 @@
 	</section>
 	<section>
 		<h2>Grid that fills rows</h2>
-		<p>As many columns as fit. Hold at an edge to scroll.</p>
-		<Grid count={40} />
+		<p>The others keep their order. Hold at an edge to scroll.</p>
+		<Grid count={40} makeRoom="in-order" />
 	</section>
 </main>
 

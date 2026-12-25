@@ -1,4 +1,5 @@
 import type { Drag } from './drag-session.svelte';
+import type { MakeRoom } from './grid-orders';
 
 export type VirtualRows<Key> = {
 	/** The height a row takes, any gap below it included. */
@@ -36,11 +37,14 @@ type ColumnOptions<Key> = {
 	virtual?: VirtualRows<Key>;
 	/** Where rows of another list may be let go, when that is more than the list's element. */
 	dropArea?: () => HTMLElement | null;
+	makeRoom?: never;
 };
 
 /** Items of one size in several rows and columns. */
 type GridOptions = {
 	layout: 'grid';
+	/** `'in-order'` where the order is read as a list; `'on-the-way'`, which moves fewer items, without it. */
+	makeRoom?: MakeRoom;
 	accepts?: never;
 	insert?: never;
 	virtual?: never;

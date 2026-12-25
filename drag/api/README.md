@@ -8,7 +8,7 @@ the pointer inside its list, and the others slide out of its way.
 - **Plain lists.** Rows of any height and any gap, in a dialog or out of it. The
   library moves them; the markup stays an ordinary `{#each}`.
 - **Grids.** Items of one size in rows and columns, whichever the page fills
-  first.
+  first. The others keep their places as far as they can, or their order.
 - **Virtual lists.** Thousands of rows, placed by the app's own virtualizer from
   the order the library previews.
 - **Several rows at once.** A selection, or a heading with its rows, travels as
