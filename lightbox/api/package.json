@@ -1,0 +1,52 @@
+{
+	"name": "@7otion-tauri/lightbox",
+	"version": "0.0.1",
+	"author": "Burak Kartal",
+	"description": "A full-window viewer for Svelte: pictures to zoom into, any component beside them, and a strip of thumbnails.",
+	"type": "module",
+	"files": [
+		"src",
+		"README.md",
+		"LICENSE"
+	],
+	"keywords": [
+		"lightbox",
+		"gallery",
+		"image-viewer",
+		"zoom",
+		"tauri",
+		"svelte"
+	],
+	"license": "MIT",
+	"svelte": "./src/index.ts",
+	"exports": {
+		".": {
+			"types": "./src/index.ts",
+			"svelte": "./src/index.ts",
+			"default": "./src/index.ts"
+		}
+	},
+	"scripts": {
+		"check": "bun run lint && svelte-check --tsconfig ./tsconfig.json --fail-on-warnings && bun run test",
+		"lint": "oxlint --deny-warnings",
+		"test": "bun test --conditions browser",
+		"demo": "bun demo/build.ts",
+		"format": "prettier --write ."
+	},
+	"devDependencies": {
+		"@sveltejs/ts-content-mapper": "^0.2.2",
+		"@sveltejs/vite-plugin-svelte": "^7.4.0",
+		"@types/bun": "^1.4.2",
+		"happy-dom": "^21.0.4",
+		"oxlint": "^1.99.0",
+		"prettier": "^3",
+		"prettier-plugin-svelte": "^4.1.0",
+		"svelte": "^5.63.0",
+		"svelte-check": "^4.8.2",
+		"typescript": "^7.1.2",
+		"vite": "^8.4.6"
+	},
+	"peerDependencies": {
+		"svelte": "^5.57"
+	}
+}

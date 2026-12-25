@@ -83,6 +83,15 @@ are the app's to set.
   (`@7otion-tauri/color-picker`), with a [demo](color-picker/api/demo.html) that
   opens in a browser
 
+## lightbox
+
+A full-window viewer for Svelte: pictures to zoom into and move, any component of
+the app beside them, and a strip of thumbnails that stays quick with thousands.
+
+- [`lightbox/api`](lightbox/api): the TypeScript package
+  (`@7otion-tauri/lightbox`), with a [demo](lightbox/api/demo.html) that opens in
+  a browser
+
 ## Status
 
 Early and not yet published to npm or crates.io. Use it from source; APIs may
