@@ -50,11 +50,44 @@ describe('ready-made colors', () => {
 });
 
 describe('a custom color', () => {
-	test('opening it picks the one it starts from', () => {
+	test('opening it picks nothing, nor does leaving the hex as it is', () => {
 		const picker = new ShownPicker({ presets: NAMED, color: 'ash' });
 		picker.click('Custom');
+		picker.leaveHexField();
+		expect(picker.isOpen).toBe(true);
+		expect(picker.hexField.value).toBe('#d98cff');
+		expect(picker.picks).toEqual([]);
+		expect(picker.pressed).toBe('Ash');
+		picker.click('Ash');
+		expect(picker.isOpen).toBe(false);
+		expect(picker.picks).toEqual([]);
+	});
+
+	test('the one it starts from is picked with Enter, once', () => {
+		const picker = new ShownPicker({ presets: NAMED, color: 'ash' });
+		picker.click('Custom');
+		picker.pressEnter();
+		picker.pressEnter();
 		expect(picker.picks).toEqual(['#d98cff']);
 		expect(picker.pressed).toBe('Custom');
+	});
+
+	test('a slider picks from the one it starts from', () => {
+		const picker = new ShownPicker({ presets: NAMED, color: 'ash' });
+		picker.click('Custom');
+		const [hue] = picker.sliders;
+		picker.slide(hue, 120);
+		expect(picker.pressed).toBe('Ash');
+		picker.letGo(hue);
+		expect(picker.picks).toHaveLength(1);
+		expect(picker.pressed).toBe('Custom');
+	});
+
+	test('a ready-made one the app sets closes it before anything is picked', () => {
+		const picker = new ShownPicker({ presets: NAMED, color: 'ash' });
+		picker.click('Custom');
+		picker.set({ color: 'pink' });
+		expect(picker.isOpen).toBe(false);
 	});
 
 	test('it starts from the ready-made one picked, when that is a hex', () => {
@@ -130,6 +163,8 @@ describe('a custom color', () => {
 		picker.click('Ash');
 		expect(picker.isOpen).toBe(false);
 		picker.click('Custom');
+		expect(picker.hexField.value).toBe('#c0ffee');
+		picker.pressEnter();
 		expect(picker.picks).toEqual(['ash', '#c0ffee']);
 	});
 

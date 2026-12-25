@@ -57,6 +57,10 @@
 	function commitHex(): void {
 		if (!custom.type(hexText)) hexText = custom.hex;
 	}
+
+	function confirmHex(): void {
+		if (!custom.confirm(hexText)) hexText = custom.hex;
+	}
 </script>
 
 {#snippet dot(shown: string)}
@@ -80,7 +84,7 @@
 				type="button"
 				data-color-picker="preset"
 				aria-label={preset.label}
-				aria-pressed={!custom.isOpen && preset.value === color}
+				aria-pressed={!custom.isPicked && preset.value === color}
 				class={classes.preset}
 				onclick={() => pickPreset(preset.value)}
 			>
@@ -91,7 +95,8 @@
 			type="button"
 			data-color-picker="custom"
 			aria-label={text.custom}
-			aria-pressed={custom.isOpen}
+			aria-pressed={custom.isPicked}
+			aria-expanded={custom.isOpen}
 			class={classes.custom}
 			onclick={() => custom.open()}
 		>
@@ -125,7 +130,7 @@
 				onkeydown={event => {
 					if (event.key !== 'Enter') return;
 					event.preventDefault();
-					commitHex();
+					confirmHex();
 				}}
 			/>
 			<span data-color-picker="label" class={classes.label}>

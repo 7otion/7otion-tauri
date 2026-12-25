@@ -99,7 +99,16 @@ export class ShownPicker {
 	type(text: string): void {
 		this.hexField.value = text;
 		this.send(this.hexField, new Event('input', { bubbles: true }));
+		this.leaveHexField();
+	}
+
+	leaveHexField(): void {
 		this.send(this.hexField, new Event('blur'));
+	}
+
+	pressEnter(): void {
+		const options = { key: 'Enter', bubbles: true };
+		this.send(this.hexField, new KeyboardEvent('keydown', options));
 	}
 
 	private send(element: HTMLElement, event: Event): void {

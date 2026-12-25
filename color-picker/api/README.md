@@ -32,7 +32,9 @@ Not on npm yet. Use it from source with a Vite alias to
 ```
 
 `onpick` is called once per choice: when a dot is clicked, when a slider is let go, and
-when a typed hex is left or confirmed with Enter.
+when a typed hex is left or confirmed with Enter. Opening the custom color picks nothing:
+the color stays until a slider moves or a hex is typed. Enter in the hex field picks the
+one it shows.
 
 ## Options
 

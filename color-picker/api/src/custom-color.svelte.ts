@@ -27,10 +27,15 @@ export class CustomColor {
 		if (!isHex(color) || color === this.#last.hex) return this.#last;
 		return draftOf(color);
 	});
-	#isOpen: boolean = $derived.by(() => {
+	#isPicked: boolean = $derived.by(() => {
 		const color = this.#options.color();
 		if (!this.#options.isPreset(color)) return true;
 		return this.#isMaking && color === this.#last.hex;
+	});
+	/** Read anew with every color, so a preset the app sets closes it. */
+	#isOpen: boolean = $derived.by(() => {
+		this.#options.color();
+		return this.#isPicked;
 	});
 	#wasLightened = $state(false);
 
@@ -46,6 +51,12 @@ export class CustomColor {
 		return this.#draft.hsl;
 	}
 
+	/** Whether the app's color is a custom one. */
+	get isPicked(): boolean {
+		return this.#isPicked;
+	}
+
+	/** Whether the controls are shown, which they can be before a custom color is picked. */
 	get isOpen(): boolean {
 		return this.#isOpen;
 	}
@@ -55,14 +66,15 @@ export class CustomColor {
 		return this.#wasLightened;
 	}
 
+	/** Picks nothing yet. */
 	open(): void {
 		this.#isOpen = true;
-		this.commit();
 	}
 
 	close(): void {
 		this.#last = this.#draft;
 		this.#isMaking = false;
+		this.#isPicked = false;
 		this.#isOpen = false;
 		this.#wasLightened = false;
 	}
@@ -89,6 +101,14 @@ export class CustomColor {
 		this.#draft = draftOf(hex);
 		this.commit();
 		return true;
+	}
+
+	/** As `type`, and picks the color shown when the text is still that one. */
+	confirm(text: string): boolean {
+		const shown = this.hex;
+		const isColor = this.type(text);
+		if (isColor && this.hex === shown && !this.#isPicked) this.commit();
+		return isColor;
 	}
 
 	commit(): void {
