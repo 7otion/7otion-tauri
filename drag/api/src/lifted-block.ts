@@ -14,8 +14,8 @@ export type DropRule<Key> = (above: Key | null, below: Key | null) => boolean;
 /** The rows of a list lifted out of it as one block, and the order the list takes around it. */
 export class LiftedBlock<Key> {
 	readonly #offsets = new Map<Key, number>();
+	readonly height: number;
 	readonly #others: RowSpan<Key>[] = [];
-	readonly #listTop: number;
 	readonly #places: LandingPlaces;
 	#slot = -1;
 	#top = 0;
@@ -25,7 +25,6 @@ export class LiftedBlock<Key> {
 		lifted: ReadonlySet<Key>,
 		canDropBetween: DropRule<Key> = () => true,
 	) {
-		this.#listTop = spans[0]?.top ?? 0;
 		let height = 0;
 		let origin = 0;
 		for (const span of spans) {
@@ -37,10 +36,11 @@ export class LiftedBlock<Key> {
 			this.#offsets.set(span.key, height);
 			height += span.extent;
 		}
+		this.height = height;
 		const others = this.#others;
 		this.#places = new LandingPlaces(
 			others.map(span => span.extent),
-			this.#listTop,
+			spans[0]?.top ?? 0,
 			index =>
 				index === origin ||
 				canDropBetween(
@@ -83,17 +83,5 @@ export class LiftedBlock<Key> {
 		if (index === this.#slot) return false;
 		this.#slot = index;
 		return true;
-	}
-
-	/** The top of every row in the current order, with the block let down into its slot. */
-	settledTops(spans: readonly RowSpan<Key>[]): Map<Key, number> {
-		const extents = new Map(spans.map(span => [span.key, span.extent]));
-		const tops = new Map<Key, number>();
-		let top = this.#listTop;
-		for (const key of this.order) {
-			tops.set(key, top);
-			top += extents.get(key) ?? 0;
-		}
-		return tops;
 	}
 }

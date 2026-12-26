@@ -53,7 +53,7 @@ export class FakeElement extends EventTarget {
 	width = 0;
 	height = 0;
 	gap = 0;
-	/** How many items of a grid stand one below another before the next column; null for a list. */
+	/** How many children stand one below another before the next column; null for all of them. */
 	lines: number | null = null;
 	#scrollLeft = 0;
 	#scrollTop = 0;
@@ -172,6 +172,18 @@ export class FakeElement extends EventTarget {
 			width,
 			right: left + width,
 		};
+	}
+
+	/** One for each column, as of a list CSS breaks into several. */
+	getClientRects(): Rect[] {
+		const whole = this.getBoundingClientRect();
+		if (!this.lines) return [whole];
+		const columns = Math.ceil(this.children.length / this.lines);
+		return Array.from({ length: columns }, (_, column) => {
+			const left = whole.left + column * (ITEM_WIDTH_PX + this.gap);
+			const width = ITEM_WIDTH_PX;
+			return { ...whole, left, width, right: left + width };
+		});
 	}
 
 	animate({ translate }: { translate: [string, string] }): FakeAnimation {

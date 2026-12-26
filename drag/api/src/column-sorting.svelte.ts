@@ -1,22 +1,24 @@
 import type { Point } from './drag-session.svelte';
-import { LiftedBlock, type DropRule, type RowSpan } from './lifted-block';
+import { LiftedBlock, type DropRule } from './lifted-block';
+import type { ListColumns } from './list-columns';
 import type { Sorting } from './sorting';
 
 /** Rows one below another, of any height. The lifted ones travel as one block. */
 export class ColumnSorting<Key> implements Sorting<Key> {
-	readonly #spans: readonly RowSpan<Key>[];
+	readonly #columns: ListColumns<Key>;
 	readonly #block: LiftedBlock<Key>;
 	readonly #grabbed: Key;
-	#blockTop = $state(0);
+	/** The top left corner of the block. */
+	#corner = $state.raw<Point>({ x: 0, y: 0 });
 
 	constructor(
-		spans: readonly RowSpan<Key>[],
+		columns: ListColumns<Key>,
 		lifted: ReadonlySet<Key>,
 		grabbed: Key,
 		canDropBetween: DropRule<Key>,
 	) {
-		this.#spans = spans;
-		this.#block = new LiftedBlock(spans, lifted, canDropBetween);
+		this.#columns = columns;
+		this.#block = new LiftedBlock(columns.strip, lifted, canDropBetween);
 		this.#grabbed = grabbed;
 	}
 
@@ -29,37 +31,34 @@ export class ColumnSorting<Key> implements Sorting<Key> {
 	}
 
 	get heldOffsets(): Map<Key, Point> {
+		const { x } = this.#corner;
 		return new Map(
-			this.#spans.flatMap(({ key, top }) => {
-				const heldTop = this.topOf(key);
-				return heldTop === null
-					? []
-					: [[key, { x: 0, y: heldTop - top }]];
-			}),
+			this.keys.map(key => [
+				key,
+				this.#columns.offsetTo(key, { x, y: this.topOf(key)! }),
+			]),
 		);
 	}
 
 	get settledOffsets(): Map<Key, Point> {
-		const tops = this.#block.settledTops(this.#spans);
-		return new Map(
-			this.#spans.map(({ key, top }) => [
-				key,
-				{ x: 0, y: tops.get(key)! - top },
-			]),
-		);
+		return this.#columns.offsetsIn(this.order);
 	}
 
 	/** Where a lifted row is, from the list's top edge; null for every other row. */
 	topOf(key: Key): number | null {
 		if (!this.#block.has(key)) return null;
-		return this.#blockTop + this.#block.offsetOf(key);
+		return this.#corner.y + this.#block.offsetOf(key);
 	}
 
-	moveTo({ y }: Point): boolean {
-		const isMoved = this.#block.moveTo(
-			y - this.#block.offsetOf(this.#grabbed),
-		);
-		this.#blockTop = this.#block.top;
+	moveTo({ x, y }: Point): boolean {
+		const { height } = this.#block;
+		const top = y - this.#block.offsetOf(this.#grabbed);
+		const column = this.#columns.nearest(x);
+		const isMoved = this.#block.moveTo(column.toStrip(top, height));
+		this.#corner = {
+			x: this.#columns.within(x),
+			y: column.toList(this.#block.top),
+		};
 		return isMoved;
 	}
 }

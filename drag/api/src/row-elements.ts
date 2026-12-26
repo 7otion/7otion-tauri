@@ -1,5 +1,7 @@
 import type { Point } from './drag-session.svelte';
-import type { RowSpan } from './lifted-block';
+import type { PlacedRow } from './list-columns';
+
+type MeasuredRow<Key> = Omit<PlacedRow<Key>, 'extent'> & { height: number };
 
 const SLIDE_MS = 150;
 const SLIDE_EASING = 'ease-out';
@@ -75,19 +77,25 @@ export class RowElements<Key> {
 		);
 	}
 
-	/** The rows' own places, one below another. */
-	spans(): RowSpan<Key>[] {
-		const rows = [...this.#rows].map(([key, row]) => ({
-			key,
-			top: this.homeOf(row).y,
-			height: row.offsetHeight,
-		}));
-		const [first, second] = rows;
+	/** The rows' own places, by the columns the list is broken into. */
+	columns(): PlacedRow<Key>[][] {
+		const columns: MeasuredRow<Key>[][] = [];
+		for (const [key, row] of this.#rows) {
+			const { x: left, y: top } = this.homeOf(row);
+			const above = columns.at(-1)?.at(-1);
+			const isBroken = above && left !== above.left && top <= above.top;
+			if (!above || isBroken) columns.push([]);
+			columns.at(-1)!.push({ key, left, top, height: row.offsetHeight });
+		}
+		const [first, second] = columns[0] ?? [];
 		const gap = first && second ? second.top - first.top - first.height : 0;
-		return rows.map(({ key, top, height }, index) => {
-			const next = rows[index + 1];
-			return { key, top, extent: next ? next.top - top : height + gap };
-		});
+		return columns.map(rows =>
+			rows.map(({ key, left, top, height }, index) => {
+				const next = rows[index + 1];
+				const extent = next ? next.top - top : height + gap;
+				return { key, left, top, extent };
+			}),
+		);
 	}
 
 	/** Where each row's own place is, from the list's top left corner. */

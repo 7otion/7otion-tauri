@@ -67,11 +67,6 @@ describe('a lifted block', () => {
 		expect(block.order).toEqual(['a', 'tall', 'c']);
 		block.moveTo(50);
 		expect(block.order).toEqual(['tall', 'a', 'c']);
-		expect([...block.settledTops(rows)]).toEqual([
-			['tall', 0],
-			['a', 100],
-			['c', 120],
-		]);
 	});
 
 	test('starts below the space a list has above its first row', () => {
@@ -79,11 +74,7 @@ describe('a lifted block', () => {
 		const block = lifted(rows, 'b');
 
 		block.moveTo(0);
-		expect(block.top).toBe(8);
-		expect([...block.settledTops(rows)]).toEqual([
-			['b', 8],
-			['a', 28],
-		]);
+		expect([block.top, block.order.join('')]).toEqual([8, 'ba']);
 	});
 
 	test('takes the nearest place it may land at, and goes no further than those', () => {

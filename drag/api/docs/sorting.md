@@ -70,6 +70,19 @@ stands for the end of the list. The rows go to the nearest place that is open an
 no further than the first and the last of them. Where they were picked up is
 always open.
 
+## A list in several columns
+
+A list that CSS breaks over several columns is sorted across them: the rows make
+room in the column the dragged one is held in, and those behind it move on into
+the next. It goes no further down than to the end of its column. Rows of
+[another list](between-lists.md) land in the column under the pointer.
+
+`columns` goes on an element around the list, not on the list itself.
+
+Rows have to stay whole, with `break-inside: avoid`. Those of different heights
+may be off by one at the end of a column until the drop, when the page breaks the
+list anew and they slide into place.
+
 ## The drop
 
 `reorder` gets the new order and the drag that made it. The order alone doesn't

@@ -16,7 +16,7 @@ export type ShownOptions = WithoutKeys<DragListOptions<string>> & {
 	hasHandle?: boolean;
 	/** The height of a scrolling element around the list. */
 	viewport?: number;
-	/** How many items of a grid stand one below another before the next column. */
+	/** How many items of a grid, or rows of a list CSS breaks, stand one below another before the next column. */
 	lines?: number;
 	/** The width of an element around the list that scrolls sideways. */
 	viewportWidth?: number;
