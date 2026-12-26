@@ -3,6 +3,7 @@ import { OrmError } from '../errors';
 import { Accessors } from '../model/accessors';
 import { Drafts } from '../model/draft';
 import type { Model } from '../model/model';
+import { StandIns } from '../model/stand-ins';
 import type {
 	ColumnKey,
 	ColumnsOf,
@@ -46,6 +47,13 @@ export interface SyncResult {
 	detached: number;
 	updated: number;
 	unchanged: number;
+}
+
+interface Incoming<R extends Model> {
+	/** The member's values, by column. */
+	row: Record<string, unknown>;
+	/** The member, when it is a model that is not in the database: it is the one inserted. */
+	unsaved: R | null;
 }
 
 /** `parent.sync(name, members)`: makes a hasMany or morphMany hold exactly the members given. */
@@ -123,14 +131,15 @@ export class RelationWriter<R extends Model> {
 						...related.table.primaryKey.columns,
 					]);
 
-					for (const [identity, row] of incoming) {
+					for (const [identity, { row, unsaved }] of incoming) {
 						const model = current.get(identity);
 						current.delete(identity);
 
 						if (!model) {
-							create.push(
-								this.fill(fresh.make(), row, match, owned),
-							);
+							const added =
+								unsaved ?? this.fill(fresh.make(), row, match);
+							this.own(added, owned);
+							create.push(added);
 							continue;
 						}
 						const changed = this.changesFor(model, row, fixed);
@@ -163,9 +172,9 @@ export class RelationWriter<R extends Model> {
 	private incomingRows(
 		members: readonly RelationMember[],
 		match: readonly string[],
-	): Map<string, Record<string, unknown>> {
+	): Map<string, Incoming<R>> {
 		const related = this.relation.relatedClass();
-		const rows = new Map<string, Record<string, unknown>>();
+		const rows = new Map<string, Incoming<R>>();
 
 		for (const member of members) {
 			const row = this.toRow(member, match);
@@ -177,8 +186,11 @@ export class RelationWriter<R extends Model> {
 					Accessors.assign(probe, column, row[column]);
 				}
 			}
+			// A key the ORM would make for the probe is not the member's.
 			const stored = match.map(column =>
-				probe.$attributes.draftValue(column),
+				probe.$attributes.isPending(column)
+					? probe.$attributes.draftValue(column)
+					: undefined,
 			);
 			probe.$discard();
 
@@ -203,21 +215,34 @@ export class RelationWriter<R extends Model> {
 						`${match.map(column => `${column} = ${String(row[column])}`).join(', ')}.`,
 				);
 			}
-			rows.set(identity, row);
+			rows.set(identity, { row, unsaved: this.unsavedIn(member) });
 		}
 		return rows;
+	}
+
+	private unsavedIn(member: RelationMember): R | null {
+		if (!RelationWriter.isModel(member)) return null;
+		const model = StandIns.owner(member);
+		return model.$exists ? null : (model as R);
+	}
+
+	private static isModel(member: RelationMember): member is Model {
+		return (
+			typeof member === 'object' &&
+			member !== null &&
+			'$attributes' in member
+		);
 	}
 
 	/**
 	 * Makes a new related model that member. The member's values go through `fill()`, so `fillable`
 	 * applies. Match columns are set even when not fillable, since they identify the row, still
-	 * through their mutators. The foreign key pointing at the parent is set directly.
+	 * through their mutators.
 	 */
 	private fill(
 		model: R,
 		row: Record<string, unknown>,
 		match: readonly string[],
-		owned: Readonly<Record<string, unknown>>,
 	): R {
 		// The match columns are left out of `fill`: they are assigned below, fillable or not.
 		model.fill(
@@ -232,10 +257,14 @@ export class RelationWriter<R extends Model> {
 			if (row[column] !== undefined)
 				Accessors.assign(model, column, row[column]);
 		}
-		for (const [column, value] of Object.entries(owned)) {
-			if (value !== undefined) model.$attributes.assign(column, value);
-		}
 		return model;
+	}
+
+	/** Points `model` at the parent, past its mutators. */
+	private own(model: R, owned: Readonly<Record<string, unknown>>): void {
+		for (const [column, value] of Object.entries(owned))
+			model.$attributes.assign(column, value);
+		model.$edited(Object.keys(owned));
 	}
 
 	private ownership(): Record<string, unknown> {
@@ -298,16 +327,15 @@ export class RelationWriter<R extends Model> {
 			return { [match[0]!]: member };
 		}
 
-		if (!('$attributes' in member))
+		if (!RelationWriter.isModel(member))
 			return member as Record<string, unknown>;
 
 		// A member given as a model loses its generated id: that id is the model's own row,
 		// which may belong to another parent. The member is matched by its match columns instead.
-		const model = member as Model;
 		// One never saved has its values on its draft.
-		const row = model.$exists
-			? model.toObject()
-			: model.$attributes.draftValues();
+		const row = member.$exists
+			? member.toObject()
+			: member.$attributes.draftValues();
 		const { generated } = this.relation.relatedClass().table.primaryKey;
 		if (generated !== null && !match.includes(generated))
 			delete row[generated];

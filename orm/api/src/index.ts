@@ -53,6 +53,7 @@ export type {
 
 export { Column } from './schema/column';
 export type { Codec } from './schema/codec';
+export { Uuid } from './schema/uuid';
 
 export type { EagerConstraints, ModelQuery } from './query/model-query';
 export type { ModelConditions, ModelGroup } from './query/model-filter';

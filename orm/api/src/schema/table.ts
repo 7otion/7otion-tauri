@@ -172,7 +172,7 @@ export class Table {
 			.filter(([, column]) => column.isGenerated && column.isPrimary)
 			.map(([name]) => name);
 
-		if (generated.length === 0) return new PrimaryKey(columns, null);
+		if (generated.length === 0) return new PrimaryKey(columns, null, null);
 
 		if (
 			generated.length > 1 ||
@@ -183,7 +183,12 @@ export class Table {
 				`[orm] Table ${this.name}: generated() is for a single-column primary key.`,
 			);
 		}
-		return new PrimaryKey(columns, generated[0]!);
+		const [key] = generated as [string];
+		return new PrimaryKey(
+			columns,
+			key,
+			this.column(key).isUuid ? key : null,
+		);
 	}
 
 	private resolveTimestamps(

@@ -8,6 +8,7 @@ import {
 	Database,
 	Model,
 	Statement,
+	Uuid,
 	type Codec,
 	type Collection,
 	type Draft,
@@ -87,6 +88,16 @@ class Book extends Model<typeof Book.schema> {
 	get label(): string {
 		return `${this.title} (${this.price.cents})`;
 	}
+}
+
+class Loan extends Model<typeof Loan.schema> {
+	static readonly schema = this.define({
+		table: 'loans',
+		columns: {
+			id: Column.uuid().primary().generated(),
+			follows: Column.uuid().nullable(),
+		},
+	});
 }
 
 class Edition extends Model<typeof Edition.schema> {
@@ -262,6 +273,16 @@ export async function usage(): Promise<void> {
 			)
 			.count(tx);
 	});
+	const loan = new Loan();
+	const loanId: Uuid = loan.id;
+	const loanText: string = loan.id;
+	await Loan.create({ follows: loanId });
+	await Loan.create({ id: Uuid.parse(loanText), follows: null });
+	await Loan.find(loanId);
+	// @ts-expect-error text is no uuid until it was parsed
+	await Loan.find(loanText);
+	// @ts-expect-error nor is it as a foreign key
+	loan.draft().follows = loanText;
 	await Edition.query().delete();
 	const edition = new Edition();
 	const format: 'paper' | 'ebook' = edition.format;

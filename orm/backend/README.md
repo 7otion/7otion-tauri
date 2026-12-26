@@ -138,8 +138,8 @@ pub async fn autosave(db: &Database, tags: Vec<String>) -> Result<Save> {
 ```
 
 Fields are `i64`, `i32`, `f64`, `bool`, `String`, `Vec<u8>`, `Option<T>`,
-`Json<T>`, `UnixMs`, a `text_enum!`, or a type that implements `Field`. A column
-named by a keyword is written `r#ref`.
+`Json<T>`, `UnixMs`, `Uuid`, a `text_enum!`, or a type that implements `Field`. A
+column named by a keyword is written `r#ref`.
 
 | call                                                | does                                         |
 | --------------------------------------------------- | -------------------------------------------- |
@@ -164,6 +164,8 @@ fails as `busy`.
 
 - `created_at` and `updated_at`, when the model has them, are filled in
   milliseconds: declare them `DateStorage::UnixMs`, or pass the value.
+- A primary key that is a `Uuid`, `model::Uuid`, is made for a new row unless it is
+  passed.
 - A `create` or `update` whose row the model's fields cannot hold fails, and leaves the
   table as it was.
 - Deleting a row that others reference fails: `onDelete` is JavaScript's.
@@ -249,6 +251,19 @@ SQLite gives the id of a deleted row to the next new one when it was the
 highest. `never_reused()` makes the key `AUTOINCREMENT`, so an id that is kept
 outside the database never comes to mean another row. It is set when the table is
 created. The schema check does not look for it.
+
+### Ids that are UUIDs
+
+```rust
+schema.create("lines", |table| {
+    table.uuid_id();
+    table.uuid("scene_id").references("scenes");
+});
+```
+
+The database makes none and checks none, so `INSERT`s of your own have to give one,
+in small letters. [The model](../api/docs/models.md#uuids) makes them, on either
+side.
 
 ### Text whatever its case
 

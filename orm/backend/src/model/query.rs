@@ -209,7 +209,7 @@ pub async fn find<M: Model>(db: &impl Executor, key: impl Field) -> Result<Optio
 }
 
 pub async fn create<M: Model>(db: &impl Executor, values: Values) -> Result<M> {
-    let values = stamped::<M>(values, &[CREATED_AT, UPDATED_AT]);
+    let values = keyed::<M>(stamped::<M>(values, &[CREATED_AT, UPDATED_AT]));
     let columns = values
         .iter()
         .map(|(column, _)| known::<M>(column))
@@ -354,6 +354,16 @@ fn stamped<M: Model>(mut values: Values, stamps: &[&'static str]) -> Values {
         if declared && !given {
             values.push((stamp, now.clone()));
         }
+    }
+    values
+}
+
+fn keyed<M: Model>(mut values: Values) -> Values {
+    let given = values
+        .iter()
+        .any(|(column, _)| column_name(column) == column_name(M::PRIMARY));
+    if !given && let Some(key) = M::new_key() {
+        values.push((M::PRIMARY, key));
     }
     values
 }

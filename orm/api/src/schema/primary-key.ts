@@ -4,6 +4,8 @@ export class PrimaryKey {
 	constructor(
 		readonly columns: readonly string[],
 		readonly generated: string | null,
+		/** The generated column, when the ORM makes its value, before any insert. */
+		readonly made: string | null,
 	) {}
 
 	get isComposite(): boolean {

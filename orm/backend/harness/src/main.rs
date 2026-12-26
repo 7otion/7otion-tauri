@@ -1,3 +1,4 @@
+mod notebooks;
 mod story;
 
 use harness::MockRuntime;
@@ -45,6 +46,7 @@ fn main() {
     harness::run(
         Builder::new()
             .migrations("notes", migrations![CreateNotes])
+            .migrations("notebooks", notebooks::notebooks())
             .migrations("story", story::story())
             .migrations("leaky-story", story::leaky_story()),
         |app| app.invoke_handler(generate_handler![write_from_rust]),

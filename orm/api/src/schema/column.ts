@@ -4,9 +4,11 @@ import {
 	BooleanCodec,
 	DateCodec,
 	JsonCodec,
+	UuidCodec,
 	type Codec,
 	type DateStorage,
 } from './codec';
+import type { Uuid } from './uuid';
 
 /** A committed date: still a `Date` to every library, but one that cannot be moved in place. */
 export class FrozenDate extends Date {
@@ -88,6 +90,10 @@ export class Column<T = unknown, P extends boolean = boolean, W = T> {
 		return new Column(null, NO_FLAGS);
 	}
 
+	static uuid(): Column<Uuid, false> {
+		return new Column(new UuidCodec(), NO_FLAGS);
+	}
+
 	static blob(): Column<Uint8Array, false> {
 		return new Column(null, NO_FLAGS);
 	}
@@ -155,6 +161,10 @@ export class Column<T = unknown, P extends boolean = boolean, W = T> {
 		return this.flags.generated && !this.flags.primary;
 	}
 
+	get isUuid(): boolean {
+		return this.codec instanceof UuidCodec;
+	}
+
 	get isNocase(): boolean {
 		return this.flags.nocase;
 	}
@@ -165,7 +175,8 @@ export class Column<T = unknown, P extends boolean = boolean, W = T> {
 		if (!this.codec) return value as StoredValue;
 		if (
 			!(this.codec instanceof BooleanCodec) &&
-			!(this.codec instanceof DateCodec)
+			!(this.codec instanceof DateCodec) &&
+			!this.isUuid
 		) {
 			return undefined;
 		}

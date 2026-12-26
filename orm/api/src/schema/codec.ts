@@ -1,5 +1,6 @@
 import type { StoredValue, Value } from '../database/statement';
 import { OrmError } from '../errors';
+import { Uuid } from './uuid';
 
 /** Never handed null. */
 export interface Codec<Logical = any, Stored extends Value = Value> {
@@ -42,6 +43,25 @@ export class JsonCodec implements Codec<unknown, string> {
 	/** Strings are serialised too: stored raw they would fail to parse back. */
 	encode(value: unknown): string {
 		return JSON.stringify(value);
+	}
+}
+
+/** Stored as text in small letters. Any other text is refused both ways, so a `Uuid` is always one. */
+export class UuidCodec implements Codec<Uuid, string> {
+	decode(value: StoredValue, column: string): Uuid {
+		return UuidCodec.checked(value, column, 'holds');
+	}
+
+	encode(value: Uuid, column: string): string {
+		return UuidCodec.checked(value, column, 'was given');
+	}
+
+	private static checked(value: unknown, column: string, verb: string): Uuid {
+		if (Uuid.is(value)) return value;
+		throw new OrmError(
+			`[orm] Column ${JSON.stringify(column)} is declared as a uuid but ${verb} ` +
+				`${JSON.stringify(value)}. Text becomes one with Uuid.parse().`,
+		);
 	}
 }
 

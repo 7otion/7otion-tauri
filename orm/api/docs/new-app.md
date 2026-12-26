@@ -143,7 +143,9 @@ migration:
 | migration (Rust)                           | model (TypeScript)                                            |
 | ------------------------------------------ | ------------------------------------------------------------- |
 | `table.id()`                               | `Column.integer().primary().generated()`                      |
+| `table.uuid_id()`                          | `Column.uuid().primary().generated()`                         |
 | `table.integer` / `real` / `text` / `blob` | `Column.integer()` / `real()` / `text()` / `blob()`           |
+| `table.uuid`                               | `Column.uuid()`                                               |
 | `table.boolean`                            | `Column.boolean()`                                            |
 | `table.json`                               | `Column.json<T>()`                                            |
 | `table.date("n", DateStorage::Unix)`       | `Column.date('unix')` (same for `iso`, `datetime`, `unix_ms`) |

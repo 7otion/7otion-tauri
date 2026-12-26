@@ -8,6 +8,7 @@ mod tests;
 pub use executor::{Executor, Row, Transaction};
 pub use field::{Field, Json, SqlValue, UnixMs};
 pub use query::{Query, create, create_many, delete, delete_many, find, update, update_or_create};
+pub use uuid::Uuid;
 
 use crate::error::Result;
 
@@ -19,6 +20,7 @@ pub trait Model: Sized + Send + Sync + 'static {
     const PRIMARY: &'static str;
 
     fn primary_value(&self) -> SqlValue;
+    fn new_key() -> Option<SqlValue>;
     fn from_row(row: Row) -> Result<Self>;
 }
 
@@ -75,6 +77,15 @@ macro_rules! model {
                     }
                 )+
                 $crate::model::SqlValue::Null
+            }
+
+            fn new_key() -> Option<$crate::model::SqlValue> {
+                $(
+                    if $crate::__model_primary!($($primary)?) {
+                        return <$ty as $crate::model::Field>::new_key();
+                    }
+                )+
+                None
             }
 
             fn from_row(mut row: $crate::model::Row) -> $crate::Result<Self> {

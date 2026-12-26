@@ -46,11 +46,14 @@ export class Accessors {
 		Accessors.assertColumnsFree(prototype, table, modelClass.name);
 
 		for (const column of table.columns.keys()) {
+			// Shown before the row is saved, when it may still be given another.
+			const isMade = column === table.primaryKey.made;
 			Object.defineProperty(prototype, column, {
 				configurable: true,
 				get(this: Model) {
 					this.$assertReadable();
-					this.$signals.readColumn(column);
+					if (isMade) this.$signals.readEdit(column);
+					else this.$signals.readColumn(column);
 					return this.$attributes.committedValue(column);
 				},
 				set(this: Model) {

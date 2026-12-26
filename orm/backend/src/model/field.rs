@@ -6,6 +6,7 @@ use serde::{Serialize, Serializer};
 use sqlx::query::Query;
 use sqlx::sqlite::{Sqlite, SqliteArguments, SqliteValueRef};
 use sqlx::{TypeInfo, Value, ValueRef};
+use uuid::Uuid;
 
 use crate::error::Result;
 
@@ -50,6 +51,11 @@ impl SqlValue {
 pub trait Field: Sized {
     fn to_sql(&self) -> SqlValue;
     fn from_sql(value: SqlValue) -> std::result::Result<Self, &'static str>;
+
+    /// The primary key of a new row given none; without one the database fills it.
+    fn new_key() -> Option<SqlValue> {
+        None
+    }
 }
 
 impl Field for i64 {
@@ -125,6 +131,27 @@ impl Field for &str {
 
     fn from_sql(_: SqlValue) -> std::result::Result<Self, &'static str> {
         Err("owned text")
+    }
+}
+
+impl Field for Uuid {
+    fn to_sql(&self) -> SqlValue {
+        SqlValue::Text(self.to_string())
+    }
+
+    /// Only the form it is stored in, since SQLite tells another one apart.
+    fn from_sql(value: SqlValue) -> std::result::Result<Self, &'static str> {
+        match value {
+            SqlValue::Text(text) => Uuid::parse_str(&text)
+                .ok()
+                .filter(|uuid| uuid.to_string() == text)
+                .ok_or("a UUID in small letters"),
+            _ => Err("a UUID"),
+        }
+    }
+
+    fn new_key() -> Option<SqlValue> {
+        Some(Uuid::now_v7().to_sql())
     }
 }
 

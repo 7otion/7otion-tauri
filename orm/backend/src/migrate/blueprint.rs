@@ -38,6 +38,12 @@ impl Blueprint {
         self.column("id", Type::Integer)
     }
 
+    /// A UUID column `id`, the primary key. The database makes none: its model does.
+    pub fn uuid_id(&mut self) -> &mut Column {
+        self.primary = Some(vec!["id".to_owned()]);
+        self.column("id", Type::Uuid)
+    }
+
     pub fn integer(&mut self, name: &str) -> &mut Column {
         self.column(name, Type::Integer)
     }
@@ -48,6 +54,10 @@ impl Blueprint {
 
     pub fn text(&mut self, name: &str) -> &mut Column {
         self.column(name, Type::Text)
+    }
+
+    pub fn uuid(&mut self, name: &str) -> &mut Column {
+        self.column(name, Type::Uuid)
     }
 
     pub fn blob(&mut self, name: &str) -> &mut Column {

@@ -155,4 +155,5 @@ const result = await post.sync('tags', ['a', 'b', { tag: 'c', sort: 5 }]);
 
 `sync()` makes a `hasMany` or `morphMany` hold exactly the given set, in one
 transaction: missing rows are created, extra ones deleted, changed ones updated.
-Members are matched by key, or by the columns you pass as `matchOn`.
+Members are matched by key, or by the columns you pass as `matchOn`. A new model
+that matches no row is saved itself; any other member only gives its values.

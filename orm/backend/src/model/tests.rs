@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use super::{Executor, Json, UnixMs};
+use super::{Executor, Json, UnixMs, Uuid};
 use crate::{Databases, Error};
 
 struct TempDirectory(PathBuf);
@@ -78,9 +78,18 @@ crate::model! {
     }
 }
 
+crate::model! {
+    #[derive(Debug)]
+    Notebook in "notebooks" {
+        id: Uuid = primary,
+        title: String,
+    }
+}
+
 const SCHEMA: &str = "CREATE TABLE saves (id INTEGER PRIMARY KEY, slot INTEGER, kind TEXT NOT NULL, \
     tick INTEGER NOT NULL, snapshot TEXT NOT NULL, created_at INTEGER NOT NULL, \
-    updated_at INTEGER NOT NULL); CREATE TABLE variables (ref TEXT PRIMARY KEY, value TEXT)";
+    updated_at INTEGER NOT NULL); CREATE TABLE variables (ref TEXT PRIMARY KEY, value TEXT); \
+    CREATE TABLE notebooks (id TEXT PRIMARY KEY NOT NULL, title TEXT NOT NULL)";
 
 async fn database(directory: &TempDirectory) -> std::sync::Arc<crate::Database> {
     let database = directory
@@ -119,6 +128,37 @@ fn creates_reads_and_stamps_a_model() {
 
         let found = Save::find(&*db, save.id).await.unwrap().unwrap();
         assert_eq!(found.tick, 48);
+    });
+}
+
+#[test]
+fn a_uuid_key_is_made_for_a_new_row_unless_it_is_given() {
+    let directory = TempDirectory::new("uuid");
+    run(async {
+        let db = database(&directory).await;
+        let rows = ["a", "b", "c"].map(|title| crate::values! { title: title });
+        let made = Notebook::create_many(&*db, rows.into()).await.unwrap();
+        assert!(made.is_sorted_by(|one, next| one.id < next.id));
+        let found = Notebook::find(&*db, made[1].id).await.unwrap().unwrap();
+        assert_eq!(found.title, "b");
+
+        let id = Uuid::now_v7();
+        let given = Notebook::update_or_create(
+            &*db,
+            crate::values! { id: id },
+            crate::values! { title: "d" },
+        );
+        assert_eq!(given.await.unwrap().id, id);
+
+        let capitals = id.to_string().to_uppercase();
+        db.execute(
+            &format!("INSERT INTO notebooks VALUES ('{capitals}', 'e')"),
+            Vec::new(),
+        )
+        .await
+        .unwrap();
+        let read = Notebook::query().all(&*db).await;
+        assert!(matches!(read, Err(Error::FieldType { .. })));
     });
 }
 

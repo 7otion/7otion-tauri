@@ -167,20 +167,21 @@ reads: () => [Asset.reading('file_id'), File.updating('size', 'duration')],
 | `Column.real()`             | `number`     | as given    |
 | `Column.text()`             | `string`     | as given    |
 | `Column.text<'a' \| 'b'>()` | `'a' \| 'b'` | as given    |
+| `Column.uuid()`             | `Uuid`       | as given    |
 | `Column.blob()`             | `Uint8Array` | as given    |
 | `Column.boolean()`          | `boolean`    | `1` or `0`  |
 | `Column.json<T>()`          | `T`          | JSON text   |
 | `Column.date(storage?)`     | `Date`       | see below   |
 | `Column.custom(codec)`      | your type    | your choice |
 
-| modifier        | effect                                                                                                                                                                                     |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `nullable()`    | Allows `null`.                                                                                                                                                                             |
-| `primary()`     | Part of the primary key; several make a composite key.                                                                                                                                     |
-| `generated()`   | On the key, the database fills it on insert; on any other column, the database computes it, it is read back after every write, and it cannot be assigned; `fill()` and `create()` skip it. |
-| `emptyToNull()` | Stores `''` as `NULL`.                                                                                                                                                                     |
-| `nocase()`      | The column is `COLLATE NOCASE`.                                                                                                                                                            |
-| `oneOf(values)` | Takes only `values`, and is typed by them.                                                                                                                                                 |
+| modifier        | effect                                                                                                                                                                                                                             |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `nullable()`    | Allows `null`.                                                                                                                                                                                                                     |
+| `primary()`     | Part of the primary key; several make a composite key.                                                                                                                                                                             |
+| `generated()`   | On the key, the database fills it on insert, or the ORM when it is a [UUID](#uuids); on any other column, the database computes it, it is read back after every write, and it cannot be assigned; `fill()` and `create()` skip it. |
+| `emptyToNull()` | Stores `''` as `NULL`.                                                                                                                                                                                                             |
+| `nocase()`      | The column is `COLLATE NOCASE`.                                                                                                                                                                                                    |
+| `oneOf(values)` | Takes only `values`, and is typed by them.                                                                                                                                                                                         |
 
 Conversions apply everywhere, including values passed to `where()`.
 
@@ -203,6 +204,54 @@ error, and a write of one that gets past the types (a cast, a mutator's result)
 is refused before its statement is sent. `null` passes where the column is
 nullable, and so does `''` where `emptyToNull()` stores it as null. Dates and
 JSON are compared by what they hold. Values given to `where()` are not checked.
+
+### UUIDs
+
+```ts
+class Line extends Model<typeof Line.schema> {
+	static readonly schema = this.define({
+		table: 'lines',
+		columns: {
+			id: Column.uuid().primary().generated(),
+			scene_id: Column.uuid(),
+			text: Column.text(),
+		},
+	});
+}
+
+const line = new Line();
+line.id; // there at once, and the same once saved
+```
+
+A `generated()` UUID key is made by the ORM when it is first read, or else when the
+row is saved, not by the database on insert. So a row can be told apart, as by `{#each}`, and others can point at it,
+before any of them is saved:
+
+```ts
+const line = new Line().fill({ scene_id: scene.id, text: 'Fog.' });
+const sound = new Sound().fill({ line_id: line.id, file: 'horn.ogg' });
+
+await db.transaction(async tx => {
+	await line.save(tx);
+	await sound.save(tx);
+});
+```
+
+A new row may be given another, as `create({ id, … })`; a saved one keeps its own.
+They are version 7, so they sort in the order they were made: of two new rows, the one
+whose `id` was read or saved first comes first.
+
+`Uuid` is a type of its own: any other string is a type error, and refused when it
+gets past the types or stands in the database. It is a string at run time, so
+`===`, `Map` keys and `JSON` work as with any other.
+
+```ts
+import { Uuid } from '@7otion-tauri/orm';
+
+Uuid.create();
+Uuid.parse(text); // throws when `text` is none
+Uuid.is(value);
+```
 
 ### Dates
 

@@ -19,6 +19,8 @@ pub enum Type {
     Integer,
     Real,
     Text,
+    /// Text in small letters.
+    Uuid,
     Blob,
     /// 1 or 0.
     Boolean,
@@ -33,7 +35,7 @@ impl Type {
             Type::Integer | Type::Boolean => "INTEGER",
             Type::Date(DateStorage::Unix | DateStorage::UnixMs) => "INTEGER",
             Type::Real => "REAL",
-            Type::Text | Type::Json => "TEXT",
+            Type::Text | Type::Uuid | Type::Json => "TEXT",
             Type::Date(DateStorage::Iso | DateStorage::Datetime) => "TEXT",
             Type::Blob => "BLOB",
         }

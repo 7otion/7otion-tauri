@@ -2,6 +2,7 @@ import { Clock } from '../database/clock';
 import type { Transaction } from '../database/transaction';
 import { OrmError } from '../errors';
 import type { Table } from '../schema/table';
+import { Uuid } from '../schema/uuid';
 import type { Cell } from '../sql/conditions';
 import { Flights, type Flight } from './flights';
 
@@ -14,6 +15,8 @@ export class Attributes {
 	private pending: Record<string, unknown> = {};
 	/** False until the row was read or inserted: a never-saved row has no committed values to show. */
 	private loaded = false;
+	/** The key of a never-saved row, where the ORM makes it. Made when first asked for, so none is for a row that was read. */
+	private newKey: Uuid | null = null;
 	/** Pending values equal to the committed one, no edit while they stay so: when each was assigned, on `Clock`; 0 for one nobody assigned. */
 	private readonly unedited = new Map<string, number>();
 	/** Columns written through a transaction: while it is open, a read made outside it does not overwrite them. */
@@ -50,9 +53,11 @@ export class Attributes {
 			: { value, nocase: declared.isNocase };
 	}
 
-	/** What the model shows. A never-saved row has nothing to show yet; its draft has. */
+	/** What the model shows. A never-saved row has nothing to show yet but a key the ORM made; its draft has. */
 	committedValue(column: string): unknown {
 		if (!this.loaded) {
+			if (column === this.table.primaryKey.made)
+				return this.draftValue(column);
 			throw new OrmError(
 				`[orm] This ${this.modelName} is not saved yet, so it has no ${column} to show. ` +
 					`Read what is being set through its draft: model.draft().${column}.`,
@@ -71,7 +76,14 @@ export class Attributes {
 	draftValue(column: string): unknown {
 		return column in this.pending
 			? this.pending[column]
-			: Attributes.handedOut(this.committed[column]);
+			: Attributes.handedOut(this.underDraft(column));
+	}
+
+	/** What `column` holds without the edits. */
+	private underDraft(column: string): unknown {
+		if (this.loaded || column !== this.table.primaryKey.made)
+			return this.committed[column];
+		return (this.newKey ??= Uuid.create());
 	}
 
 	/** Bytes cannot be frozen, so a committed blob goes out as a copy. */
@@ -82,13 +94,14 @@ export class Attributes {
 
 	/** Copies of every column the draft shows, pending over committed. */
 	draftValues(): Record<string, unknown> {
+		const { made } = this.table.primaryKey;
+		const values = { ...this.committed, ...this.pending };
+		if (!this.loaded && made !== null) values[made] = this.draftValue(made);
 		return Object.fromEntries(
-			Object.entries({ ...this.committed, ...this.pending }).map(
-				([column, value]) => [
-					column,
-					this.table.column(column).copy(value),
-				],
-			),
+			Object.entries(values).map(([column, value]) => [
+				column,
+				this.table.column(column).copy(value),
+			]),
 		);
 	}
 
@@ -135,6 +148,16 @@ export class Attributes {
 			throw new OrmError(
 				`[orm] ${this.modelName}.${column} was assigned undefined, which no column holds. ` +
 					'Assign null to clear it.',
+			);
+		}
+		if (
+			this.loaded &&
+			column === this.table.primaryKey.made &&
+			value !== this.committed[column]
+		) {
+			throw new OrmError(
+				`[orm] ${this.modelName}.${column} is a uuid the row keeps for good. ` +
+					'Another one can only be given to a new row, as to create().',
 			);
 		}
 		return value !== null &&
@@ -215,7 +238,7 @@ export class Attributes {
 			shown[name] =
 				name in this.pending
 					? column.snapshot(this.pending[name])
-					: this.committed[name];
+					: this.underDraft(name);
 		}
 		return shown;
 	}
