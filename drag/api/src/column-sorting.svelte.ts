@@ -44,6 +44,14 @@ export class ColumnSorting<Key> implements Sorting<Key> {
 		return this.#columns.offsetsIn(this.order);
 	}
 
+	get closedOffsets(): Map<Key, Point> {
+		return this.#columns.offsetsIn(this.#block.others);
+	}
+
+	get closedHeight(): number {
+		return this.#block.height;
+	}
+
 	/** Where a lifted row is, from the list's top edge; null for every other row. */
 	topOf(key: Key): number | null {
 		if (!this.#block.has(key)) return null;

@@ -2,7 +2,12 @@ import { afterEach, describe, expect, test } from 'bun:test';
 
 import type { Drag } from '../src/drag-session.svelte';
 import { FakeElement, page } from './harness/page';
-import { LIST_TOP, settled, ShownList } from './harness/shown-list.svelte';
+import {
+	givenUp,
+	LIST_TOP,
+	settled,
+	ShownList,
+} from './harness/shown-list.svelte';
 
 afterEach(() => ShownList.clear());
 
@@ -95,16 +100,18 @@ describe('dragging out of a sorted list', () => {
 		return { from, area, orders, inserted };
 	}
 
-	test('the rows go back to their places and a ghost goes on', () => {
+	test('a ghost carries them all the way, over an empty place', () => {
 		const { from, area } = twoSorted();
 		from.drag('b', 25);
 		expect(from.list.order.join('')).toBe('acb');
-		expect(from.list.ghost).toBeNull();
+		expect(from.list.ghost).toMatchObject({ key: 'b', left: 0 });
+		expect(from.row('b').style.visibility).toBe('hidden');
 
 		page.under = area;
 		page.moveTo(LIST_TOP + 41);
 		expect(from.list.order.join('')).toBe('abc');
 		expect(from.list.isLifted('b')).toBe(true);
+		expect(from.row('b').style.visibility).toBe('hidden');
 		expect(from.list.ghost).toMatchObject({ key: 'b', count: 1 });
 	});
 
@@ -113,9 +120,8 @@ describe('dragging out of a sorted list', () => {
 		from.drag('b', 25);
 		page.under = area;
 		page.moveTo(LIST_TOP + 41);
-		page.under = null;
+		page.under = from.element;
 		page.moveTo(LIST_TOP + 55);
-		expect(from.list.ghost).toBeNull();
 		expect(from.list.order.join('')).toBe('acb');
 		page.release();
 		await settled();
@@ -134,8 +140,127 @@ describe('dragging out of a sorted list', () => {
 
 		expect(inserted).toEqual([['ac', 2]]);
 		expect(orders).toEqual([]);
+		await givenUp();
 		expect(from.seen).toBe('a0 b20 c40');
 		expect(from.isClean).toBe(true);
+	});
+});
+
+describe('which way the rows go', () => {
+	/** Two sorted lists that take each other's rows in. */
+	function twoLists(movement?: 'vertical' | 'free') {
+		const orders: string[] = [];
+		const list = new ShownList('abc', {
+			movement,
+			reorder: keys => orders.push(keys.join('')),
+		});
+		const area = new FakeElement('div');
+		new ShownList('xyz', {
+			reorder: () => {},
+			accepts: () => true,
+			insert: () => false,
+			dropArea: () => area as unknown as HTMLElement,
+		});
+		return { list, area, orders };
+	}
+
+	test('up and down alone, over another list and between the two', () => {
+		const { list, area } = twoLists();
+		list.drag('a', 90, 70);
+		expect(list.list.ghost).toMatchObject({ left: 0, top: LIST_TOP + 90 });
+		page.under = area;
+		page.moveTo(LIST_TOP + 200, 400);
+		expect(list.list.ghost).toMatchObject({ left: 0, top: LIST_TOP + 190 });
+	});
+
+	test('everywhere when it is free', () => {
+		const { list, area } = twoLists('free');
+		list.drag('a', 90, 70);
+		expect(list.list.ghost).toMatchObject({ left: 70, top: LIST_TOP + 90 });
+		page.under = area;
+		page.moveTo(LIST_TOP + 200, 400);
+		expect(list.list.ghost).toMatchObject({ left: 300 });
+	});
+
+	test('a list whose rows can go nowhere else moves them itself, unless they are free', () => {
+		const alone = new ShownList('abc', { reorder: () => {} });
+		alone.drag('a', 90, 70);
+		expect(alone.list.ghost).toBeNull();
+		expect(alone.seen).toBe('b20 a40 c40');
+		ShownList.clear();
+
+		const free = new ShownList('abc', {
+			movement: 'free',
+			reorder: () => {},
+		});
+		free.drag('a', 90, 70);
+		expect(free.list.ghost).toMatchObject({ left: 70, top: LIST_TOP + 90 });
+	});
+
+	test('held at the side of what scrolls the lists, only free rows scroll it', () => {
+		for (const movement of ['vertical', 'free'] as const) {
+			const list = new ShownList('abcdef', {
+				movement,
+				reorder: () => {},
+				lines: 2,
+				viewportWidth: 150,
+			});
+			list.drag('a', 0, 95);
+			page.frame(100);
+			page.frame(200);
+			const isScrolled = list.scroller!.scrollLeft > 0;
+			expect(isScrolled).toBe(movement === 'free');
+			ShownList.clear();
+		}
+	});
+
+	test('outside their own list it does not make room for them, and let go there they go back', async () => {
+		const { list, orders } = twoLists('free');
+		list.drag('a', 25);
+		expect(list.list.order.join('')).toBe('bac');
+		page.under = null;
+		page.moveTo(LIST_TOP + 310, 170);
+		expect(list.list.order.join('')).toBe('abc');
+		expect(list.row('a').style.visibility).toBe('hidden');
+
+		page.release();
+		await settled();
+		const [slide] = list.row('a').animations;
+		expect(slide!.from).toEqual({ x: 70, y: 300 });
+		expect(slide!.to).toEqual({ x: 0, y: 0 });
+		expect(orders).toEqual([]);
+		page.slideTo(list.element, 1);
+		expect(list.isClean).toBe(true);
+	});
+
+	test('let go over their own list, they slide to the place they are over', async () => {
+		const { list, orders } = twoLists('free');
+		list.drag('a', 45, 70);
+		page.release();
+		const [slide] = list.row('a').animations;
+		expect(slide!.from).toEqual({ x: 70, y: 45 });
+		expect(slide!.to).toEqual({ x: 0, y: 40 });
+		await settled();
+		expect(orders).toEqual(['bca']);
+	});
+
+	test('Escape and a list that takes none send them back, and leave nothing on them', async () => {
+		for (const end of [
+			() => page.pressKey('Escape'),
+			() => page.release(),
+		]) {
+			const { list, area, orders } = twoLists('free');
+			page.under = area;
+			list.drag('b', 300, 70);
+			end();
+			await settled();
+			expect(list.row('b').style.visibility).toBe('');
+			page.slideTo(list.element, 1);
+			expect(list.seen).toBe('a0 b20 c40');
+			expect(list.isClean).toBe(true);
+			expect(orders).toEqual([]);
+			ShownList.clear();
+		}
 	});
 });
 

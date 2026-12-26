@@ -6,6 +6,7 @@ import type { MakeRoom } from '../src/grid-orders';
 import { GridSorting } from '../src/grid-sorting';
 import { FakeElement, page } from './harness/page';
 import {
+	givenUp,
 	LIST_TOP,
 	Save,
 	settled,
@@ -346,7 +347,7 @@ describe('dragging an item of a grid', () => {
 		page.slideTo(shown.element, 1);
 		expect(shown.corners).toBe('a0,0 b0,20 c100,0 d100,20');
 
-		page.under = null;
+		page.under = shown.element;
 		page.moveTo(LIST_TOP + 30);
 		page.slideTo(shown.element, 1);
 		expect(shown.corners).toBe('a100,0 b100,20 c0,0 d0,20');
@@ -356,6 +357,7 @@ describe('dragging an item of a grid', () => {
 		await settled();
 		page.slideTo(shown.element, 1);
 		expect(inserted).toEqual(['ab']);
+		await givenUp();
 		expect(shown.isClean).toBe(true);
 	});
 });

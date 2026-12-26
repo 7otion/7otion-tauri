@@ -13,8 +13,8 @@ the pointer inside its list, and the others slide out of its way.
   the order the library previews.
 - **Several rows at once.** A selection, or a heading with its rows, travels as
   one block.
-- **From one list into another.** A ghost under the pointer and a line where the
-  rows would land.
+- **From one list into another.** The row goes along up and down, or wherever the
+  pointer does on a board of lists, with a line where it would land or an open place for it.
 - **Holding at an edge scrolls**, Esc puts everything back, a click stays a
   click, and reduced motion is respected.
 - **No dependencies** besides Svelte.

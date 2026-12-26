@@ -41,6 +41,8 @@ export class FakeElement extends EventTarget {
 		position: '',
 		transitionProperty: '',
 		cursor: '',
+		visibility: '',
+		height: '',
 	};
 	readonly offsetParent = null;
 	readonly clientTop = 0;
@@ -91,7 +93,9 @@ export class FakeElement extends EventTarget {
 	}
 
 	get offsetHeight(): number {
-		return this.height || this.scrollHeight;
+		return (
+			parseFloat(this.style.height) || this.height || this.scrollHeight
+		);
 	}
 
 	get offsetWidth(): number {
@@ -186,7 +190,10 @@ export class FakeElement extends EventTarget {
 		});
 	}
 
-	animate({ translate }: { translate: [string, string] }): FakeAnimation {
+	/** A change of its height is over at once here. */
+	animate({ translate }: { translate?: [string, string] }): FakeAnimation {
+		if (!translate)
+			return new FakeAnimation(this, pointOf(''), pointOf(''));
 		const [from, to] = translate.map(pointOf) as [Point, Point];
 		const slide = new FakeAnimation(this, from, to);
 		this.animations.add(slide);
@@ -248,6 +255,7 @@ class Page {
 			getComputedStyle: (element: FakeElement) => ({
 				overflowX: element.overflowX,
 				overflowY: element.overflowY,
+				height: `${element.offsetHeight}px`,
 				position: element.style.position || 'static',
 				translate: `${element.shift.x}px ${element.shift.y}px`,
 			}),

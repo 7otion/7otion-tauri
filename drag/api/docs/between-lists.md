@@ -2,9 +2,11 @@
 
 Rows can be dragged out of any list, into one that takes them in. In a list
 without `reorder` they stay where they are and a ghost follows the pointer. In
-[a sorted list](sorting.md) they are sorted until the pointer is over a list that
-takes them in: then they go back to their places and the ghost goes on. Back over
-their own list they are sorted again.
+[a sorted list](sorting.md) the ghost stands in for them from the start: their
+place is left empty and the others make room as the ghost passes. Over a list
+that takes them in, [a line or an open place](#a-line-or-an-open-place) shows where
+they would land. Let go outside every list, they slide back to where they were
+picked up.
 
 ```svelte
 <script lang="ts">
@@ -32,6 +34,50 @@ their own list they are sorted again.
 <DropLine list={bag} class="line" />
 ```
 
+## Which way they go
+
+`movement` says it for the rows of a sorted list:
+
+| `movement`   | the rows go                            | for                                            |
+| ------------ | -------------------------------------- | ---------------------------------------------- |
+| `'vertical'` | up and down alone. Used when left out. | Lists one below another.                       |
+| `'free'`     | wherever the pointer goes.             | Lists beside each other, as on a kanban board. |
+
+```ts
+const column = new DragList<number>({
+	movement: 'free',
+	keys: () => cardIds,
+	reorder: ids => store.reorder(ids),
+	accepts: drag => store.isCard(drag.grabbed),
+	insert: (drag, index) => store.move(drag.keys, index),
+});
+```
+
+A row that goes only up and down is dropped into the list that is above or below
+it, wherever the pointer is sideways. Lists beside each other need `'free'`.
+Holding a free row at a side also scrolls what the lists are in.
+
+A list whose rows no other one takes in has no ghost and holds them within itself.
+With `'free'` they follow the pointer there too, and need a `DragGhost`.
+
+## A line or an open place
+
+`landing` says how a list shows where rows of another one would land:
+
+| `landing` | over the list                                                            |
+| --------- | ------------------------------------------------------------------------ |
+| `'line'`  | It stays as it is, and `DropLine` shows the place. Used when left out.   |
+| `'gap'`   | Its rows make room, as those of the rows' own list do. There is no line. |
+
+With `'gap'` the place the rows come from closes once they are outside their own list,
+and one opens again when they are back over it. The lists grow and shrink with it, and
+what is around them moves along. Rows let go slide into the open place. With `'line'`
+the place they come from stays, empty.
+
+The library sets the `height` of a list for that while a drag goes on. A list that
+scrolls itself, or is higher than its rows, keeps its own. A [virtual list](virtual-lists.md)
+has only the line.
+
 ## The list that takes them in
 
 | option     | meaning                                                                    |
@@ -46,7 +92,8 @@ their own list they are sorted again.
 [`canDropBetween`](sorting.md#where-rows-may-be-dropped) keeps them out of places
 here as it does in a sorted list. When none is open, nothing can be dropped.
 
-Give `dropArea` when the list can be empty or shorter than the box around it.
+Give `dropArea` when the list can be empty or shorter than the box around it. It is
+also what the list's own rows are outside of once the pointer has left it.
 Something lying over it, a drawer or a menu, is not dropped through.
 
 ## The list they come from
@@ -69,11 +116,15 @@ selection:
 The first of the keys that is in the list is the grabbed one. When none is, as
 with a selection on another page, the rows go as a ghost.
 
+In a [virtual list](virtual-lists.md) the app leaves the place empty itself:
+`style:visibility={list.ghost && list.isLifted(id) ? 'hidden' : undefined}`.
+
 ## The ghost and the line
 
 Both are shown in the browser's top layer, above dialogs, wherever the component
 is placed. The library sizes and places them. What the ghost shows, as large as
-the grabbed row, is the snippet's to draw. The line is a plain one until it is
+the grabbed row, is the snippet's to draw. In a sorted list it takes the row's
+place under the pointer, so draw it the same. The line is a plain one until it is
 given a `class`, which then makes its whole look, height included; its snippet is
 for a label, given the index and the number of rows:
 

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import BetweenLists from './between-lists.svelte';
+	import Boxes from './boxes.svelte';
 	import Grid from './grid.svelte';
 	import PlainList from './plain-list.svelte';
 	import VirtualList from './virtual-list.svelte';
@@ -8,6 +9,19 @@
 </script>
 
 <main>
+	<section class="wide">
+		<h2>Boxes anywhere</h2>
+		<p>
+			<code>movement: 'free'</code>. A card goes wherever the pointer
+			does.
+		</p>
+		<Boxes movement="free" />
+	</section>
+	<section>
+		<h2>Boxes one below another</h2>
+		<p>A row goes only up and down, also from one box to the next.</p>
+		<Boxes movement="vertical" />
+	</section>
 	<section>
 		<h2>Plain list</h2>
 		<p>

@@ -95,21 +95,28 @@ export class ListColumns<Key> {
 		return { x: x - column.left, y: y - top };
 	}
 
-	/** How far each row is from its own place once they stand in `order`. */
-	offsetsIn(order: readonly Key[]): Map<Key, Point> {
+	/**
+	 * How far each row is from its own place once they stand in `order`, where null stands for
+	 * an empty place of `room`.
+	 */
+	offsetsIn(order: readonly (Key | null)[], room = 0): Map<Key, Point> {
 		const extents = new Map(this.strip.map(row => [row.key, row.extent]));
 		const offsets = new Map<Key, Point>();
 		let at = 0;
 		let filled = 0;
 		for (const key of order) {
-			const extent = extents.get(key)!;
+			const extent = key === null ? room : extents.get(key)!;
 			const { length } = this.#columns[at]!;
 			if (filled > 0 && filled + extent > length + ROUNDING_PX) {
 				at += 1;
 				filled = 0;
 			}
 			const { left, top } = this.#columns[at]!;
-			offsets.set(key, this.offsetTo(key, { x: left, y: top + filled }));
+			if (key !== null)
+				offsets.set(
+					key,
+					this.offsetTo(key, { x: left, y: top + filled }),
+				);
 			filled += extent;
 		}
 		return offsets;

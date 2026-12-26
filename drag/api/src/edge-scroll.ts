@@ -50,6 +50,12 @@ export class EdgeScroll {
 		return this.#scroller?.getBoundingClientRect() ?? null;
 	}
 
+	/** Whether `element` is among what it scrolls. */
+	carries(element: HTMLElement): boolean {
+		const scroller = this.#scroller;
+		return scroller !== element && !!scroller?.contains(element);
+	}
+
 	aim(point: Point): void {
 		const { bounds } = this;
 		if (!bounds) return;

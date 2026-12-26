@@ -58,8 +58,13 @@ export class LiftedBlock<Key> {
 		return [...this.#offsets.keys()];
 	}
 
+	/** The keys around the block. */
+	get others(): Key[] {
+		return this.#others.map(span => span.key);
+	}
+
 	get order(): Key[] {
-		const others = this.#others.map(span => span.key);
+		const { others } = this;
 		return [
 			...others.slice(0, this.#slot),
 			...this.keys,

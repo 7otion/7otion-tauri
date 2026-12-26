@@ -14,6 +14,8 @@ const STICKINESS_PX = 8;
  */
 export class GridSorting<Key> implements Sorting<Key> {
 	readonly keys: Key[];
+	readonly closedOffsets = new Map<Key, Point>();
+	readonly closedHeight = 0;
 	readonly #grabbed: Key;
 	/** The top left corner of the cell each item has without the drag. */
 	readonly #homes: ReadonlyMap<Key, Point>;

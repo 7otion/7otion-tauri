@@ -3,18 +3,20 @@ import type { Attachment } from 'svelte/attachments';
 import { SvelteSet } from 'svelte/reactivity';
 
 import { ColumnSorting } from './column-sorting.svelte';
-import type { DragListOptions } from './drag-list-options';
+import type { DragListOptions, Movement } from './drag-list-options';
 import {
 	DragSession,
 	type Drag,
 	type DragHost,
 	type Point,
 } from './drag-session.svelte';
+import { DropArea } from './drop-area';
 import { EdgeScroll } from './edge-scroll';
 import { GridSorting } from './grid-sorting';
-import { LandingPlaces } from './landing-places';
+import { type DropPlace, IncomingRows } from './incoming-rows.svelte';
 import type { DropRule } from './lifted-block';
-import { ListColumns } from './list-columns';
+import { type Box, ListMeasures } from './list-measures';
+import { ListOnPage } from './list-on-page';
 import { RowElements } from './row-elements';
 import type { Sorting } from './sorting';
 
@@ -27,14 +29,16 @@ export type Ghost<Key> = {
 	height: number;
 };
 
-type Box = Pick<Ghost<unknown>, 'left' | 'top' | 'width' | 'height'>;
+/** Rows of another list let go into this one, which does not show them yet. */
+type Arrival = {
+	/** Where on the page the grabbed one was let go. */
+	corner: Point;
+	hasRoom: boolean;
+};
 
-export type DropPlace = {
-	index: number;
-	count: number;
-	left: number;
-	top: number;
-	width: number;
+/** Rows of this list let go into another one, while this one still has them. */
+type Departure = {
+	isClosed: boolean;
 };
 
 /** How long a dropped order is shown while the list has not taken it on. */
@@ -49,30 +53,35 @@ export class DragList<Key> implements DragHost {
 	readonly #session = DragSession.current;
 	readonly #lifted = new SvelteSet<Key>();
 
-	#element: HTMLElement | null = null;
+	#page: ListOnPage | null = null;
+	#measures: ListMeasures<Key> | null = null;
 	/** Null for a virtual list, whose rows the app places. */
 	#rows: RowElements<Key> | null = null;
 	/** The one for up and down first. */
 	#scrolls: EdgeScroll[] = [];
 	#keys: readonly Key[] = [];
-	/** What the rows of another list are over, and where in it they may land. */
-	#columns: ListColumns<Key> | null = null;
-	#places: LandingPlaces | null = null;
+	/** Where the rows were when they were last looked at, for lists that move while the pointer holds still. */
+	#lastOrigin: Point | null = null;
+	#arrival: Arrival | null = null;
+	#departure: Departure | null = null;
 	#drag: Drag | null = null;
 
 	#sorting = $state.raw<Sorting<Key> | null>(null);
 	/** The order shown while a drag goes on, and after it until the list has taken it on. */
 	#preview = $state.raw<readonly Key[] | null>(null);
-	/** Whether the rows lifted out of a sorted list are over another one, which would take them in. */
-	#isOut = $state(false);
-	#place = $state.raw<DropPlace | null>(null);
+	/** Whether the rows lifted out of a sorted list are outside it, over another one or none. */
+	#isOut = false;
+	/** Whether their places here are closed up meanwhile. */
+	#isClosed = false;
+	#area: DropArea | null = null;
+	#incoming = $state.raw<IncomingRows<Key> | null>(null);
 
 	constructor(options: DragListOptions<Key>) {
 		this.#options = options;
 		$effect.pre(() => {
 			options.keys();
 			untrack(() => {
-				if (this.#preview) this.#rows?.remember();
+				if (this.isUnsettled) this.#rows?.remember();
 			});
 		});
 		$effect(() => {
@@ -99,32 +108,37 @@ export class DragList<Key> implements DragHost {
 		() => this.#session.active?.source === this,
 	);
 
-	/** The rows on their way out of the list, for `DragGhost`; none while they are sorted within it. */
+	/** The rows on their way, for `DragGhost`; none in a sorted list they cannot leave. */
 	readonly ghost = $derived.by((): Ghost<Key> | null => {
-		const drag = this.#session.active;
+		const drag = this.#session.active ?? this.#session.landing;
 		if (drag?.source !== this) return null;
-		if (this.#sorting && !this.#isOut) return null;
-		const { point } = this.#session;
+		if (this.#sorting && !this.#session.isLoose) return null;
+		const { x, y } = this.cornerOf(drag);
 		return {
 			key: drag.grabbed as Key,
 			count: drag.keys.length,
-			left: point.x - drag.offset.x,
-			top: point.y - drag.offset.y,
+			left: x,
+			top: y,
 			width: drag.width,
 			height: drag.height,
 		};
 	});
 
-	/** Where rows of another list would land, for `DropLine`. */
+	/** Where rows of another list would land, for `DropLine`; null where the rows make room for them. */
 	get dropPlace(): DropPlace | null {
-		return this.#place;
+		return this.makesRoom ? null : (this.#incoming?.place ?? null);
 	}
 
 	/** For the element whose children are the rows. */
 	readonly attach: Attachment<HTMLElement> = element => {
 		const listeners = new AbortController();
-		this.#element = element;
+		this.#page = new ListOnPage(element);
 		this.#rows = this.#options.virtual ? null : new RowElements(element);
+		this.#measures = new ListMeasures(
+			this.#page,
+			this.#rows,
+			this.#options,
+		);
 		element.addEventListener('pointerdown', event => this.arm(event), {
 			signal: listeners.signal,
 		});
@@ -133,7 +147,8 @@ export class DragList<Key> implements DragHost {
 			listeners.abort();
 			unregister();
 			this.cancel();
-			this.#element = null;
+			this.#page = null;
+			this.#measures = null;
 			this.#rows = null;
 		};
 	};
@@ -142,10 +157,11 @@ export class DragList<Key> implements DragHost {
 		return this.#lifted.has(key);
 	}
 
-	/** Where a lifted row of a virtual list is, from the list's top edge; null for every other row. */
+	/** Where a lifted row of a virtual list is, from the list's top edge; null for every other row, and while a ghost carries it. */
 	topOf(key: Key): number | null {
 		const sorting = this.#sorting;
-		if (this.#isOut || !(sorting instanceof ColumnSorting)) return null;
+		if (this.#session.isLoose || !(sorting instanceof ColumnSorting))
+			return null;
 		return sorting.topOf(key);
 	}
 
@@ -157,25 +173,44 @@ export class DragList<Key> implements DragHost {
 		const grabbed = keys.find(key => this.includes(key)) ?? keys[0];
 		if (grabbed === undefined || !this.canDrag) return;
 		this.#session.arm(event, origin => {
-			if (!this.#element) return null;
-			const box = this.boxAround(origin, grabbed);
+			if (!this.#page) return null;
+			const box = this.#measures!.boxAround(origin, grabbed);
 			return this.dragOf(keys, grabbed, origin, box);
 		});
 	}
 
 	/** @internal */
 	get isAimedAt(): boolean {
-		return this.#place !== null;
+		return !!this.#incoming?.place;
+	}
+
+	/** @internal */
+	get isOpen(): boolean {
+		return this.#incoming !== null;
+	}
+
+	/** @internal */
+	get makesRoom(): boolean {
+		return this.#options.landing === 'gap';
+	}
+
+	/** @internal */
+	get movement(): Movement | undefined {
+		const { movement, reorder } = this.#options;
+		if (movement || this.isGrid || !reorder) return movement;
+		return 'vertical';
 	}
 
 	/** @internal */
 	begin(drag: Drag): void {
 		const isSource = drag.source === this;
-		if (!this.#element || (!isSource && !this.accepts(drag))) return;
+		if (!this.#page || (!isSource && !this.accepts(drag))) return;
 		this.#drag = drag;
-		this.#scrolls = this.scrollsOf(this.#element);
+		this.#scrolls = this.scrollsOf(this.#page.element, drag);
+		this.#lastOrigin = this.#page.origin;
+		this.#area = new DropArea(drag, () => this.areaElement);
 		if (!isSource) {
-			this.openPlaces(drag);
+			this.#incoming = this.expect(drag, this.#area);
 			return;
 		}
 		for (const key of drag.keys) this.#lifted.add(key as Key);
@@ -184,31 +219,55 @@ export class DragList<Key> implements DragHost {
 	}
 
 	/** @internal */
-	track(point: Point): void {
-		const drag = this.#drag;
-		if (!drag) return;
-		if (drag.source !== this) this.aim(drag, point);
-		else if (this.#sorting) this.sort(drag, this.#sorting, point);
+	covers(point: Point): boolean {
+		return this.isTakingIn && this.#area!.covers(point);
 	}
 
 	/** @internal */
-	tick(elapsedMs: number): void {
-		let isScrolled = false;
-		for (const scroll of this.#scrolls)
-			if (scroll.tick(elapsedMs)) isScrolled = true;
-		if (isScrolled) this.track(this.#session.point);
+	keeps(point: Point): boolean {
+		return this.isTakingIn && this.#area!.keeps(point);
+	}
+
+	/** @internal */
+	track(point: Point): void {
+		const drag = this.#drag;
+		if (!drag || !this.#page) return;
+		if (this.#incoming) {
+			for (const scroll of this.#scrolls) scroll.aim(point);
+			this.#incoming.aim(point);
+		} else if (this.#sorting) this.sort(drag, this.#sorting, point);
+	}
+
+	/** @internal */
+	leave(): void {
+		for (const scroll of this.#scrolls) scroll.stop();
+		this.#incoming?.leave();
+	}
+
+	/** @internal */
+	tick(elapsedMs: number): boolean {
+		if (!this.#drag || !this.#page) return false;
+		for (const scroll of this.#scrolls) scroll.tick(elapsedMs);
+		const { x, y } = this.#page.origin;
+		const last = this.#lastOrigin;
+		this.#lastOrigin = { x, y };
+		return last?.x !== x || last.y !== y;
 	}
 
 	/** @internal */
 	async drop(): Promise<boolean> {
 		const drag = this.#drag;
-		const place = this.#place;
 		const preview = this.#sorting && this.#preview;
+		const place = this.#incoming?.place;
+		const isTaken = drag && place && this.accepts(drag);
+		if (isTaken) {
+			const corner = this.cornerOf(drag);
+			this.#arrival = { corner, hasRoom: this.makesRoom };
+		}
 		this.letGo();
-		if (!drag) return false;
-		if (drag.source === this)
+		if (drag?.source === this)
 			return preview ? this.settle(preview, drag) : false;
-		if (!place || !this.accepts(drag)) return false;
+		if (!isTaken) return false;
 		return (await this.#options.insert?.(drag, place.index)) ?? false;
 	}
 
@@ -220,12 +279,32 @@ export class DragList<Key> implements DragHost {
 
 	/** @internal */
 	end(drag: Drag, landed: boolean): void {
+		const arrival = this.#arrival;
+		const departure = this.#departure;
+		if (arrival)
+			this.afterwards(landed, () => {
+				if (this.#arrival === arrival) this.close();
+			});
+		if (departure)
+			this.afterwards(landed, () => {
+				if (this.#departure === departure) this.reopen(drag, landed);
+			});
 		if (drag.source === this) this.#options.onEnd?.(landed);
 	}
 
-	/** A dropped order the list has not taken on yet would be measured wrong. */
+	/** A change the list has not taken on yet would be measured wrong. */
 	private get canDrag(): boolean {
-		return !this.#preview && !this.#options.isLocked?.();
+		if (this.#preview || this.#arrival || this.#departure) return false;
+		return !this.#options.isLocked?.();
+	}
+
+	/** Whether the rows are shown in other places than their own. */
+	private get isUnsettled(): boolean {
+		return (
+			this.#preview !== null ||
+			!!this.#arrival?.hasRoom ||
+			!!this.#departure?.isClosed
+		);
 	}
 
 	private includes(key: Key): boolean {
@@ -236,22 +315,13 @@ export class DragList<Key> implements DragHost {
 		return this.#options.layout === 'grid';
 	}
 
-	/** The list on the page, or its first column when it is broken into several. */
-	private get firstPart(): DOMRect {
-		const [first] = this.#element!.getClientRects();
-		return first ?? this.#element!.getBoundingClientRect();
-	}
-
-	/** Where the rows begin on the page, which a list that scrolls itself carries along. */
-	private get origin(): Point {
-		const { scrollLeft, scrollTop } = this.#element!;
-		const { left, top } = this.firstPart;
-		return { x: left - scrollLeft, y: top - scrollTop };
-	}
-
-	private scrollsOf(element: HTMLElement): EdgeScroll[] {
-		// Below a list there may be another one to drag its rows into.
-		if (!this.isGrid) return [new EdgeScroll(element, 'y')];
+	private scrollsOf(element: HTMLElement, { source }: Drag): EdgeScroll[] {
+		if (!this.isGrid) {
+			// Past a list there may be another one to drag its rows into.
+			const vertical = new EdgeScroll(element, 'y');
+			if (source.movement !== 'free') return [vertical];
+			return [vertical, new EdgeScroll(element, 'x')];
+		}
 		return [
 			new EdgeScroll(element, 'y', element),
 			new EdgeScroll(element, 'x', element),
@@ -259,40 +329,16 @@ export class DragList<Key> implements DragHost {
 	}
 
 	private arm(event: PointerEvent): void {
-		const row = RowElements.grabbedIn(this.#element!, event.target);
+		const row = RowElements.grabbedIn(this.#page!.element, event.target);
 		if (!row || !this.canDrag) return;
 		const grabbed = RowElements.keyOf(row, this.#options.keys());
 		if (grabbed === undefined) return;
 		const carried = this.#options.carried?.(grabbed) ?? [grabbed];
 		if (!carried.includes(grabbed)) return;
-		const box = this.boxOf(row);
+		const box = this.#measures!.boxOf(row);
 		this.#session.arm(event, origin =>
-			this.#element ? this.dragOf(carried, grabbed, origin, box) : null,
+			this.#page ? this.dragOf(carried, grabbed, origin, box) : null,
 		);
-	}
-
-	/** As wide as the list, or the column of it the row is in, unless it is a grid. */
-	private boxOf(row: HTMLElement): Box {
-		const { left, top, width, height } = row.getBoundingClientRect();
-		if (this.isGrid) return { left, top, width, height };
-		const middle = left + width / 2;
-		const part =
-			[...this.#element!.getClientRects()].find(
-				rect => rect.left <= middle && middle <= rect.right,
-			) ?? this.firstPart;
-		return { left: part.left, top, width: part.width, height };
-	}
-
-	/** Of a row that is grabbed from outside the list. */
-	private boxAround(origin: Point, key: Key): Box {
-		if (this.isGrid) {
-			const { width, height } = this.takeRows()!.sizeOf(key);
-			const left = origin.x - width / 2;
-			return { left, top: origin.y - height / 2, width, height };
-		}
-		const { left, width } = this.firstPart;
-		const height = this.heightOf(key);
-		return { left, top: origin.y - height / 2, width, height };
 	}
 
 	private dragOf(
@@ -308,33 +354,14 @@ export class DragList<Key> implements DragHost {
 			offset: { x: origin.x - left, y: origin.y - top },
 			width,
 			height,
+			totalHeight: this.#measures!.totalHeightOf(keys),
 		};
 	}
 
-	private heightOf(key: Key): number {
-		const { virtual } = this.#options;
-		return virtual
-			? virtual.heightOf(key)
-			: this.takeRows()!.sizeOf(key).height;
-	}
-
-	/** The rows as they now are; null for a virtual list. */
-	private takeRows(): RowElements<Key> | null {
-		this.#rows?.take(untrack(this.#options.keys));
-		return this.#rows;
-	}
-
-	private measure(): ListColumns<Key> {
-		const rows = this.takeRows();
-		if (rows) return new ListColumns(rows.columns());
-		const { heightOf, paddingTop = 0 } = this.#options.virtual!;
-		let top = paddingTop;
-		const column = untrack(this.#options.keys).map(key => {
-			const row = { key, left: 0, top, extent: heightOf(key) };
-			top += row.extent;
-			return row;
-		});
-		return new ListColumns(column.length ? [column] : [], paddingTop);
+	/** Where on the page the top left corner of the grabbed row is carried. */
+	private cornerOf({ offset }: Drag): Point {
+		const { x, y } = this.#session.point;
+		return { x: x - offset.x, y: y - offset.y };
 	}
 
 	private dropRule(drag: Drag): DropRule<Key> {
@@ -347,13 +374,13 @@ export class DragList<Key> implements DragHost {
 		const rule = this.dropRule(drag);
 		if (!this.isGrid)
 			return new ColumnSorting(
-				this.measure(),
+				this.#measures!.columns(),
 				this.#lifted,
 				grabbed,
 				rule,
 			);
 		return new GridSorting(
-			this.takeRows()!.homes(),
+			this.#measures!.homes(),
 			this.#lifted,
 			grabbed,
 			rule,
@@ -361,104 +388,114 @@ export class DragList<Key> implements DragHost {
 		);
 	}
 
-	private openPlaces(drag: Drag): void {
-		this.#columns = this.measure();
-		const { strip, top } = this.#columns;
-		const canDropBetween = this.dropRule(drag);
-		this.#places = new LandingPlaces(
-			strip.map(row => row.extent),
-			top,
-			index =>
-				canDropBetween(
-					strip[index - 1]?.key ?? null,
-					strip[index]?.key ?? null,
-				),
-		);
+	private expect(drag: Drag, area: DropArea): IncomingRows<Key> {
+		const page = this.#page!;
+		return new IncomingRows({
+			drag,
+			list: page,
+			columns: this.#measures!.columns(),
+			canDropBetween: this.dropRule(drag),
+			area,
+			rows: this.makesRoom ? this.#rows : null,
+			bounds: () => this.#scrolls[0]?.bounds ?? null,
+		});
 	}
 
 	private sort(drag: Drag, sorting: Sorting<Key>, point: Point): void {
 		const isReturning = this.#isOut;
-		this.#isOut = this.#session.isOverAnother;
+		const { aimedAt, canLeave } = this.#session;
+		this.#isOut = canLeave && (!!aimedAt || !this.#area!.covers(point));
 		if (this.#isOut) {
-			this.showUnsorted(sorting);
+			this.stepOut(sorting, (aimedAt ?? this).makesRoom);
+			this.scrollAround(point, aimedAt !== null);
 			return;
 		}
 		for (const scroll of this.#scrolls) scroll.aim(point);
-		const { x, y } = this.origin;
+		const { x, y } = this.#page!.origin;
 		const isMoved = sorting.moveTo({
 			x: point.x - x - drag.offset.x,
 			y: point.y - y - drag.offset.y,
 		});
-		this.#rows?.hold(sorting.heldOffsets);
+		if (this.#session.isLoose) this.#rows?.hide(sorting.keys);
+		else this.#rows?.hold(sorting.heldOffsets);
 		if (!isMoved && !isReturning) return;
 		this.#preview = sorting.order;
 		this.#rows?.arrange(sorting.settledOffsets);
 	}
 
-	/** Shows every row in its own place, while the lifted ones go on as a ghost. */
-	private showUnsorted(sorting: Sorting<Key>): void {
-		for (const scroll of this.#scrolls) scroll.stop();
+	/** Puts the rows back in their own places, those of the lifted ones empty, or closed up. */
+	private stepOut(sorting: Sorting<Key>, isClosed: boolean): void {
+		this.#isClosed = isClosed;
 		this.#preview = null;
-		this.#rows?.holdAtHome(sorting.heldOffsets.keys());
-		this.#rows?.arrange(new Map());
+		this.#rows?.hide(sorting.keys);
+		if (isClosed)
+			this.#rows?.arrange(sorting.closedOffsets, -sorting.closedHeight);
+		else this.#rows?.arrange(new Map());
 	}
 
-	private aim(drag: Drag, point: Point): void {
-		const isInside = this.accepts(drag) && this.covers(point);
-		if (!isInside) {
-			for (const scroll of this.#scrolls) scroll.stop();
-			this.#place = null;
-			return;
-		}
-		for (const scroll of this.#scrolls) scroll.aim(point);
-		this.#place = this.placeAt(drag, point);
+	/** Past the list, what it is in goes on scrolling; over another one that is for that one to do. */
+	private scrollAround(point: Point, isOverAnother: boolean): void {
+		for (const scroll of this.#scrolls)
+			if (isOverAnother || !scroll.carries(this.areaElement))
+				scroll.stop();
+			else scroll.aim(point);
+	}
+
+	private get isTakingIn(): boolean {
+		return !!this.#incoming && !!this.#drag && this.accepts(this.#drag);
+	}
+
+	/** Where its rows, and those of another list, may be let go. */
+	private get areaElement(): HTMLElement {
+		return this.#options.dropArea?.() ?? this.#page!.element;
 	}
 
 	private accepts(drag: Drag): boolean {
 		return this.#options.accepts?.(drag) ?? false;
 	}
 
-	/** Whether the drop area is what is under the pointer, rather than something over it. */
-	private covers(point: Point): boolean {
-		const area = this.#options.dropArea?.() ?? this.#element!;
-		const hit = document.elementFromPoint(point.x, point.y);
-		return hit !== null && area.contains(hit);
-	}
-
-	private placeAt(drag: Drag, { x, y }: Point): DropPlace | null {
-		const { left, width } = this.firstPart;
-		const column = this.#columns!.nearest(x - width / 2 - left);
-		const top = column.toStrip(y - this.origin.y, 0);
-		const place = this.#places!.nearest(top);
-		if (!place) return null;
-		const bounds = this.#scrolls[0]?.bounds;
-		const lineTop = this.origin.y + column.toList(place.top);
-		return {
-			index: place.index,
-			count: drag.keys.length,
-			left: left + column.left,
-			top: bounds
-				? Math.min(Math.max(lineTop, bounds.top), bounds.bottom)
-				: lineTop,
-			width,
-		};
-	}
-
 	/** Ends this list's part in the drag, with the order it came to still shown. */
 	private letGo(): void {
+		const drag = this.#drag;
 		const sorting = this.#sorting;
 		const isOut = this.#isOut;
 		this.#drag = null;
 		this.#scrolls = [];
-		this.#columns = null;
-		this.#places = null;
-		this.#place = null;
+		this.#lastOrigin = null;
+		if (!this.#arrival) this.#incoming?.leave();
+		this.#incoming = null;
+		this.#area = null;
 		this.#sorting = null;
 		this.#isOut = false;
 		this.#lifted.clear();
-		if (!sorting || !this.#rows) return;
+		if (!drag || !sorting || !this.#rows) return;
+		if (isOut) {
+			this.#departure = { isClosed: this.#isClosed };
+			return;
+		}
 		this.#rows.release();
-		this.#rows.arrange(isOut ? new Map() : sorting.settledOffsets);
+		this.#rows.arrange(sorting.settledOffsets);
+		this.#rows.reveal(this.cornerOf(drag));
+	}
+
+	/** Once it is known that rows let go into another list have not landed, or are late to show. */
+	private afterwards(landed: boolean, run: () => void): void {
+		if (landed) setTimeout(run, UNSETTLED_MS);
+		else run();
+	}
+
+	/** Closes the room made for rows that did not come. */
+	private close(): void {
+		this.#arrival = null;
+		this.#rows?.arrange(new Map());
+	}
+
+	/** Shows rows that did not leave after all. */
+	private reopen(drag: Drag, landed: boolean): void {
+		this.#departure = null;
+		this.#rows?.arrange(new Map());
+		if (landed) this.#rows?.show();
+		else this.#rows?.reveal(this.cornerOf(drag));
 	}
 
 	private async settle(order: readonly Key[], drag: Drag): Promise<boolean> {
@@ -487,16 +524,50 @@ export class DragList<Key> implements DragHost {
 
 	/** After the list's rows changed on screen. */
 	private follow(keys: readonly Key[]): void {
-		const isUnchanged = DragList.isSame(keys, this.#keys);
+		const before = this.#keys;
+		const isUnchanged = DragList.isSame(keys, before);
 		this.#keys = keys;
 		if (isUnchanged) this.#rows?.forget();
 		else if (this.#drag) this.resume(this.#drag, keys);
+		else if (this.#arrival) this.takeIn(this.#arrival, before, keys);
+		else if (this.#departure) this.giveUp(keys);
 		else if (this.#preview) this.takeOn(this.#preview, keys);
+	}
+
+	/** The rows let go here are shown by the list itself now. */
+	private takeIn(
+		{ corner, hasRoom }: Arrival,
+		before: readonly Key[],
+		keys: readonly Key[],
+	): void {
+		this.#arrival = null;
+		this.#session.land();
+		if (!hasRoom || !this.#rows) return;
+		this.#rows.take(keys);
+		this.#rows.arrange(new Map());
+		const known = new Set(before);
+		this.#rows.bringIn(
+			keys.filter(key => !known.has(key)),
+			corner,
+		);
+	}
+
+	/** The rows let go into another list are gone from this one. */
+	private giveUp(keys: readonly Key[]): void {
+		this.#departure = null;
+		if (!this.#rows) return;
+		this.#rows.take(keys);
+		this.#rows.show();
+		this.#rows.arrange(new Map());
 	}
 
 	/** Goes on with a drag over the rows as they now are. */
 	private resume(drag: Drag, keys: readonly Key[]): void {
-		if (drag.source !== this) this.openPlaces(drag);
+		if (drag.source !== this) {
+			const wasAimedAt = this.isAimedAt;
+			this.#incoming = this.expect(drag, this.#area!);
+			if (wasAimedAt) this.#incoming.aim(this.#session.point);
+		}
 		if (!this.#sorting) return;
 		if (!keys.includes(drag.grabbed as Key)) {
 			this.#rows?.take(keys);

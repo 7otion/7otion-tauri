@@ -122,6 +122,7 @@ export class ShownList {
 		const row = this.row(key);
 		const { left, top, width, height } = row.getBoundingClientRect();
 		page.press(this.element, row.children[0] ?? row);
+		page.under ??= this.element;
 		page.moveTo(top + height / 2 + down, left + width / 2 + right);
 		flushSync();
 	}
@@ -152,6 +153,11 @@ export async function settled(): Promise<void> {
 	await new Promise(resolve => setTimeout(resolve, 0));
 	flushSync();
 	await new Promise(resolve => setTimeout(resolve, 0));
+}
+
+/** Long enough for a list to give up on a change that does not come. */
+export async function givenUp(): Promise<void> {
+	await new Promise(resolve => setTimeout(resolve, 410));
 }
 
 /** A save that lasts until the test ends it. */

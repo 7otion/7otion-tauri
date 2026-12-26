@@ -37,15 +37,17 @@ scrolls instead.
 
 ## Options
 
-| option           | meaning                                                                                   |
-| ---------------- | ----------------------------------------------------------------------------------------- |
-| `keys`           | The keys of the rows, in order. Read as state, so the list follows it.                    |
-| `reorder`        | Saves the new order, all keys of it, and is told the drag that made it. May be async.     |
-| `carried`        | The keys that travel when one is grabbed, that one included. An empty list: it stays put. |
-| `isLocked`       | No drag starts while it says true, as while a filter hides rows.                          |
-| `canDropBetween` | Whether rows may be dropped between two others. Without it they may anywhere.             |
-| `layout`         | `'grid'` for items in rows and columns, see [Grids](grids.md).                            |
-| `onEnd`          | Runs after every drag of these rows, told whether it changed anything.                    |
+| option           | meaning                                                                                         |
+| ---------------- | ----------------------------------------------------------------------------------------------- |
+| `keys`           | The keys of the rows, in order. Read as state, so the list follows it.                          |
+| `reorder`        | Saves the new order, all keys of it, and is told the drag that made it. May be async.           |
+| `carried`        | The keys that travel when one is grabbed, that one included. An empty list: it stays put.       |
+| `isLocked`       | No drag starts while it says true, as while a filter hides rows.                                |
+| `canDropBetween` | Whether rows may be dropped between two others. Without it they may anywhere.                   |
+| `layout`         | `'grid'` for items in rows and columns, see [Grids](grids.md).                                  |
+| `movement`       | Which way rows go that can leave for another list, see [Between lists](between-lists.md).       |
+| `landing`        | How the list shows where rows of another one would land, see [Between lists](between-lists.md). |
+| `onEnd`          | Runs after every drag of these rows, told whether it changed anything.                          |
 
 A selection travels together like this, and a heading with its rows the same way:
 

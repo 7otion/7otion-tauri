@@ -1,10 +1,10 @@
 import type { Point } from './drag-session.svelte';
 import type { PlacedRow } from './list-columns';
+import { ListHeight } from './list-height';
+import { SLIDE } from './slide';
 
 type MeasuredRow<Key> = Omit<PlacedRow<Key>, 'extent'> & { height: number };
 
-const SLIDE_MS = 150;
-const SLIDE_EASING = 'ease-out';
 const VISIBLE_PX = 0.5;
 const ROW = '[data-drag-key]';
 const HANDLE = '[data-drag-handle]';
@@ -17,17 +17,21 @@ const NOWHERE: Point = { x: 0, y: 0 };
  */
 export class RowElements<Key> {
 	readonly #list: HTMLElement;
+	readonly #height: ListHeight;
 	#rows = new Map<Key, HTMLElement>();
 	readonly #offsets = new Map<HTMLElement, Point>();
 	readonly #slides = new Map<HTMLElement, Animation>();
 	readonly #held = new Set<HTMLElement>();
 	/** Held rows, and those let down that have not reached their own place yet. */
 	readonly #raised = new Set<HTMLElement>();
+	/** Rows a ghost stands in for, which leave their place empty. */
+	readonly #hidden = new Set<HTMLElement>();
 	/** Where each row was seen before the list changed. */
 	#seen: Map<HTMLElement, Point> | null = null;
 
 	constructor(list: HTMLElement) {
 		this.#list = list;
+		this.#height = new ListHeight(list);
 	}
 
 	/** The row of `list` an event's target is in, when a drag may start there. */
@@ -87,8 +91,7 @@ export class RowElements<Key> {
 			if (!above || isBroken) columns.push([]);
 			columns.at(-1)!.push({ key, left, top, height: row.offsetHeight });
 		}
-		const [first, second] = columns[0] ?? [];
-		const gap = first && second ? second.top - first.top - first.height : 0;
+		const { gap } = this;
 		return columns.map(rows =>
 			rows.map(({ key, left, top, height }, index) => {
 				const next = rows[index + 1];
@@ -96,6 +99,24 @@ export class RowElements<Key> {
 				return { key, left, top, extent };
 			}),
 		);
+	}
+
+	/** The space between two rows; 0 where a single row does not tell it. */
+	get gap(): number {
+		const [first, second] = this.#rows.values();
+		if (!first) return 0;
+		if (second) {
+			const { offsetTop, offsetHeight } = first;
+			const gap = second.offsetTop - offsetTop - offsetHeight;
+			if (gap >= 0) return gap;
+		}
+		return parseFloat(getComputedStyle(this.#list).rowGap) || 0;
+	}
+
+	/** Of the rows of `keys` one below another. */
+	totalHeightOf(keys: readonly Key[]): number {
+		const gaps = (keys.length - 1) * this.gap;
+		return keys.reduce((sum, key) => sum + this.sizeOf(key).height, gaps);
 	}
 
 	/** Where each row's own place is, from the list's top left corner. */
@@ -122,9 +143,49 @@ export class RowElements<Key> {
 		}
 	}
 
-	/** Puts lifted rows at their own places at once. */
-	holdAtHome(keys: Iterable<Key>): void {
-		this.hold(new Map([...keys].map(key => [key, NOWHERE])));
+	/** Leaves the places of the rows empty. */
+	hide(keys: Iterable<Key>): void {
+		for (const key of keys) {
+			const row = this.#rows.get(key);
+			if (!row || this.#hidden.has(row)) continue;
+			this.#hidden.add(row);
+			row.style.visibility = 'hidden';
+		}
+	}
+
+	/** Shows the hidden rows again at once. */
+	show(): void {
+		for (const row of this.#hidden) row.style.visibility = '';
+		this.#hidden.clear();
+	}
+
+	/** Shows the hidden rows again, sliding to their places from `corner` on the page. */
+	reveal(corner: Point): void {
+		const rows = [...this.#hidden];
+		this.show();
+		this.slideFrom(corner, rows);
+	}
+
+	/** Slides rows that are new in the list to their places from `corner` on the page. */
+	bringIn(keys: readonly Key[], corner: Point): void {
+		this.slideFrom(
+			corner,
+			keys.flatMap(key => this.#rows.get(key) ?? []),
+		);
+	}
+
+	private slideFrom(corner: Point, rows: readonly HTMLElement[]): void {
+		for (const row of rows) {
+			const now = RowElements.offsetNow(row);
+			const seen = RowElements.cornerOf(row);
+			const from = {
+				x: corner.x - seen.x + now.x,
+				y: corner.y - seen.y + now.y,
+			};
+			this.raise(row);
+			this.slide(row, from, this.#offsets.get(row) ?? NOWHERE);
+		}
+		this.release();
 	}
 
 	/** Lets the lifted rows down; they stay above the others until they have slid into place. */
@@ -133,9 +194,13 @@ export class RowElements<Key> {
 		this.#held.clear();
 	}
 
-	/** Slides every row that is not held to its offset, a row without one to its own place. */
-	arrange(offsets: ReadonlyMap<Key, Point>): void {
+	/**
+	 * Slides every row that is not held to its offset, a row without one to its own place, and
+	 * the list to `growth` more than they take there.
+	 */
+	arrange(offsets: ReadonlyMap<Key, Point>, growth = 0): void {
 		const isChanged = this.#seen !== null;
+		if (isChanged) this.#height.release();
 		const starts = this.starts();
 		this.#seen = null;
 		for (const [key, row] of this.#rows) {
@@ -146,6 +211,7 @@ export class RowElements<Key> {
 			if (isThere && !isChanged && !this.#raised.has(row)) continue;
 			this.slide(row, starts.get(row) ?? offset, offset);
 		}
+		this.#height.grow(growth, this.ownHeight);
 	}
 
 	/** Remembers where the rows are seen, for `arrange` to slide them from there once the list has changed. */
@@ -160,6 +226,14 @@ export class RowElements<Key> {
 
 	forget(): void {
 		this.#seen = null;
+	}
+
+	/** What the rows take in their own places. */
+	private get ownHeight(): number {
+		const rows = [...this.#rows.values()];
+		const [first, last] = [rows[0], rows.at(-1)];
+		if (!first || !last) return 0;
+		return last.offsetTop + last.offsetHeight - first.offsetTop;
 	}
 
 	/** Where a row's own place is, from the list's top left corner. */
@@ -226,7 +300,7 @@ export class RowElements<Key> {
 		}
 		const slide = row.animate(
 			{ translate: [from, to].map(RowElements.translateOf) },
-			{ duration: RowElements.slideMs(), easing: SLIDE_EASING },
+			SLIDE.timing,
 		);
 		this.#slides.set(row, slide);
 		slide.onfinish = () => {
@@ -254,11 +328,5 @@ export class RowElements<Key> {
 		if (!this.#raised.delete(row)) return;
 		row.style.zIndex = '';
 		row.style.position = '';
-	}
-
-	private static slideMs(): number {
-		return matchMedia('(prefers-reduced-motion: reduce)').matches
-			? 0
-			: SLIDE_MS;
 	}
 }
