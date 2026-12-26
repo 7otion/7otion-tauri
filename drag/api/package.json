@@ -30,6 +30,7 @@
 		"check": "bun run lint && svelte-check --tsconfig ./tsconfig.json --fail-on-warnings && bun run test",
 		"lint": "oxlint --deny-warnings",
 		"test": "bun test --conditions browser",
+		"trial": "bun trial/run.ts",
 		"demo": "vite demo",
 		"format": "prettier --write ."
 	},

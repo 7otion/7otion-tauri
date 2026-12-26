@@ -57,6 +57,8 @@ Not on npm yet. Use it from source with a Vite alias to
 
 - Items beside each other have to be of one size.
 - A grid takes in no rows of another list and can't be virtual.
+- Rows are not measured again when they change their size
+  [during a drag](docs/sorting.md#what-it-cant-do).
 - There is no dragging by keyboard.
 - Holding at an edge scrolls the nearest scrolling parent, not the page itself.
 
@@ -65,13 +67,22 @@ Not on npm yet. Use it from source with a Vite alias to
 ```bash
 bun install
 bun run check
+bun run trial
 bun run demo
 ```
 
 `check` lints with oxlint, type-checks the TypeScript and the Svelte components,
 and runs the tests. They run without a browser, over a stand-in for the page
-(`test/harness/page.ts`), so how a drag looks and feels is judged in the demo:
-`demo` serves a page with every kind of list at `http://localhost:2230`.
+(`test/harness/page.ts`), which has only the layouts it was given.
+
+`trial` drags at random in a real one, Edge or Chrome, hidden, for half a minute:
+whether the page shows after a drop what was seen before it, in every layout of
+`trial/layouts.ts`, and whether anything is left behind when rows, lists and saves
+come and go meanwhile. It says how often each failed. `BROWSER` is the path of
+another browser.
+
+How a drag looks and feels is judged in the demo: `demo` serves a page with every
+kind of list at `http://localhost:2230`.
 
 ## License
 
