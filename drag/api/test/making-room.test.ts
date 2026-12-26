@@ -128,6 +128,37 @@ describe('a list that makes room for rows of another one', () => {
 		expect([from.isClean, to.isClean]).toEqual([true, true]);
 	});
 
+	test('a drop into a list made before their own moves nothing else either', async () => {
+		const to: ShownList = new ShownList('xyz', {
+			gap: 5,
+			landing: 'gap',
+			reorder: () => {},
+			accepts: () => true,
+			insert: () => {
+				from.keys = ['b', 'c'];
+				to.keys = ['x', 'a', 'y', 'z'];
+				return true;
+			},
+		});
+		const from: ShownList = new ShownList('abc', {
+			movement: 'free',
+			landing: 'gap',
+			gap: 5,
+			reorder: () => {},
+		});
+		from.drag('a', 5);
+		page.under = to.element;
+		page.moveTo(LIST_TOP + 34);
+		for (const list of [from, to]) page.slideTo(list.element, 1);
+		page.release();
+		await settled();
+
+		for (const list of [from, to]) page.slideTo(list.element, 1);
+		expect(from.seen).toBe('b0 c25');
+		expect(to.seen).toBe('x0 a25 y50 z75');
+		expect([from.isClean, to.isClean]).toEqual([true, true]);
+	});
+
 	test('the ghost stays until the row is shown', async () => {
 		const save = Promise.withResolvers<boolean>();
 		const { from, carryTo } = twoLists('abc', 'xyz', () => save.promise);

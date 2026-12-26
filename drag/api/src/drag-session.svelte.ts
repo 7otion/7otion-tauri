@@ -214,7 +214,11 @@ export class DragSession {
 		if (isCanceled) DragSession.suppressClickOfRelease();
 		else DragSession.suppressNextClick();
 		const hosts = [...this.#hosts];
-		const pending = [...hosts];
+		// The source first, or it would see its rows gone before it knows of the drop.
+		const pending = [
+			drag.source,
+			...hosts.filter(host => host !== drag.source),
+		];
 		let landed = false;
 		try {
 			if (!isCanceled)
