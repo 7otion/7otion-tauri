@@ -28,13 +28,16 @@ export class DropArea {
 	keeps(pointer: Point): boolean {
 		if (this.covers(pointer)) return true;
 		if (!this.#entered) return false;
+		const { x, y } = this.pointOver(pointer);
+		// It did not move away; something lies over it.
+		if (isInside(this.#element().getBoundingClientRect(), { x, y }))
+			return false;
 		const { rect, scrolled } = this.#entered;
 		const now = this.scrolled;
-		const { x, y } = this.pointOver(pointer);
-		const left = rect.left + scrolled.x - now.x;
-		const top = rect.top + scrolled.y - now.y;
-		const isInside = x >= left && x <= left + rect.width;
-		return isInside && y >= top && y <= top + rect.height;
+		return isInside(rect, {
+			x: x - scrolled.x + now.x,
+			y: y - scrolled.y + now.y,
+		});
 	}
 
 	enter(): void {
@@ -65,4 +68,11 @@ export class DropArea {
 		}
 		return { x, y };
 	}
+}
+
+function isInside(
+	{ left, right, top, bottom }: DOMRect,
+	{ x, y }: Point,
+): boolean {
+	return x >= left && x <= right && y >= top && y <= bottom;
 }

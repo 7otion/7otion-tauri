@@ -1,9 +1,10 @@
 import type { Point } from './drag-session.svelte';
-import type { PlacedRow } from './list-columns';
+import { InlineStyles } from './inline-styles';
+import { layoutHeight, layoutLength } from './layout-length';
+import type { RowSpan } from './lifted-block';
 import { ListHeight } from './list-height';
+import type { MulticolumnRow } from './multicolumn-list';
 import { SLIDE } from './slide';
-
-type MeasuredRow<Key> = Omit<PlacedRow<Key>, 'extent'> & { height: number };
 
 const VISIBLE_PX = 0.5;
 const ROW = '[data-drag-key]';
@@ -25,7 +26,9 @@ export class RowElements<Key> {
 	/** Held rows, and those let down that have not reached their own place yet. */
 	readonly #raised = new Set<HTMLElement>();
 	/** Rows a ghost stands in for, which leave their place empty. */
-	readonly #hidden = new Set<HTMLElement>();
+	readonly #hidden = new Map<HTMLElement, InlineStyles>();
+	/** Rows that came to their own places at once. */
+	readonly #arrived: HTMLElement[] = [];
 	/** Where each row was seen before the list changed. */
 	#seen: Map<HTMLElement, Point> | null = null;
 
@@ -81,49 +84,61 @@ export class RowElements<Key> {
 		);
 	}
 
-	/** The rows' own places, by the columns the list is broken into. */
-	columns(): PlacedRow<Key>[][] {
-		const columns: MeasuredRow<Key>[][] = [];
-		for (const [key, row] of this.#rows) {
-			const { x: left, y: top } = this.homeOf(row);
-			const above = columns.at(-1)?.at(-1);
-			const isBroken = above && left !== above.left && top <= above.top;
-			if (!above || isBroken) columns.push([]);
-			columns.at(-1)!.push({ key, left, top, height: row.offsetHeight });
-		}
-		const { gap } = this;
-		return columns.map(rows =>
-			rows.map(({ key, left, top, height }, index) => {
-				const next = rows[index + 1];
-				const extent = next ? next.top - top : height + gap;
-				return { key, left, top, extent };
-			}),
-		);
+	/** The rows' own places, one below another. */
+	spans(): RowSpan<Key>[] {
+		const gap = this.gap ?? 0;
+		const rows = this.shown.map(([key, row]) => ({
+			key,
+			top: this.homeOf(row).y,
+			height: row.offsetHeight,
+		}));
+		return rows.map(({ key, top, height }, index) => {
+			const next = rows[index + 1];
+			return { key, top, extent: next ? next.top - top : height + gap };
+		});
 	}
 
-	/** The space between two rows; 0 where a single row does not tell it. */
-	get gap(): number {
-		const [first, second] = this.#rows.values();
-		if (!first) return 0;
-		if (second) {
+	/** The rows of a list CSS breaks over several columns. */
+	multicolumnRows(): MulticolumnRow<Key>[] {
+		const rows = this.shown.map(([key, row]) => {
+			const { marginTop, marginBottom } = getComputedStyle(row);
+			return {
+				key,
+				home: this.homeOf(row),
+				height: RowElements.heightOf(row),
+				marginTop: layoutLength(marginTop),
+				marginBottom: layoutLength(marginBottom),
+				isSplit: row.getClientRects().length > 1,
+			};
+		});
+		// `:first-child` and `:last-child` often take the outer margins away, which a row gets back elsewhere.
+		const [first, second] = rows;
+		const [beforeLast, last] = rows.slice(-2);
+		if (first && second) first.marginTop ||= second.marginTop;
+		if (beforeLast && last) last.marginBottom ||= beforeLast.marginBottom;
+		return rows;
+	}
+
+	/** The space between two rows; null where there are no two, and CSS does not tell it. */
+	get gap(): number | null {
+		const pair: HTMLElement[] = [];
+		for (const row of this.#rows.values()) {
+			if (RowElements.isShown(row)) pair.push(row);
+			if (pair.length === 2) break;
+		}
+		const [first, second] = pair;
+		if (first && second) {
 			const { offsetTop, offsetHeight } = first;
 			const gap = second.offsetTop - offsetTop - offsetHeight;
 			if (gap >= 0) return gap;
 		}
-		return parseFloat(getComputedStyle(this.#list).rowGap) || 0;
-	}
-
-	/** Of the rows of `keys` one below another. */
-	totalHeightOf(keys: readonly Key[]): number {
-		const gaps = (keys.length - 1) * this.gap;
-		return keys.reduce((sum, key) => sum + this.sizeOf(key).height, gaps);
+		const gap = parseFloat(getComputedStyle(this.#list).rowGap);
+		return isNaN(gap) ? null : gap;
 	}
 
 	/** Where each row's own place is, from the list's top left corner. */
 	homes(): Map<Key, Point> {
-		return new Map(
-			[...this.#rows].map(([key, row]) => [key, this.homeOf(row)]),
-		);
+		return new Map(this.shown.map(([key, row]) => [key, this.homeOf(row)]));
 	}
 
 	/** For a key without a row here, the size of the first row. */
@@ -148,20 +163,21 @@ export class RowElements<Key> {
 		for (const key of keys) {
 			const row = this.#rows.get(key);
 			if (!row || this.#hidden.has(row)) continue;
-			this.#hidden.add(row);
-			row.style.visibility = 'hidden';
+			// `visibility` would take the cursor out of a field in it.
+			const styles = { opacity: '0', pointerEvents: 'none' };
+			this.#hidden.set(row, new InlineStyles(row, styles));
 		}
 	}
 
 	/** Shows the hidden rows again at once. */
 	show(): void {
-		for (const row of this.#hidden) row.style.visibility = '';
+		for (const styles of this.#hidden.values()) styles.remove();
 		this.#hidden.clear();
 	}
 
 	/** Shows the hidden rows again, sliding to their places from `corner` on the page. */
 	reveal(corner: Point): void {
-		const rows = [...this.#hidden];
+		const rows = [...this.#hidden.keys()];
 		this.show();
 		this.slideFrom(corner, rows);
 	}
@@ -185,12 +201,12 @@ export class RowElements<Key> {
 			this.raise(row);
 			this.slide(row, from, this.#offsets.get(row) ?? NOWHERE);
 		}
+		this.settle();
 		this.release();
 	}
 
 	/** Lets the lifted rows down; they stay above the others until they have slid into place. */
 	release(): void {
-		for (const row of this.#held) row.style.transitionProperty = '';
 		this.#held.clear();
 	}
 
@@ -203,14 +219,19 @@ export class RowElements<Key> {
 		if (isChanged) this.#height.release();
 		const starts = this.starts();
 		this.#seen = null;
+		const moved = new Map<HTMLElement, Point>();
 		for (const [key, row] of this.#rows) {
 			const offset = offsets.get(key) ?? NOWHERE;
 			if (this.#held.has(row)) continue;
 			const current = this.#offsets.get(row) ?? NOWHERE;
 			const isThere = current.x === offset.x && current.y === offset.y;
 			if (isThere && !isChanged && !this.#raised.has(row)) continue;
-			this.slide(row, starts.get(row) ?? offset, offset);
+			moved.set(row, offset);
 		}
+		RowElements.stopTransitions([...moved.keys()]);
+		for (const [row, offset] of moved)
+			this.slide(row, starts.get(row) ?? offset, offset);
+		this.settle();
 		this.#height.grow(growth, this.ownHeight);
 	}
 
@@ -234,6 +255,22 @@ export class RowElements<Key> {
 		const [first, last] = [rows[0], rows.at(-1)];
 		if (!first || !last) return 0;
 		return last.offsetTop + last.offsetHeight - first.offsetTop;
+	}
+
+	private get shown(): [Key, HTMLElement][] {
+		return [...this.#rows].filter(([, row]) => RowElements.isShown(row));
+	}
+
+	/** One of `display: none` is nowhere. */
+	private static isShown(row: HTMLElement): boolean {
+		return row.offsetHeight > 0 || row.getClientRects().length > 0;
+	}
+
+	/** Of all parts of a row that may be split between columns. */
+	private static heightOf(row: HTMLElement): number {
+		const parts = [...row.getClientRects()];
+		if (parts.length === 1) return layoutHeight(row);
+		return parts.reduce((sum, part) => sum + part.height, 0);
 	}
 
 	/** Where a row's own place is, from the list's top left corner. */
@@ -295,7 +332,7 @@ export class RowElements<Key> {
 		else this.#offsets.set(row, to);
 		row.style.translate = isHome ? '' : RowElements.translateOf(to);
 		if (Math.hypot(from.x - to.x, from.y - to.y) < VISIBLE_PX) {
-			if (isHome) this.lower(row);
+			if (isHome) this.#arrived.push(row);
 			return;
 		}
 		const slide = row.animate(
@@ -304,9 +341,29 @@ export class RowElements<Key> {
 		);
 		this.#slides.set(row, slide);
 		slide.onfinish = () => {
+			// The row may have been picked up again before this is told.
+			if (this.#slides.get(row) !== slide) return;
 			this.#slides.delete(row);
 			if (isHome) this.lower(row);
 		};
+	}
+
+	/** Turns off the app's own transitions, which would delay the rows, until these are lowered. */
+	private static stopTransitions(rows: readonly HTMLElement[]): void {
+		// Any duration above zero, in a list such as `0s, 0.15s`.
+		const transitioned = rows.filter(row =>
+			/[1-9]/.test(getComputedStyle(row).transitionDuration),
+		);
+		for (const row of transitioned) row.style.transitionProperty = 'none';
+	}
+
+	/** Lowers the rows that came to their own places without a slide. */
+	private settle(): void {
+		const arrived = this.#arrived.splice(0);
+		const stopped = arrived.find(row => row.style.transitionProperty);
+		// Computes the style before the transitions come back, or they would run from the old place.
+		if (stopped) void getComputedStyle(stopped).translate;
+		for (const row of arrived) this.lower(row);
 	}
 
 	private stopSlide(row: HTMLElement): void {
@@ -325,6 +382,7 @@ export class RowElements<Key> {
 	}
 
 	private lower(row: HTMLElement): void {
+		if (row.style.transitionProperty) row.style.transitionProperty = '';
 		if (!this.#raised.delete(row)) return;
 		row.style.zIndex = '';
 		row.style.position = '';

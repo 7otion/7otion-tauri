@@ -14,13 +14,6 @@ export class ListOnPage {
 		return first ?? this.element.getBoundingClientRect();
 	}
 
-	/** The column of the list that is at `x`. */
-	partAt(x: number): DOMRect {
-		const parts = [...this.element.getClientRects()];
-		const part = parts.find(({ left, right }) => left <= x && x <= right);
-		return part ?? this.firstPart;
-	}
-
 	/** Where the rows begin on the page, which a list that scrolls itself carries along. */
 	get origin(): Point {
 		const { scrollLeft, scrollTop } = this.element;

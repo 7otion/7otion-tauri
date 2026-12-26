@@ -74,27 +74,30 @@ and one opens again when they are back over it. The lists grow and shrink with i
 what is around them moves along. Rows let go slide into the open place. With `'line'`
 the place they come from stays, empty.
 
-The library sets the `height` of a list for that while a drag goes on. A list that
-scrolls itself, or is higher than its rows, keeps its own. A [virtual list](virtual-lists.md)
-has only the line.
+The library sets the `height` of a list for that while a drag goes on, `align-content`
+for a grid and `flex-shrink` for the rows of a flex list; what the app has set itself
+comes back after it. A list that scrolls itself, or is higher than its rows, keeps its
+own height. A [virtual list](virtual-lists.md) has only the line.
 
 ## The list that takes them in
 
-| option     | meaning                                                                    |
-| ---------- | -------------------------------------------------------------------------- |
-| `accepts`  | Whether a drag may be dropped here. Without it nothing may.                |
-| `insert`   | Puts `drag.keys` before the row at `index`. Returns whether any landed.    |
-| `dropArea` | The element rows may be let go over, when it is more than the list itself. |
+| option     | meaning                                                                                     |
+| ---------- | ------------------------------------------------------------------------------------------- |
+| `accepts`  | Whether a drag may be dropped here. Without it nothing may.                                 |
+| `insert`   | Puts `drag.keys` before the row at `index`. Returns whether any landed. Without it none do. |
+| `dropArea` | The element rows may be let go over, when it is more than the list itself.                  |
 
-`drag.keys` are keys of the list they come from, so tell the lists apart by
-`drag.source`.
+`drag.keys` are keys of the list they come from, in its order, so tell the lists
+apart by `drag.source`.
 
 [`canDropBetween`](sorting.md#where-rows-may-be-dropped) keeps them out of places
 here as it does in a sorted list. When none is open, nothing can be dropped.
 
 Give `dropArea` when the list can be empty or shorter than the box around it. It is
 also what the list's own rows are outside of once the pointer has left it.
-Something lying over it, a drawer or a menu, is not dropped through.
+Something lying over it, a drawer or a menu, is not dropped through. Of areas inside
+each other, as of folders in a list, the innermost takes the rows. A list that
+appears during a drag takes them in too, when a ghost carries them.
 
 ## The list they come from
 
@@ -117,14 +120,16 @@ The first of the keys that is in the list is the grabbed one. When none is, as
 with a selection on another page, the rows go as a ghost.
 
 In a [virtual list](virtual-lists.md) the app leaves the place empty itself:
-`style:visibility={list.ghost && list.isLifted(id) ? 'hidden' : undefined}`.
+`style:visibility={list.ghost && list.isLifted(id) ? 'hidden' : undefined}`. Once let
+go, the row is seen there again until `insert` has taken it out.
 
 ## The ghost and the line
 
 Both are shown in the browser's top layer, above dialogs, wherever the component
 is placed. The library sizes and places them. What the ghost shows, as large as
 the grabbed row, is the snippet's to draw. In a sorted list it takes the row's
-place under the pointer, so draw it the same. The line is a plain one until it is
+place under the pointer, so draw it the same. Let go over another list, it stays
+until that one shows the row, or for 400 ms after `insert` where it does not. The line is a plain one until it is
 given a `class`, which then makes its whole look, height included; its snippet is
 for a label, given the index and the number of rows:
 

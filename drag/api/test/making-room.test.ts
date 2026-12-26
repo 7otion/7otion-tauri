@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
+import { flushSync } from 'svelte';
 
 import { FakeElement, page } from './harness/page';
 import { LIST_TOP, settled, ShownList } from './harness/shown-list.svelte';
@@ -9,13 +10,19 @@ afterEach(() => ShownList.clear());
 function twoLists(
 	keys = 'abc',
 	into = 'xyz',
-	insert?: () => Promise<boolean> | boolean,
+	options: {
+		insert?: () => Promise<boolean> | boolean;
+		carried?: () => string[];
+		canDropBetween?: () => boolean;
+	} = {},
 ) {
+	const { insert, carried, canDropBetween } = options;
 	const inserted: [string, number][] = [];
 	const from: ShownList = new ShownList(keys, {
 		movement: 'free',
 		landing: 'gap',
 		gap: 5,
+		carried,
 		reorder: order => (from.keys = order),
 	});
 	const area = new FakeElement('div');
@@ -23,6 +30,7 @@ function twoLists(
 		gap: 5,
 		landing: 'gap',
 		reorder: () => {},
+		canDropBetween,
 		accepts: drag => drag.source === from.list,
 		insert: (drag, index) => {
 			if (insert) return insert();
@@ -67,7 +75,7 @@ describe('a list that makes room for rows of another one', () => {
 	test('the place the row comes from closes until it is back over its own list', () => {
 		const { from, carryTo, settle } = twoLists();
 		carryTo('b', 0);
-		expect(from.row('b').style.visibility).toBe('hidden');
+		expect(from.row('b').style.opacity).toBe('0');
 		expect(from.row('c').getBoundingClientRect().top).toBe(LIST_TOP + 25);
 		expect(from.element.style.height).toBe('45px');
 
@@ -161,7 +169,9 @@ describe('a list that makes room for rows of another one', () => {
 
 	test('the ghost stays until the row is shown', async () => {
 		const save = Promise.withResolvers<boolean>();
-		const { from, carryTo } = twoLists('abc', 'xyz', () => save.promise);
+		const { from, carryTo } = twoLists('abc', 'xyz', {
+			insert: () => save.promise,
+		});
 		carryTo('a', 24);
 		page.release();
 		await settled();
@@ -172,11 +182,9 @@ describe('a list that makes room for rows of another one', () => {
 	});
 
 	test('rows it does not take go back, and both close', async () => {
-		const { from, to, carryTo, settle } = twoLists(
-			'abc',
-			'xyz',
-			() => false,
-		);
+		const { from, to, carryTo, settle } = twoLists('abc', 'xyz', {
+			insert: () => false,
+		});
 		carryTo('a', 24);
 		page.release();
 		await settled();
@@ -199,11 +207,77 @@ describe('a list that makes room for rows of another one', () => {
 		area.width = 200;
 		area.height = 70;
 		carryTo('a', 24);
+		area.pageTop -= 30;
 		page.under = null;
 		page.moveTo(LIST_TOP + 60);
 		page.slideTo(to.element, 1);
 		expect(to.element.style.height).not.toBe('');
 		page.moveTo(LIST_TOP + 71);
 		expect(to.element.style.height).toBe('');
+	});
+
+	test('one that something lies over is not', () => {
+		const { to, area, carryTo } = twoLists();
+		area.pageTop = LIST_TOP;
+		area.width = 200;
+		area.height = 70;
+		carryTo('a', 24);
+		page.under = new FakeElement('aside');
+		page.moveTo(LIST_TOP + 60);
+
+		expect(to.element.style.height).toBe('');
+	});
+
+	test('rows carried together keep the grabbed one where it is held', () => {
+		const { to, carryTo } = twoLists('abc', 'xyz', {
+			carried: () => [...'abc'],
+		});
+		carryTo('c', 50);
+		expect(to.seen).toBe('x75 y100 z125');
+	});
+
+	test('it is as high as its rows and the room when one of them is new', () => {
+		const { to, carryTo } = twoLists();
+		carryTo('a', 24);
+		to.keys = [...'xyzn'];
+		flushSync();
+		page.slideTo(to.element, 1);
+
+		expect(to.seen).toBe('x0 y50 z75 n100');
+		expect(to.element.style.height).toBe('120px');
+	});
+
+	test('it closes again when nothing may be dropped there any more', async () => {
+		let isFull = false;
+		const { from, to, carryTo, settle } = twoLists('abc', 'xyz', {
+			canDropBetween: () => !isFull,
+		});
+		carryTo('a', 24);
+		isFull = true;
+		to.keys = [...'xyzn'];
+		flushSync();
+		settle();
+		expect(to.seen).toBe('x0 y25 z50 n75');
+		page.pressKey('Escape');
+		await settled();
+		settle();
+		expect([from.isClean, to.isClean]).toEqual([true, true]);
+	});
+
+	test('no row shares what the list is more or less, and its own height comes back', async () => {
+		const { from, to, carryTo, settle } = twoLists();
+		from.element.display = 'flex';
+		to.element.display = 'grid';
+		to.element.style.height = '65px';
+		carryTo('a', 24);
+		expect(to.element.style.alignContent).toBe('start');
+		expect(from.row('b').style.flexShrink).toBe('0');
+
+		page.pressKey('Escape');
+		await settled();
+		settle();
+		expect(to.element.style.height).toBe('65px');
+		expect(to.element.style.alignContent).toBe('');
+		expect(from.isClean).toBe(true);
 	});
 });

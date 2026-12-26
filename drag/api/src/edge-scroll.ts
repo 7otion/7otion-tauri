@@ -76,12 +76,13 @@ export class EdgeScroll {
 	/** Returns whether the list moved under the pointer. */
 	tick(elapsedMs: number): boolean {
 		if (!this.#speed || !this.#scroller || this.isAtLimit) return false;
-		const { scrolled } = this.#axis;
+		const { scrolled, start } = this.#axis;
 		const distance = this.#speed * elapsedMs + this.#remainder;
 		const whole = Math.trunc(distance);
 		this.#remainder = distance - whole;
 		const before = this.#scroller[scrolled];
-		this.#scroller[scrolled] += whole;
+		// `scroll-behavior: smooth` would begin anew with every frame.
+		this.#scroller.scrollBy({ [start]: whole, behavior: 'instant' });
 		return this.#scroller[scrolled] !== before;
 	}
 

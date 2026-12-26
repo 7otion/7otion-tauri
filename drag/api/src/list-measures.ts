@@ -1,10 +1,21 @@
 import { untrack } from 'svelte';
 
+import { ColumnLandings } from './column-landings';
+import { ColumnSorting } from './column-sorting.svelte';
+import { ColumnsAround } from './columns-around';
 import type { DragListOptions } from './drag-list-options';
-import type { Point } from './drag-session.svelte';
-import { ListColumns } from './list-columns';
+import type { Drag, Point } from './drag-session.svelte';
+import { GridSorting } from './grid-sorting';
+import type { Landings } from './landings';
+import type { DropRule } from './lifted-block';
 import type { ListOnPage } from './list-on-page';
+import { MulticolumnLandings } from './multicolumn-landings';
+import { MulticolumnList } from './multicolumn-list';
+import { MulticolumnSorting } from './multicolumn-sorting';
+import { PageColumns } from './page-columns';
 import type { RowElements } from './row-elements';
+import { RowStrip } from './row-strip';
+import type { Sorting } from './sorting';
 
 /** Something on the page, which moves on while this stays as it was. */
 export type Box = {
@@ -31,14 +42,6 @@ export class ListMeasures<Key> {
 		this.#options = options;
 	}
 
-	/** As wide as the list, or the column of it the row is in, unless it is a grid. */
-	boxOf(row: HTMLElement): Box {
-		const { left, top, width, height } = row.getBoundingClientRect();
-		if (this.isGrid) return { left, top, width, height };
-		const part = this.#page.partAt(left + width / 2);
-		return { left: part.left, top, width: part.width, height };
-	}
-
 	/** Of a row that is grabbed from outside the list. */
 	boxAround(origin: Point, key: Key): Box {
 		if (this.isGrid) {
@@ -47,44 +50,104 @@ export class ListMeasures<Key> {
 			return { left, top: origin.y - height / 2, width, height };
 		}
 		const { left, width } = this.#page.firstPart;
-		const height = this.heightOf(key);
+		const height = this.heightsOf([key]).get(key)!;
 		return { left, top: origin.y - height / 2, width, height };
 	}
 
-	/** Of the rows of `keys` one below another. */
-	totalHeightOf(keys: readonly Key[]): number {
-		const rows = this.takeRows();
-		if (rows) return rows.totalHeightOf(keys);
-		return keys.reduce((sum, key) => sum + this.heightOf(key), 0);
+	heightsOf(keys: readonly Key[]): Map<Key, number> {
+		const { virtual } = this.#options;
+		if (virtual)
+			return new Map(keys.map(key => [key, virtual.heightOf(key)]));
+		const rows = this.takeRows()!;
+		return new Map(keys.map(key => [key, rows.sizeOf(key).height]));
 	}
 
-	columns(): ListColumns<Key> {
+	sortingFor(
+		lifted: ReadonlySet<Key>,
+		grabbed: Key,
+		canDropBetween: DropRule<Key>,
+	): Sorting<Key> {
+		if (this.isGrid)
+			return new GridSorting(
+				this.homes(),
+				lifted,
+				grabbed,
+				canDropBetween,
+				this.#options.makeRoom,
+			);
+		const list = this.multicolumnList();
+		return list
+			? new MulticolumnSorting(list, lifted, grabbed, canDropBetween)
+			: new ColumnSorting(this.strip(), lifted, grabbed, canDropBetween);
+	}
+
+	/** For the rows of `drag`, which are of another list. */
+	landingsFor(
+		drag: Drag,
+		makesRoom: boolean,
+		canDropBetween: DropRule<Key>,
+	): Landings<Key> {
+		const list = this.multicolumnList();
+		if (list)
+			return new MulticolumnLandings(
+				list,
+				drag,
+				makesRoom,
+				canDropBetween,
+			);
+		const strip = this.strip();
+		const gap = this.#rows?.gap ?? null;
+		return new ColumnLandings(strip, drag, makesRoom, gap, canDropBetween);
+	}
+
+	/** How far each row is from its own place once they stand in `order`. */
+	offsetsIn(order: readonly Key[]): Map<Key, Point> {
+		if (this.isGrid) return this.gridOffsetsIn(order);
+		return (this.multicolumnList() ?? this.strip()).offsetsIn(order);
+	}
+
+	private gridOffsetsIn(order: readonly Key[]): Map<Key, Point> {
+		const homes = this.homes();
+		const cells = [...homes.values()];
+		const shown = order.filter(key => homes.has(key));
+		return new Map(
+			shown.map((key, at) => {
+				const [cell, home] = [cells[at]!, homes.get(key)!];
+				return [key, { x: cell.x - home.x, y: cell.y - home.y }];
+			}),
+		);
+	}
+
+	/** Null for a list that is in no columns, and for an empty one. */
+	private multicolumnList(): MulticolumnList<Key> | null {
+		if (!this.#rows) return null;
+		const around = ColumnsAround.of(this.#page.element);
+		if (!around) return null;
+		const rows = this.takeRows()!.multicolumnRows();
+		if (!rows.length) return null;
+		return new MulticolumnList(new PageColumns(around.fill), rows);
+	}
+
+	private strip(): RowStrip<Key> {
 		const rows = this.takeRows();
-		if (rows) return new ListColumns(rows.columns());
+		if (rows) return new RowStrip(rows.spans());
 		const { heightOf, paddingTop = 0 } = this.#options.virtual!;
 		let top = paddingTop;
-		const column = untrack(this.#options.keys).map(key => {
-			const row = { key, left: 0, top, extent: heightOf(key) };
-			top += row.extent;
-			return row;
+		const spans = untrack(this.#options.keys).map(key => {
+			const span = { key, top, extent: heightOf(key) };
+			top += span.extent;
+			return span;
 		});
-		return new ListColumns(column.length ? [column] : [], paddingTop);
+		return new RowStrip(spans, paddingTop);
 	}
 
 	/** Of a grid: where each item's own place is, from the list's top left corner. */
-	homes(): Map<Key, Point> {
+	private homes(): Map<Key, Point> {
 		return this.takeRows()!.homes();
 	}
 
 	private get isGrid(): boolean {
 		return this.#options.layout === 'grid';
-	}
-
-	private heightOf(key: Key): number {
-		const { virtual } = this.#options;
-		return virtual
-			? virtual.heightOf(key)
-			: this.takeRows()!.sizeOf(key).height;
 	}
 
 	/** The rows as they now are. */

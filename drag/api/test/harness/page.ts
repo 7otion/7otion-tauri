@@ -41,15 +41,22 @@ export class FakeElement extends EventTarget {
 		position: '',
 		transitionProperty: '',
 		cursor: '',
-		visibility: '',
+		opacity: '',
+		pointerEvents: '',
+		flexShrink: '',
+		alignContent: '',
 		height: '',
 	};
 	readonly offsetParent = null;
+	readonly isConnected = true;
 	readonly clientTop = 0;
 	readonly clientLeft = 0;
 	parentElement: FakeElement | null = null;
 	overflowX = 'visible';
 	overflowY = 'visible';
+	columnWidth = 'auto';
+	display = 'block';
+	transitionDuration = '0s';
 	/** Where it stands on the page, for an element that is not a row. */
 	pageTop = 0;
 	width = 0;
@@ -93,6 +100,7 @@ export class FakeElement extends EventTarget {
 	}
 
 	get offsetHeight(): number {
+		if (this.display === 'none') return 0;
 		return (
 			parseFloat(this.style.height) || this.height || this.scrollHeight
 		);
@@ -149,6 +157,11 @@ export class FakeElement extends EventTarget {
 		this.#scrollLeft = Math.min(Math.max(value, 0), most);
 	}
 
+	scrollBy({ top = 0, left = 0 }: ScrollToOptions): void {
+		this.scrollTop += top;
+		this.scrollLeft += left;
+	}
+
 	/** How far it is seen from its own place. */
 	get shift(): Point {
 		const [slide] = this.animations;
@@ -180,6 +193,7 @@ export class FakeElement extends EventTarget {
 
 	/** One for each column, as of a list CSS breaks into several. */
 	getClientRects(): Rect[] {
+		if (this.display === 'none') return [];
 		const whole = this.getBoundingClientRect();
 		if (!this.lines) return [whole];
 		const columns = Math.ceil(this.children.length / this.lines);
@@ -234,6 +248,13 @@ function pointOf(translate: string): Point {
 	return { x: parseFloat(x!) || 0, y: y ? parseFloat(y) : 0 };
 }
 
+type PointerInit = Partial<
+	Pick<PointerEvent, 'button' | 'buttons' | 'pointerId' | 'isPrimary'>
+>;
+
+/** Another finger than the one that drags. */
+export const SECOND_FINGER: PointerInit = { pointerId: 2, isPrimary: false };
+
 /** The browser around the elements: its pointer, its frames, and what is under a point. */
 class Page {
 	readonly body = new FakeElement('body');
@@ -253,6 +274,12 @@ class Page {
 				elementFromPoint: () => this.under,
 			},
 			getComputedStyle: (element: FakeElement) => ({
+				display: element.display,
+				transitionDuration: element.transitionDuration,
+				columnWidth: element.columnWidth,
+				columnCount: 'auto',
+				columnFill: 'auto',
+				columnGap: '0px',
 				overflowX: element.overflowX,
 				overflowY: element.overflowY,
 				height: `${element.offsetHeight}px`,
@@ -274,11 +301,7 @@ class Page {
 	}
 
 	/** Presses the middle of `target`, a row or something in one, listened for on `on`. */
-	press(
-		on: FakeElement,
-		target: FakeElement,
-		init: { button?: number } = {},
-	): void {
+	press(on: FakeElement, target: FakeElement, init: PointerInit = {}): void {
 		const { left, top, width, height } = target.getBoundingClientRect();
 		this.#pointer = { x: left + width / 2, y: top + height / 2 };
 		const event = this.pointer('pointerdown', init);
@@ -286,13 +309,13 @@ class Page {
 		on.dispatchEvent(event);
 	}
 
-	moveTo(y: number, x = this.#pointer.x): void {
+	moveTo(y: number, x = this.#pointer.x, init: PointerInit = {}): void {
 		this.#pointer = { x, y };
-		window.dispatchEvent(this.pointer('pointermove'));
+		window.dispatchEvent(this.pointer('pointermove', init));
 	}
 
-	release(): void {
-		window.dispatchEvent(this.pointer('pointerup'));
+	release(init: PointerInit = {}): void {
+		window.dispatchEvent(this.pointer('pointerup', init));
 	}
 
 	/** Returns whether the page's own handlers would still get it. */
@@ -326,9 +349,11 @@ class Page {
 		}
 	}
 
-	private pointer(type: string, init: { button?: number } = {}): Event {
+	private pointer(type: string, init: PointerInit = {}): Event {
 		return Object.assign(new Event(type, { cancelable: true }), {
 			button: 0,
+			buttons: type === 'pointerup' ? 0 : 1,
+			pointerId: 1,
 			isPrimary: true,
 			clientX: this.#pointer.x,
 			clientY: this.#pointer.y,

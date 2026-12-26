@@ -1,3 +1,4 @@
+import { InlineStyles } from './inline-styles';
 import { SLIDE } from './slide';
 
 /**
@@ -7,6 +8,9 @@ import { SLIDE } from './slide';
 export class ListHeight {
 	readonly #list: HTMLElement;
 	#growth = 0;
+	#rowsHeight = 0;
+	/** On the list and its rows, while its height is held. */
+	#styles: InlineStyles[] = [];
 	#slide: Animation | null = null;
 
 	constructor(list: HTMLElement) {
@@ -15,14 +19,17 @@ export class ListHeight {
 
 	/** Slides to `growth` more than `rowsHeight`, which the rows take in their own places. */
 	grow(growth: number, rowsHeight: number): void {
-		if (growth === this.#growth) return;
+		const isAsBefore =
+			growth === this.#growth && rowsHeight === this.#rowsHeight;
+		if (isAsBefore || (!growth && !this.#growth)) return;
 		const from = this.now;
 		this.release();
 		const own = this.now;
 		const to = growth ? this.heightFor(growth, rowsHeight, own) : own;
 		this.#growth = growth;
-		if (growth) this.#list.style.height = `${to}px`;
-		if (from !== to)
+		this.#rowsHeight = rowsHeight;
+		if (growth) this.hold(to);
+		if (from !== to && this.#list.isConnected)
 			this.#slide = this.#list.animate(
 				{ height: [`${from}px`, `${to}px`] },
 				SLIDE.timing,
@@ -34,7 +41,25 @@ export class ListHeight {
 		this.#slide?.cancel();
 		this.#slide = null;
 		this.#growth = 0;
-		this.#list.style.height = '';
+		for (const styles of this.#styles) styles.remove();
+		this.#styles = [];
+	}
+
+	/** Keeps a grid from stretching its rows to the new height, and a flex list from shrinking them. */
+	private hold(height: number): void {
+		const { display } = getComputedStyle(this.#list);
+		const styles = [
+			new InlineStyles(this.#list, { height: `${height}px` }),
+		];
+		this.#styles = styles;
+		if (display.endsWith('grid'))
+			styles.push(
+				new InlineStyles(this.#list, { alignContent: 'start' }),
+			);
+		if (this.#growth > 0 || !display.endsWith('flex')) return;
+		for (const row of this.#list.children)
+			if (row instanceof HTMLElement)
+				styles.push(new InlineStyles(row, { flexShrink: '0' }));
 	}
 
 	private get now(): number {

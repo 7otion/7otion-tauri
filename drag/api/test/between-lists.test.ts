@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
+import { flushSync } from 'svelte';
 
 import type { Drag } from '../src/drag-session.svelte';
 import { FakeElement, page } from './harness/page';
@@ -57,6 +58,45 @@ describe('dragging out of a list', () => {
 		});
 	});
 
+	test('the ghost is as wide as its row, which may be less than the list', () => {
+		const { shelf } = shelfAndBag();
+		shelf.row('a').width = 180;
+		shelf.drag('a', 30);
+		expect(shelf.list.ghost).toMatchObject({ width: 180 });
+	});
+
+	test('they go in the order of the list, each once, however they were picked', () => {
+		const { shelf, area, inserted } = shelfAndBag({
+			carried: () => [...'caca'],
+		});
+		page.under = area;
+		shelf.drag('a', 5);
+		expect(shelf.list.ghost).toMatchObject({ key: 'a', count: 2 });
+		page.release();
+		expect(inserted).toEqual([['ac', 1]]);
+	});
+
+	test('those that are gone meanwhile are left out, and without the grabbed one it ends', async () => {
+		const { shelf, area, inserted } = shelfAndBag({
+			carried: () => [...'ab'],
+		});
+		page.under = area;
+		shelf.drag('a', 5);
+		shelf.keys = [...'ac'];
+		flushSync();
+		page.release();
+		await settled();
+		expect(inserted).toEqual([['a', 1]]);
+
+		shelf.drag('a', 5);
+		shelf.keys = [...'c'];
+		flushSync();
+		expect(shelf.list.isDragging).toBe(false);
+		page.release();
+		await settled();
+		expect(inserted).toEqual([['a', 1]]);
+	});
+
 	test('a list that sorts its rows has no ghost', () => {
 		const sorted = new ShownList('abc', { reorder: () => {} });
 		sorted.drag('a', 25);
@@ -105,13 +145,13 @@ describe('dragging out of a sorted list', () => {
 		from.drag('b', 25);
 		expect(from.list.order.join('')).toBe('acb');
 		expect(from.list.ghost).toMatchObject({ key: 'b', left: 0 });
-		expect(from.row('b').style.visibility).toBe('hidden');
+		expect(from.row('b').style.opacity).toBe('0');
 
 		page.under = area;
 		page.moveTo(LIST_TOP + 41);
 		expect(from.list.order.join('')).toBe('abc');
 		expect(from.list.isLifted('b')).toBe(true);
-		expect(from.row('b').style.visibility).toBe('hidden');
+		expect(from.row('b').style.opacity).toBe('0');
 		expect(from.list.ghost).toMatchObject({ key: 'b', count: 1 });
 	});
 
@@ -221,7 +261,7 @@ describe('which way the rows go', () => {
 		page.under = null;
 		page.moveTo(LIST_TOP + 310, 170);
 		expect(list.list.order.join('')).toBe('abc');
-		expect(list.row('a').style.visibility).toBe('hidden');
+		expect(list.row('a').style.opacity).toBe('0');
 
 		page.release();
 		await settled();
@@ -254,7 +294,7 @@ describe('which way the rows go', () => {
 			list.drag('b', 300, 70);
 			end();
 			await settled();
-			expect(list.row('b').style.visibility).toBe('');
+			expect(list.row('b').style.opacity).toBe('');
 			page.slideTo(list.element, 1);
 			expect(list.seen).toBe('a0 b20 c40');
 			expect(list.isClean).toBe(true);
@@ -284,7 +324,37 @@ describe('dropping into another list', () => {
 		expect(inserted).toEqual([['a', 2]]);
 		expect(ends).toEqual([true]);
 		expect(bag.list.dropPlace).toBeNull();
-		expect(shelf.list.ghost).toBeNull();
+	});
+
+	test('leaves the ghost until the list shows them, or it is given up', async () => {
+		for (const show of [
+			(bag: ShownList) => (bag.keys = [...'xyaz']),
+			givenUp,
+		]) {
+			const { shelf, area, bag } = shelfAndBag();
+			page.under = area;
+			shelf.drag('a', 31);
+			page.release();
+			await settled();
+			expect(shelf.list.ghost).toMatchObject({ top: LIST_TOP + 31 });
+
+			await show(bag);
+			await settled();
+			expect(shelf.list.ghost).toBeNull();
+			ShownList.clear();
+		}
+	});
+
+	test('leaves it while a row of a third list is carried', async () => {
+		const { shelf, area } = shelfAndBag();
+		const third = new ShownList('q', { movement: 'free' });
+		page.under = area;
+		shelf.drag('a', 31);
+		page.release();
+		third.drag('q', 200);
+
+		expect(third.list.ghost).toMatchObject({ key: 'q' });
+		expect(shelf.list.ghost).toMatchObject({ top: LIST_TOP + 31 });
 	});
 
 	test('takes them in at the end, and into an empty list', async () => {
@@ -331,6 +401,43 @@ describe('dropping into another list', () => {
 
 		expect(inserted).toEqual([]);
 		expect(ends).toEqual([false]);
+	});
+
+	test('goes to the innermost of lists in each other’s areas, its own among them', () => {
+		const options = { reorder: () => {}, movement: 'free' as const };
+		const board = new FakeElement('div');
+		const outer = new ShownList('xy', {
+			...options,
+			accepts: () => true,
+			dropArea: () => board as unknown as HTMLElement,
+		});
+		const inner = new ShownList('mn', { ...options, accepts: () => true });
+		const own = new ShownList('abc', options);
+		board.append(inner.element, own.element);
+		own.drag('a', 25);
+		expect(outer.list.isAimedAt).toBe(false);
+		expect(own.list.order.join('')).toBe('bac');
+
+		page.under = board;
+		page.moveTo(LIST_TOP + 90);
+		expect(outer.list.isAimedAt).toBe(true);
+		page.under = inner.element;
+		page.moveTo(LIST_TOP + 91);
+		expect([outer.list.isAimedAt, inner.list.isAimedAt]).toEqual([
+			false,
+			true,
+		]);
+	});
+
+	test('takes them into a list that appears during the drag', () => {
+		const shelf = new ShownList('abc');
+		page.under = new FakeElement('div');
+		shelf.drag('a', 30);
+		const bag = new ShownList('xyz', { accepts: () => true });
+		page.under = bag.element;
+		page.moveTo(LIST_TOP + 31);
+
+		expect(bag.list.dropPlace).toMatchObject({ index: 2 });
 	});
 
 	test('leaves a drag it does not accept alone', async () => {

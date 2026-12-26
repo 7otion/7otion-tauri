@@ -1,3 +1,6 @@
+import { untrack } from 'svelte';
+import { SvelteMap } from 'svelte/reactivity';
+
 import type { Movement } from './drag-list-options';
 
 export type Point = {
@@ -8,6 +11,7 @@ export type Point = {
 /** Rows on their way. `keys` are the source's own, so a list that takes them in checks `source` first. */
 export type Drag = {
 	source: DragHost;
+	/** In the order of the source, without those it has lost since. */
 	keys: readonly any[];
 	/** The key of the row under the pointer when it was picked up. */
 	grabbed: any;
@@ -15,8 +19,24 @@ export type Drag = {
 	offset: Point;
 	width: number;
 	height: number;
-	/** Of all rows of the drag one below another. */
-	totalHeight: number;
+	/** Of each row, by its key. */
+	heights: ReadonlyMap<any, number>;
+	/** Between two rows of the source. */
+	gap: number;
+};
+
+/** The rows of a drag, and the pointer they are at. */
+type Carried = {
+	drag: Drag;
+	point: Point;
+};
+
+/** What the pointer that was pressed does. */
+type PointerHandlers = {
+	move: (event: PointerEvent) => void;
+	release: () => void;
+	/** It was let go where the page did not see it, or taken away. */
+	lose: () => void;
 };
 
 export interface DragHost {
@@ -24,13 +44,17 @@ export interface DragHost {
 	readonly isAimedAt: boolean;
 	/** @internal Whether it takes in the rows of the drag going on. */
 	readonly isOpen: boolean;
+	/** @internal Whether the rows of the drag going on are its own, and sorted in it. */
+	readonly isSorting: boolean;
 	/** @internal Whether its rows make room for those of another list. */
 	readonly makesRoom: boolean;
+	/** @internal Where rows may be let go. */
+	readonly areaElement: HTMLElement;
 	/** @internal Which way its own rows go; undefined where there is nothing to choose. */
 	readonly movement: Movement | undefined;
 	/** @internal */
 	begin(drag: Drag): void;
-	/** @internal Whether rows of another list are over it. */
+	/** @internal Whether its own rows, or those it takes in, are over it. */
 	covers(point: Point): boolean;
 	/** @internal Whether rows that are over it stay so. */
 	keeps(point: Point): boolean;
@@ -59,9 +83,10 @@ export class DragSession {
 	#isArmed = false;
 	#letGo: (() => void) | null = null;
 
+	/** By their source: rows let go that the list they went to does not show yet. */
+	readonly #inFlight = new SvelteMap<DragHost, Carried>();
+
 	active = $state.raw<Drag | null>(null);
-	/** The drag whose rows were let go and are not shown yet by the list they went to. */
-	landing = $state.raw<Drag | null>(null);
 	point = $state.raw<Point>({ x: 0, y: 0 });
 	/** Whether another list takes them in, so that they can leave their own. */
 	canLeave = false;
@@ -74,6 +99,7 @@ export class DragSession {
 
 	register(host: DragHost): () => void {
 		this.#hosts.add(host);
+		untrack(() => this.join(host));
 		return () => {
 			if (this.active?.source === host) this.cancel();
 			this.#hosts.delete(host);
@@ -87,7 +113,6 @@ export class DragSession {
 		if (this.#isArmed || this.active) return;
 		const origin = DragSession.pointOf(event);
 		const listeners = new AbortController();
-		const { signal } = listeners;
 		const disarm = () => {
 			this.#isArmed = false;
 			listeners.abort();
@@ -101,34 +126,58 @@ export class DragSession {
 			if (travelled < ACTIVATION_PX) return;
 			disarm();
 			const drag = pick(origin);
-			if (drag) this.begin(drag, origin, point);
+			if (drag) this.begin(drag, origin, moved);
 		};
 		this.#isArmed = true;
-		window.addEventListener('pointermove', move, { signal });
-		window.addEventListener('pointerup', disarm, { signal });
-		window.addEventListener('pointercancel', disarm, { signal });
-		DragSession.keepPointer(signal);
+		DragSession.listen(event.pointerId, listeners.signal, {
+			move,
+			release: disarm,
+			lose: disarm,
+		});
 	}
 
 	cancel(): void {
 		void this.finish(true);
 	}
 
-	/** The list the rows went to shows them now. */
-	land(): void {
-		this.landing = null;
+	/** The rows of `source` on their way, until they are shown where they went. */
+	carriedFrom(source: DragHost): Carried | null {
+		const { active } = this;
+		if (active?.source === source)
+			return { drag: active, point: this.point };
+		return this.#inFlight.get(source) ?? null;
 	}
 
-	private begin(drag: Drag, origin: Point, point: Point): void {
+	/** The rows of `drag` are shown where they went, or never will be. */
+	land(drag: Drag): void {
+		const { source } = drag;
+		if (this.#inFlight.get(source)?.drag === drag)
+			this.#inFlight.delete(source);
+	}
+
+	/** Lands the rows `source` let go once none of them is among its `keys`: another list has them, shown or not. */
+	landWithout(source: DragHost, keys: readonly any[]): void {
+		const drag = this.#inFlight.get(source)?.drag;
+		if (drag && !drag.keys.some(key => keys.includes(key))) this.land(drag);
+	}
+
+	private begin(drag: Drag, origin: Point, moved: PointerEvent): void {
 		this.active = drag;
-		this.#letGo = this.hold();
+		this.#letGo = this.hold(moved.pointerId);
 		for (const host of this.#hosts) host.begin(drag);
-		const { movement } = drag.source;
+		const { movement, isSorting } = drag.source;
 		this.canLeave = this.others.some(host => host.isOpen);
-		this.isLoose = this.canLeave || movement === 'free';
+		this.isLoose = this.canLeave || movement === 'free' || !isSorting;
 		const isLocked = this.isLoose && movement === 'vertical';
 		this.#lockedX = isLocked ? origin.x : null;
-		this.follow(point);
+		this.follow(DragSession.pointOf(moved));
+	}
+
+	/** Tells a list that appears of the drag going on. Rows that no ghost carries can't come to it. */
+	private join(host: DragHost): void {
+		if (!this.active || !this.isLoose) return;
+		host.begin(this.active);
+		this.canLeave ||= host.isOpen;
 	}
 
 	private get others(): DragHost[] {
@@ -141,31 +190,26 @@ export class DragSession {
 	}
 
 	/** Follows the pointer until what it returns is called. */
-	private hold(): () => void {
+	private hold(pointerId: number): () => void {
 		const listeners = new AbortController();
 		const { signal } = listeners;
-		const move = (event: PointerEvent) =>
-			this.follow(DragSession.pointOf(event));
-		const cancel = () => this.cancel();
 		const keydown = (event: KeyboardEvent) => {
 			if (event.key !== 'Escape') return;
 			event.preventDefault();
 			event.stopImmediatePropagation();
 			this.cancel();
 		};
-		window.addEventListener('pointermove', move, { signal });
-		window.addEventListener('pointerup', () => void this.finish(false), {
-			signal,
+		DragSession.listen(pointerId, signal, {
+			move: event => this.follow(DragSession.pointOf(event)),
+			release: () => void this.finish(false),
+			lose: () => this.cancel(),
 		});
-		window.addEventListener('pointercancel', cancel, { signal });
-		window.addEventListener('blur', cancel, { signal });
 		window.addEventListener('keydown', keydown, { signal, capture: true });
 		// The wheel moves the rows under a pointer that holds still.
 		window.addEventListener('scroll', () => this.track(), {
 			signal,
 			capture: true,
 		});
-		DragSession.keepPointer(signal);
 		const stopTicking = this.startTicking();
 		const { cursor } = document.body.style;
 		document.body.style.cursor = 'grabbing';
@@ -194,13 +238,26 @@ export class DragSession {
 		const source = this.active?.source;
 		if (!source) return;
 		const { others, point } = this;
-		const aimed = this.aimedAt?.keeps(point)
-			? this.aimedAt
-			: others.find(host => host.covers(point));
+		const aimed = this.listAt(point, source);
 		for (const host of others) if (host !== aimed) host.leave();
 		aimed?.track(point);
 		this.aimedAt = aimed?.isAimedAt ? aimed : null;
-		source.track(this.point);
+		source.track(point);
+	}
+
+	/** The other list the rows are over. Of areas inside each other the innermost counts; null when that is their own. */
+	private listAt(point: Point, source: DragHost): DragHost | null {
+		const covered = this.others.filter(host => host.covers(point));
+		if (this.aimedAt?.keeps(point)) covered.unshift(this.aimedAt);
+		if (!covered.length) return null;
+		if (source.covers(point)) covered.push(source);
+		const innermost = covered.find(host =>
+			covered.every(({ areaElement }) =>
+				areaElement.contains(host.areaElement),
+			),
+		);
+		const over = innermost ?? covered[0]!;
+		return over === source ? null : over;
 	}
 
 	private async finish(isCanceled: boolean): Promise<void> {
@@ -208,27 +265,50 @@ export class DragSession {
 		if (!drag) return;
 		this.#letGo?.();
 		this.#letGo = null;
-		this.landing = isCanceled || !this.aimedAt ? null : drag;
+		// The source first, or it would see its rows gone before it knows of the drop.
+		const hosts = [drag.source, ...this.others];
+		if (this.aimedAt && !isCanceled)
+			this.#inFlight.set(drag.source, { drag, point: this.point });
 		this.active = null;
 		this.aimedAt = null;
 		if (isCanceled) DragSession.suppressClickOfRelease();
 		else DragSession.suppressNextClick();
-		const hosts = [...this.#hosts];
-		// The source first, or it would see its rows gone before it knows of the drop.
-		const pending = [
-			drag.source,
-			...hosts.filter(host => host !== drag.source),
-		];
 		let landed = false;
 		try {
-			if (!isCanceled)
-				while (pending.length)
-					if (await pending.shift()!.drop()) landed = true;
+			if (isCanceled) for (const host of hosts) host.cancel();
+			else landed = await DragSession.dropIn(hosts);
 		} finally {
-			if (this.landing === drag) this.landing = null;
-			for (const host of pending) host.cancel();
+			if (!landed) this.land(drag);
 			for (const host of hosts) host.end(drag, landed);
 		}
+	}
+
+	/** All at the same moment: by the time one has saved, another drag may be going on. */
+	private static async dropIn(hosts: readonly DragHost[]): Promise<boolean> {
+		const taken = await Promise.all(hosts.map(host => host.drop()));
+		return taken.includes(true);
+	}
+
+	/** To that pointer alone, and in the capture phase, since the app may stop an event. */
+	private static listen(
+		pointerId: number,
+		signal: AbortSignal,
+		{ move, release, lose }: PointerHandlers,
+	): void {
+		const options = { signal, capture: true };
+		const ofPointer =
+			(run: (event: PointerEvent) => void) => (event: PointerEvent) => {
+				if (event.pointerId === pointerId) run(event);
+			};
+		const moved = ofPointer(event => {
+			if (event.buttons === 0) lose();
+			else move(event);
+		});
+		window.addEventListener('pointermove', moved, options);
+		window.addEventListener('pointerup', ofPointer(release), options);
+		window.addEventListener('pointercancel', ofPointer(lose), options);
+		window.addEventListener('blur', lose, { signal });
+		DragSession.keepPointer(signal);
 	}
 
 	private static pointOf(event: PointerEvent): Point {

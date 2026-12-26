@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 
-import { ListColumns } from '../src/list-columns';
 import { FakeElement, page } from './harness/page';
 import { LIST_TOP, settled, ShownList } from './harness/shown-list.svelte';
 
@@ -102,26 +101,14 @@ describe('a list broken into columns', () => {
 		});
 	});
 
-	test('rows of any height go on in the next column once one is full', () => {
-		const row = (key: string, left: number, top: number, extent = 20) => ({
-			key,
-			left,
-			top,
-			extent,
-		});
-		const columns = new ListColumns([
-			[row('a', 0, 0), row('b', 0, 20), row('c', 0, 40)],
-			[row('tall', 100, 0, 40), row('e', 100, 40)],
-		]);
+	test('its rows make room for one of another list, on into the next column', () => {
+		const shelf = new ShownList('x');
+		const bag = broken({ landing: 'gap', accepts: () => true });
+		page.under = bag.element;
+		shelf.drag('x', 10);
+		page.moveTo(LIST_TOP + 32, 50);
+		page.slideTo(bag.element, 1);
 
-		expect(
-			Object.fromEntries(columns.offsetsIn(['tall', ...'abce'])),
-		).toEqual({
-			tall: { x: -100, y: 0 },
-			a: { x: 0, y: 40 },
-			b: { x: 100, y: -20 },
-			c: { x: 100, y: -20 },
-			e: { x: 0, y: 0 },
-		});
+		expect(bag.corners).toBe('a0,0 b0,40 c100,0 d100,20 e100,40 f200,0');
 	});
 });

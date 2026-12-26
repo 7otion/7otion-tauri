@@ -2,8 +2,13 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { flushSync } from 'svelte';
 
 import type { Drag } from '../src/drag-session.svelte';
-import { FakeElement, page } from './harness/page';
-import { Save, settled, ShownList } from './harness/shown-list.svelte';
+import { FakeElement, page, SECOND_FINGER } from './harness/page';
+import {
+	LIST_TOP,
+	Save,
+	settled,
+	ShownList,
+} from './harness/shown-list.svelte';
 
 const UNSETTLED_MS = 400;
 
@@ -50,6 +55,31 @@ describe('starting a drag', () => {
 		page.moveTo(400);
 
 		expect(shown.list.isDragging).toBe(false);
+	});
+
+	test('a press that was let go where the page did not see it drags nothing', () => {
+		for (const leave of [
+			() => window.dispatchEvent(new Event('blur')),
+			() => {},
+		]) {
+			const shown = sorted('abc');
+			page.press(shown.element, shown.row('a'));
+			leave();
+			page.moveTo(400, 100, { buttons: 0 });
+			page.moveTo(410);
+			expect(shown.list.isDragging).toBe(false);
+			ShownList.clear();
+		}
+	});
+
+	test('nor does one whose row goes before the pointer travels', () => {
+		const shown = sorted('abc', { movement: 'free' });
+		page.press(shown.element, shown.row('a'));
+		shown.keys = [...'bc'];
+		flushSync();
+		page.moveTo(400);
+
+		expect(shown.list.ghost).toBeNull();
 	});
 
 	test('a row with a handle is dragged only by it', () => {
@@ -140,6 +170,37 @@ describe('dragging a row', () => {
 		expect(shown.seen).toBe('a0 c20 d40 b65 e80');
 		expect(shown.list.order.join('')).toBe('acdbe');
 		expect(shown.row('b').style.zIndex).toBe('1');
+	});
+
+	test('no transition of the app’s own holds back the rows that make room', () => {
+		const shown = sorted('abc');
+		shown.row('b').transitionDuration = '0.15s';
+		shown.drag('a', 25);
+		expect(shown.row('b').style.transitionProperty).toBe('none');
+
+		page.pressKey('Escape');
+		page.slideTo(shown.element, 1);
+		expect(shown.row('b').style.transitionProperty).toBe('');
+	});
+
+	test('another finger neither moves it nor lets it go', () => {
+		const shown = sorted('abcde');
+		shown.drag('a', 25);
+		page.moveTo(400, 100, SECOND_FINGER);
+		page.release(SECOND_FINGER);
+
+		expect(shown.list.isDragging).toBe(true);
+		expect(shown.list.order.join('')).toBe('bacde');
+	});
+
+	test('one whose button is up without the page having seen it goes back', async () => {
+		const shown = sorted('abc');
+		shown.drag('a', 25);
+		page.moveTo(LIST_TOP + 55, 100, { buttons: 0 });
+		await settled();
+
+		expect(shown.list.isDragging).toBe(false);
+		expect(shown.keys.join('')).toBe('abc');
 	});
 
 	test('rows of any height and the gap between them are kept', () => {
@@ -294,6 +355,53 @@ describe('dropping a row', () => {
 		expect(shown.list.isDragging).toBe(true);
 	});
 
+	test('it stays while another row comes in and it is still being saved', async () => {
+		const save = new Save();
+		const shown = sorted('abc', { reorder: save.run });
+		shown.drag('a', 25);
+		page.release();
+		page.slideTo(shown.element, 1);
+		shown.keys = [...'anbc'];
+		flushSync();
+		page.slideTo(shown.element, 1);
+		expect(shown.list.order.join('')).toBe('banc');
+		expect(shown.seen).toBe('b0 a20 n40 c60');
+
+		shown.keys = [...'banc'];
+		await save.finish();
+		page.slideTo(shown.element, 1);
+		expect(shown.seen).toBe('b0 a20 n40 c60');
+		expect(shown.isClean).toBe(true);
+	});
+
+	test('keys that have no row on the page stay in it, behind the ones they followed', async () => {
+		for (const hide of [
+			(shown: ShownList) => shown.element.children.splice(2, 1),
+			(shown: ShownList) => (shown.row('c').display = 'none'),
+		]) {
+			const orders: string[] = [];
+			const shown = sorted('abcd', {
+				reorder: keys => orders.push(keys.join('')),
+			});
+			hide(shown);
+			shown.drag('a', 45);
+			page.release();
+			await settled();
+			expect(orders).toEqual(['bcda']);
+			ShownList.clear();
+		}
+	});
+
+	test('a height the app has given the list itself stays', async () => {
+		const shown = sorted('abc');
+		shown.element.style.height = '150px';
+		shown.drag('a', 25);
+		page.release();
+		await settled();
+
+		expect(shown.element.style.height).toBe('150px');
+	});
+
 	test('an order the list never takes on is put back', async () => {
 		const save = new Save();
 		const shown = sorted('abc', { reorder: save.run });
@@ -333,6 +441,60 @@ describe('dropping a row', () => {
 		expect(ends).toEqual([false]);
 		expect(shown.seen).toBe('a0 b20 c40');
 		expect(shown.isClean).toBe(true);
+	});
+});
+
+describe('a drag that begins before the last order is saved', () => {
+	/** A list whose order is being saved, and a row of another one that is held meanwhile. */
+	async function savingAndHeld() {
+		const save = new Save();
+		const saving = sorted('abc', { reorder: save.run });
+		const orders: string[] = [];
+		const held = sorted('xyz', {
+			reorder: keys => orders.push(keys.join('')),
+		});
+		saving.drag('a', 25);
+		page.release();
+		await settled();
+		held.drag('x', 25);
+		return { save, saving, held, orders };
+	}
+
+	test('goes on when it is, with its row still held', async () => {
+		const { save, saving, held, orders } = await savingAndHeld();
+		saving.keys = [...'bac'];
+		await save.finish();
+		expect(orders).toEqual([]);
+
+		page.moveTo(LIST_TOP + 55);
+		expect(held.list.order.join('')).toBe('yzx');
+		page.release();
+		await settled();
+		expect(orders).toEqual(['yzx']);
+	});
+
+	test('does not put that order back when it is given up', async () => {
+		const { saving, held } = await savingAndHeld();
+		page.pressKey('Escape');
+
+		expect(held.list.order.join('')).toBe('xyz');
+		expect(saving.list.order.join('')).toBe('bac');
+	});
+
+	test('in the same list, keeps its own order when that save fails', async () => {
+		const save = new Save();
+		const shown = sorted('abc', { reorder: save.run });
+		// Caught here, since Bun fails a run that leaves an error unhandled.
+		const drop = shown.list.drop.bind(shown.list);
+		shown.list.drop = () => drop().catch(() => false);
+		shown.drag('a', 25);
+		page.release();
+		shown.keys = [...'bac'];
+		await settled();
+		shown.drag('b', 45);
+		await save.finish(new Error('refused'));
+
+		expect(shown.list.order.join('')).toBe('acb');
 	});
 });
 
@@ -378,6 +540,17 @@ describe('ending a drag without a drop', () => {
 
 		expect(shown.list.isDragging).toBe(false);
 		expect(shown.keys.join('')).toBe('abc');
+	});
+
+	test('a list shown anew while its old element fades out goes on', () => {
+		const shown = sorted('abc');
+		const old = new FakeElement('ul') as unknown as HTMLElement;
+		const detachOld = shown.list.attach(old) as () => void;
+		shown.list.attach(shown.element as unknown as HTMLElement);
+		detachOld();
+
+		shown.drag('a', 25);
+		expect(shown.list.isDragging).toBe(true);
 	});
 
 	test('a list that goes away ends its drag, and another can begin', () => {

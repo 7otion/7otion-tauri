@@ -2,7 +2,7 @@ import { flushSync } from 'svelte';
 
 import type { DragListOptions } from '../../src/drag-list-options';
 import { DragList } from '../../src/drag-list.svelte';
-import { FakeElement, page } from './page';
+import { FakeElement, ITEM_WIDTH_PX, page } from './page';
 
 /** `Omit` alone would mix the options of a grid with those of a column. */
 type WithoutKeys<Options> = Options extends unknown
@@ -42,15 +42,17 @@ export class ShownList {
 		this.#options = options;
 		this.element.gap = options.gap ?? 0;
 		this.element.lines = options.lines ?? null;
+		const isBroken = options.lines && options.layout !== 'grid';
+		const outer = isBroken ? this.columns(options.lines!) : this.element;
 		if (options.viewport || options.viewportWidth) {
-			this.scroller = new FakeElement('div').append(this.element);
+			this.scroller = new FakeElement('div').append(outer);
 			// As in a browser, where one of the two makes both scroll.
 			this.scroller.overflowX = 'auto';
 			this.scroller.overflowY = 'auto';
 			this.scroller.height = options.viewport ?? 0;
 			this.scroller.width = options.viewportWidth ?? 0;
 		}
-		(this.scroller ?? this.element).pageTop = LIST_TOP;
+		(this.scroller ?? outer).pageTop = LIST_TOP;
 		this.unmount = $effect.root(() => {
 			this.list = new DragList<string>({
 				keys: () => this.keys,
@@ -125,6 +127,15 @@ export class ShownList {
 		page.under ??= this.element;
 		page.moveTo(top + height / 2 + down, left + width / 2 + right);
 		flushSync();
+	}
+
+	/** An element around the list whose columns take `lines` rows each. */
+	private columns(lines: number): FakeElement {
+		const columns = new FakeElement('div').append(this.element);
+		columns.columnWidth = `${ITEM_WIDTH_PX}px`;
+		columns.height = lines * ROW_PX;
+		columns.width = Math.ceil(this.keys.length / lines) * ITEM_WIDTH_PX;
+		return columns;
 	}
 
 	private render(keys: readonly string[]): void {
