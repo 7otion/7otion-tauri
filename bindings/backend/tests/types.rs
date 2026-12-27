@@ -5,7 +5,7 @@ mod common;
 use common::{returns_in, ty, ty_in, ty_in_with};
 use tauri_7otion_bindings::generate::model::Ts;
 use tauri_7otion_bindings::generate::types::TUPLE_ARRAY_MAX;
-use tauri_7otion_bindings::generate::{Config, Container};
+use tauri_7otion_bindings::generate::{Config, Container, Error};
 
 #[test]
 fn integers_and_floats_are_numbers() {
@@ -34,9 +34,20 @@ fn text_and_paths_are_strings() {
     ] {
         assert_eq!(ty(name).unwrap(), Ts::String, "{name}");
     }
-    let code = "use std::path::{Path, PathBuf}; use std::ffi::OsString;";
-    for name in ["PathBuf", "&Path", "OsString", "std::ffi::OsStr"] {
+    let code = "use std::path::{Path, PathBuf};";
+    for name in ["PathBuf", "&Path"] {
         assert_eq!(ty_in(code, name).unwrap(), Ts::String, "{name}");
+    }
+}
+
+#[test]
+fn platform_strings_are_refused() {
+    let code = "use std::ffi::OsString;";
+    for name in ["OsString", "&std::ffi::OsStr"] {
+        assert!(
+            matches!(ty_in(code, name), Err(Error::Type { .. })),
+            "{name}"
+        );
     }
 }
 
