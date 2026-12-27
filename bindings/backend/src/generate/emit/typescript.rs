@@ -4,8 +4,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use heck::ToUpperCamelCase;
 
+use crate::ARGUMENT_HEADER;
 use crate::generate::model::{
-    Command, EventDecl, Location, Shape, Ts, TypeRef, VariantData, WireType,
+    BYTES_PARAMETER, Command, EventDecl, Location, Shape, Ts, TypeRef, VariantData, WireType,
 };
 
 use super::declare::{declaration, expr};
@@ -161,11 +162,14 @@ fn types_in<'a>(ts: &'a Ts, found: &mut Vec<&'a Ts>) {
 
 fn function(command: &Command) -> String {
     let returns = expr(&command.returns, false);
-    let params: Vec<(String, String)> = command
+    let mut params: Vec<(String, String)> = command
         .args
         .iter()
         .map(|arg| (identifier(&arg.parameter()), expr(&arg.ty, true)))
         .collect();
+    if command.with_bytes {
+        params.push((BYTES_PARAMETER.to_owned(), "Uint8Array".to_owned()));
+    }
     let mut out = doc(command.docs.as_deref(), "");
     out.push_str(&signature(
         &identifier(&command.function()),
@@ -178,6 +182,14 @@ fn function(command: &Command) -> String {
     let call = format!("invoke<{returns}>({}", literal(&command.name));
     if params.is_empty() {
         out.push_str(&format!("\treturn {call});\n}}\n"));
+        return out;
+    }
+    if command.with_bytes {
+        let value = &params[0].0;
+        out.push_str(&format!(
+            "\treturn {call}, {BYTES_PARAMETER}, {{\n\t\theaders: {{ {ARGUMENT_HEADER}: \
+             encodeURIComponent(JSON.stringify({value})) }},\n\t}});\n}}\n"
+        ));
         return out;
     }
     let entries: Vec<String> = command

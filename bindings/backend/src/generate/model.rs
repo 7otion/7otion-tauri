@@ -6,6 +6,9 @@ use std::sync::Arc;
 
 use heck::ToLowerCamelCase;
 
+/// The TypeScript parameter the raw bytes of a `WithBytes` get.
+pub const BYTES_PARAMETER: &str = "bytes";
+
 /// A line of a source file.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Location {
@@ -241,6 +244,8 @@ pub struct Command {
     pub docs: Option<String>,
     /// Without the arguments Tauri injects.
     pub args: Vec<Arg>,
+    /// Whether raw bytes come with its one argument, a `WithBytes`.
+    pub with_bytes: bool,
     /// What the promise resolves to.
     pub returns: Ts,
     /// What the promise rejects with, for a command that returns a `Result`.

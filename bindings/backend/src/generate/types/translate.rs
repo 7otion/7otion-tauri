@@ -284,7 +284,11 @@ fn primitive(name: &str) -> Option<Ts> {
 }
 
 /// The type arguments of a path's last segment, without its lifetimes.
-fn type_args<'t>(scope: &Scope, ty: &Type, path: &'t syn::Path) -> Result<Vec<&'t Type>, Error> {
+pub(super) fn type_args<'t>(
+    scope: &Scope,
+    ty: &Type,
+    path: &'t syn::Path,
+) -> Result<Vec<&'t Type>, Error> {
     let mut args = Vec::new();
     for segment in &path.segments {
         match &segment.arguments {

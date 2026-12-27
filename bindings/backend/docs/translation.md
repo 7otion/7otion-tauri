@@ -95,6 +95,41 @@ export function cancelJob(jobId: number): Promise<boolean> {
 Tauri and left out; `Config::injected` adds more. A name JavaScript reserves
 takes `_` after it: an argument `default` is the parameter `default_`.
 
+## Raw bytes
+
+A `Vec<u8>` argument crosses as a JSON list of numbers, too slow for a file. A
+command that takes one has a `WithBytes<T>` instead, from the feature `bytes`:
+the bytes as they are, and a value of any type beside them.
+
+```rust
+use tauri_7otion_bindings::WithBytes;
+
+#[derive(Deserialize)]
+pub struct Scan {
+    pub folder: PathBuf,
+    pub name: String,
+}
+
+#[tauri::command]
+pub async fn save_scan(scan: WithBytes<Scan>) -> Result<String, AppError> {
+    let WithBytes { value, bytes } = scan;
+    …
+}
+```
+
+```ts
+export function saveScan(scan: Scan, bytes: Uint8Array): Promise<string> {
+	return invoke<string>('save_scan', bytes, {
+		headers: { argument: encodeURIComponent(JSON.stringify(scan)) },
+	});
+}
+```
+
+- Tauri sends either JSON or bytes, so a `WithBytes` is the only argument the
+  webview sends; what Tauri gives, such as `AppHandle`, may stand beside it.
+- The value travels in a header. Keep it small, a name or a path and not a text.
+- `bytes` is the parameter of the bytes, so the argument needs another name.
+
 ## Names and files
 
 - A type keeps its Rust name. Two wire types with one name stop the build, as
@@ -125,4 +160,4 @@ way the compiler resolves it, but without running a macro or evaluating a
 `#[cfg]`.
 
 A glob of another crate brings the names the generator knows there: commands,
-events, the arguments Tauri gives, and what `Config` names.
+events, `WithBytes`, the arguments Tauri gives, and what `Config` names.

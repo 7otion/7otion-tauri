@@ -20,12 +20,14 @@ an event is a `const` of type `Event<T>`.
 - **Typed events.** `const JOB_PROGRESS: Event<JobProgress>` gives
   `onJobProgress(handler)` in TypeScript, and `JOB_PROGRESS.emit(&app, …)` is
   how Rust sends it.
+- **Raw bytes.** A command that takes a `WithBytes<Scan>` is
+  `saveScan(scan, bytes)` in TypeScript, and the bytes are not turned into JSON.
 
 ## Install
 
 Not on crates.io yet. The app depends on the crate twice: with `event` for the
-app itself, with `generate` for its build script, which then compiles neither
-Tauri nor serde.
+app itself (and `bytes`, when a command takes raw bytes), with `generate` for its
+build script, which then compiles neither Tauri nor serde.
 
 ```toml
 [dependencies]

@@ -18,6 +18,9 @@ pub const COMMAND: &str = "tauri::command";
 /// The type an event constant is declared with.
 pub const EVENT: &str = "tauri_7otion_bindings::Event";
 
+/// The type of a command's argument that comes with raw bytes.
+pub const WITH_BYTES: &str = "tauri_7otion_bindings::WithBytes";
+
 /// A `use` path, as written.
 #[derive(Clone)]
 struct UsePath {
@@ -256,6 +259,7 @@ impl<'a> Resolver<'a> {
     fn knows(&self, path: &str) -> bool {
         path == COMMAND
             || path == EVENT
+            || path == WITH_BYTES
             || self.config.extern_of(path).is_some()
             || self.config.is_injected(path)
     }

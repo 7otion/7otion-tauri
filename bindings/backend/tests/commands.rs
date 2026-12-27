@@ -98,6 +98,46 @@ fn more_injected_arguments_come_from_config() {
 }
 
 #[test]
+fn raw_bytes_come_with_the_value_beside_them() {
+    let code = r#"
+        use tauri_7otion_bindings::WithBytes;
+        #[derive(Deserialize)] struct Scan { name: String }
+        #[tauri::command]
+        fn save_scan(app: tauri::AppHandle, scan: WithBytes<Scan>) {}
+    "#;
+    let (command, reached) = command_with(&config(), code).unwrap();
+    assert!(command.with_bytes);
+    assert_eq!(
+        command.args,
+        vec![arg("scan", "scan", Ts::named(&[], "Scan"))]
+    );
+    assert_eq!(reached, vec![(TypeRef::new(&[], "Scan"), Use::INPUT)]);
+}
+
+#[test]
+fn nothing_else_is_sent_beside_raw_bytes() {
+    let refused = |signature: &str| {
+        let code = format!(
+            "use tauri_7otion_bindings::WithBytes; #[tauri::command] fn save({signature}) {{}}"
+        );
+        command(&code).unwrap_err()
+    };
+    for signature in [
+        "name: WithBytes<String>, on: bool",
+        "on: bool, name: WithBytes<String>",
+        "one: WithBytes<String>, other: WithBytes<String>",
+        "bytes: WithBytes<String>",
+    ] {
+        assert!(matches!(refused(signature), Error::Command { .. }));
+    }
+    assert!(matches!(refused("name: WithBytes"), Error::Type { .. }));
+    assert!(matches!(
+        refused("names: Vec<WithBytes<String>>"),
+        Error::Foreign { .. }
+    ));
+}
+
+#[test]
 fn an_imported_command_attribute_counts() {
     assert!(is_command("use tauri::command; #[command] fn a() {}"));
     assert!(!is_command("#[test] fn a() {}"));

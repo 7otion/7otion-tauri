@@ -43,8 +43,9 @@ writes one file per module and the `generate_handler!` list, and stops the
 build with the file and line of anything it cannot translate.
 
 - [`bindings/backend`](bindings/backend): the Rust crate
-  (`tauri-7otion-bindings`), the generator behind the feature `generate` and
-  the typed `Event<T>` behind `event`
+  (`tauri-7otion-bindings`), the generator behind the feature `generate`, the
+  typed `Event<T>` behind `event` and raw bytes with a typed value,
+  `WithBytes<T>`, behind `bytes`
 
 ## localization
 

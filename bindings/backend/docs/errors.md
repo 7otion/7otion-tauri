@@ -42,6 +42,9 @@ fails the build as a `cargo::error`.
 | an argument without a plain name                   | name it; the name is the key the webview sends                    |
 | `rename_all` other than camelCase or snake_case    | use one of those two, as Tauri does                               |
 | a type parameter as an argument                    | use a concrete type                                               |
+| another argument beside a `WithBytes`              | put them all into the type it holds                               |
+| a `WithBytes` argument named `bytes`               | name it otherwise; the raw bytes are that parameter in TypeScript |
+| `WithBytes` without the type of its value          | `WithBytes<Scan>`                                                 |
 | an event's name is not written out                 | write `Event::new("name")` with a string literal                  |
 | `Event` without its payload type                   | `Event<Payload>`                                                  |
 

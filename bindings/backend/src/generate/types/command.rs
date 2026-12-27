@@ -4,10 +4,11 @@ use heck::{ToLowerCamelCase, ToSnakeCase};
 use syn::ext::IdentExt;
 use syn::{FnArg, ItemFn, Pat, ReturnType, Type};
 
-use super::{Found, Reached, Scope, Translator};
+use super::translate::type_args;
+use super::{Found, Reached, Scope, Translator, render};
 use crate::generate::error::Error;
-use crate::generate::model::{Arg, Command, Location, Ts, Use};
-use crate::generate::resolve::COMMAND;
+use crate::generate::model::{Arg, BYTES_PARAMETER, Command, Location, Ts, Use};
+use crate::generate::resolve::{COMMAND, WITH_BYTES};
 use crate::generate::serde;
 
 /// A command, when `item` is a function with `#[tauri::command]`.
@@ -40,7 +41,8 @@ pub fn command(
         .collect();
 
     let mut refs = Vec::new();
-    let mut args = Vec::new();
+    let mut args: Vec<Arg> = Vec::new();
+    let mut with_bytes = false;
     for input in &item.sig.inputs {
         let FnArg::Typed(typed) = input else {
             return Err(fail(
@@ -57,7 +59,9 @@ pub fn command(
         if is_injected(translator, &scope, &typed.ty) {
             continue;
         }
-        let ty = translator.ty(&scope, &typed.ty)?;
+        let beside_bytes = beside_bytes(translator, &scope, &typed.ty)?;
+        with_bytes |= beside_bytes.is_some();
+        let ty = translator.ty(&scope, beside_bytes.unwrap_or(&typed.ty))?;
         refs.extend(translator.take_refs().into_iter().map(|r| (r, Use::INPUT)));
         let arg = pattern.ident.unraw().to_string();
         args.push(Arg {
@@ -65,6 +69,18 @@ pub fn command(
             name: arg,
             ty,
         });
+    }
+    if with_bytes && args.len() > 1 {
+        return Err(fail(
+            at,
+            "no other argument is sent beside a WithBytes: put them all into the type it holds",
+        ));
+    }
+    if with_bytes && args[0].parameter() == BYTES_PARAMETER {
+        return Err(fail(
+            at,
+            "the raw bytes are the parameter `bytes` in TypeScript: name its argument otherwise",
+        ));
     }
 
     let (returns, rejects) = match &item.sig.output {
@@ -80,6 +96,7 @@ pub fn command(
             location: at,
             docs: serde::docs(&item.attrs),
             args,
+            with_bytes,
             returns,
             rejects,
         },
@@ -159,4 +176,28 @@ fn is_injected(translator: &Translator, scope: &Scope, ty: &Type) -> bool {
         translator.lookup.find(&scope.module, &path.path, &scope.at(ty)),
         Ok(Found::Foreign(found)) if translator.config.is_injected(&found)
     )
+}
+
+/// The `T` of an argument that is a `WithBytes<T>`.
+fn beside_bytes<'t>(
+    translator: &Translator,
+    scope: &Scope,
+    ty: &'t Type,
+) -> Result<Option<&'t Type>, Error> {
+    let Type::Path(path) = ty else {
+        return Ok(None);
+    };
+    let at = scope.at(ty);
+    match translator.lookup.find(&scope.module, &path.path, &at) {
+        Ok(Found::Foreign(found)) if found == WITH_BYTES => {}
+        _ => return Ok(None),
+    }
+    match type_args(scope, ty, &path.path)?.as_slice() {
+        [value] => Ok(Some(value)),
+        _ => Err(Error::Type {
+            at,
+            ty: render(ty),
+            help: "a WithBytes is given the type of the value beside the bytes",
+        }),
+    }
 }

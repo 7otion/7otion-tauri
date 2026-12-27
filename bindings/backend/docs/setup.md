@@ -29,6 +29,7 @@ tauri-7otion-bindings = { path = "../../7otion-tauri/bindings/backend", features
 | feature    | holds                                  | compiles      |
 | ---------- | -------------------------------------- | ------------- |
 | `event`    | `Event<T>`, for the app                | tauri, serde  |
+| `bytes`    | `WithBytes<T>`, for the app            | the same, serde_json and percent-encoding |
 | `generate` | the generator, for `build.rs`          | syn and a few |
 | neither    | nothing                                | nothing       |
 

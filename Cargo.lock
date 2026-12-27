@@ -3106,9 +3106,11 @@ name = "tauri-7otion-bindings"
 version = "0.1.0"
 dependencies = [
  "heck 0.5.0",
+ "percent-encoding",
  "proc-macro2",
  "quote",
  "serde",
+ "serde_json",
  "syn 3.0.5",
  "tauri",
  "thiserror 2.0.20",

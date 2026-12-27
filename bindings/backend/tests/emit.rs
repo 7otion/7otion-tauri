@@ -86,6 +86,11 @@ fn events_become_listeners() {
 }
 
 #[test]
+fn raw_bytes_are_a_parameter_of_their_own() {
+    check("bytes", |config| config);
+}
+
+#[test]
 fn types_reached_both_ways() {
     check("directions", |config| config);
 }
