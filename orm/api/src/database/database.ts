@@ -312,6 +312,7 @@ export class Database {
 			reported?.cause ?? error,
 			statement,
 			reported?.transactionEnded ?? false,
+			reported?.columns,
 		);
 	}
 

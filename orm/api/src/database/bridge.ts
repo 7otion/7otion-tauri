@@ -254,8 +254,9 @@ export class Bridge {
 
 	private static failure(error: unknown): DatabaseError {
 		if (typeof error === 'object' && error !== null && 'message' in error) {
-			const { code, message, transactionEnded } = error as {
+			const { code, columns, message, transactionEnded } = error as {
 				code?: unknown;
+				columns?: readonly string[];
 				message: unknown;
 				transactionEnded?: unknown;
 			};
@@ -267,6 +268,7 @@ export class Bridge {
 				error,
 				null,
 				transactionEnded === true,
+				columns,
 			);
 		}
 		return new DatabaseError(String(error), 'unknown', error);

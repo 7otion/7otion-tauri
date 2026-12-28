@@ -128,6 +128,44 @@ describe('scratch: transactions', () => {
 		expect(error.code).toBe('unique');
 	});
 
+	test('a failure names the columns its constraint is on, where SQLite does', async () => {
+		const db = await bed.databaseWith([
+			'CREATE TABLE p (id INTEGER PRIMARY KEY, title TEXT NOT NULL UNIQUE, ' +
+				'a INTEGER, "b c" INTEGER CHECK ("b c" > 0), UNIQUE (a, "b c"))',
+			'CREATE TABLE q (note TEXT)',
+			'CREATE UNIQUE INDEX folded ON q (lower(note))',
+			"INSERT INTO p VALUES (1, 'x', 1, 1)",
+			"INSERT INTO q VALUES ('x')",
+		]);
+		const failed = async (sql: string) => {
+			const { code, columns } = (await rejection(
+				db.run(new Statement(sql)),
+			)) as DatabaseError;
+			return [code, columns];
+		};
+
+		expect(await failed("INSERT INTO p VALUES (2, 'x', 2, 2)")).toEqual([
+			'unique',
+			['title'],
+		]);
+		expect(await failed("INSERT INTO p VALUES (2, 'y', 1, 1)")).toEqual([
+			'unique',
+			['a', 'b c'],
+		]);
+		expect(await failed('INSERT INTO p VALUES (2, NULL, 2, 2)')).toEqual([
+			'not_null',
+			['title'],
+		]);
+		expect(await failed("INSERT INTO q VALUES ('X')")).toEqual([
+			'unique',
+			[],
+		]);
+		expect(await failed("INSERT INTO p VALUES (2, 'y', 2, 0)")).toEqual([
+			'check',
+			[],
+		]);
+	});
+
 	test('a key is refused when the crate has no encryption feature', async () => {
 		const db = bed.database({ key: 'secret' });
 		const error = await rejection(db.run(new Statement('SELECT 1')));

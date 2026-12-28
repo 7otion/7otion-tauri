@@ -116,7 +116,7 @@ Every error extends `OrmError`.
 
 | class                | when                                                                                          |
 | -------------------- | --------------------------------------------------------------------------------------------- |
-| `DatabaseError`      | SQLite or the plugin rejected a statement. Has `code` and `statement`.                        |
+| `DatabaseError`      | SQLite or the plugin rejected a statement. Has `code`, `columns` and `statement`.             |
 | `QueryError`         | A query could not be built, e.g. an unknown operator.                                         |
 | `TransactionError`   | A transaction handle was misused.                                                             |
 | `ClashError`         | An undo, redo or `goTo` met a row outside the history in its way. Has `clashes`.              |
@@ -126,4 +126,20 @@ Every error extends `OrmError`.
 
 `DatabaseError.code` is one of `unique`, `foreign_key`, `not_null`, `check`,
 `busy`, `read_only`, `value`, `misuse`, `protocol`, `unknown`. Its message never
-includes params.
+includes params. `columns` are the columns a `unique` or `not_null` failed on:
+
+```ts
+try {
+	await project.save();
+} catch (error) {
+	if (
+		!(error instanceof DatabaseError) ||
+		error.code !== 'unique' ||
+		!error.columns.includes('title')
+	)
+		throw error;
+	message = 'Another project has this title.';
+}
+```
+
+They are empty for the other codes, and for a unique index on an expression.

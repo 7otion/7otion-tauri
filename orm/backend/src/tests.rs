@@ -779,13 +779,14 @@ fn case_15_and_16_an_integer_beyond_2_53_and_a_miscounted_param_list_are_refused
 }
 
 #[test]
-fn a_failure_serialises_as_a_code_a_message_and_whether_the_transaction_ended() {
+fn a_failure_serialises_as_a_code_columns_a_message_and_whether_the_transaction_ended() {
     let failure = Failure::from(Error::UnknownTransaction(7));
 
     assert_eq!(
         wire(&failure),
         json!({
             "code": "misuse",
+            "columns": [],
             "message": "transaction 7 is not open on this handle: it ended, or it never began here",
             "transactionEnded": false,
         })

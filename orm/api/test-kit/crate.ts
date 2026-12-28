@@ -6,6 +6,8 @@ export type Wire = null | boolean | number | string | { blob: string };
 /** What a call rejects with, as the Rust crate reports it. */
 export interface CrateFailure {
 	code: string;
+	/** The columns the constraint names. */
+	columns?: readonly string[];
 	message: string;
 	transactionEnded: boolean;
 }

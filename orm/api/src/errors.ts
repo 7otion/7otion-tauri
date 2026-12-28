@@ -32,6 +32,8 @@ export class DatabaseError extends OrmError {
 		readonly statement: Statement | null = null,
 		/** SQLite ended the statement's transaction by itself. */
 		readonly transactionEnded = false,
+		/** The columns a `unique` or `not_null` failed on; empty where SQLite names none. */
+		readonly columns: readonly string[] = [],
 	) {
 		super(message, { cause });
 	}

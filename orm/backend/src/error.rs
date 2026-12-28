@@ -241,6 +241,30 @@ impl Error {
         }
     }
 
+    /// The columns a `UNIQUE` or `NOT NULL` failed on; none where SQLite names none, as for an
+    /// index on an expression.
+    pub fn columns(&self) -> Vec<String> {
+        let (Self::Sql(sqlx::Error::Database(error))
+        | Self::Migration {
+            source: sqlx::Error::Database(error),
+            ..
+        }) = self
+        else {
+            return Vec::new();
+        };
+        let Some((_, named)) = error.message().split_once(" constraint failed: ") else {
+            return Vec::new();
+        };
+        match self.code() {
+            Code::Unique | Code::NotNull => named
+                .split(", ")
+                .filter_map(|column| column.split_once('.'))
+                .map(|(_table, column)| column.to_owned())
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
     fn sql_code(error: &sqlx::Error) -> Code {
         let sqlx::Error::Database(error) = error else {
             return Code::Unknown;
@@ -301,6 +325,7 @@ impl Serialize for Failure {
         #[serde(rename_all = "camelCase")]
         struct Wire<'a> {
             code: Code,
+            columns: Vec<String>,
             message: &'a str,
             transaction_ended: bool,
             #[serde(skip_serializing_if = "Option::is_none")]
@@ -309,6 +334,7 @@ impl Serialize for Failure {
 
         Wire {
             code: self.error.code(),
+            columns: self.error.columns(),
             message: &self.error.to_string(),
             transaction_ended: self.transaction_ended,
             position: self.position.as_deref(),
