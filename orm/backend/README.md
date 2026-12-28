@@ -271,9 +271,9 @@ schema.create("lines", |table| {
 });
 ```
 
-The database makes none and checks none, so `INSERT`s of your own have to give one,
-in small letters. [The model](../api/docs/models.md#uuids) makes them, on either
-side.
+The database makes none, so `INSERT`s of your own have to give one, and it refuses
+text that is not one in small letters. [The model](../api/docs/models.md#uuids)
+makes them, on either side.
 
 ### Text whatever its case
 

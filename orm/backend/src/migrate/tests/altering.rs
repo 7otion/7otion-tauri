@@ -103,3 +103,75 @@ impl Migration for TextJobId {
 fn a_never_reused_key_made_text_is_refused_when_the_set_is_built() {
     let _ = crate::migrations![TextJobId];
 }
+
+struct CreateLines;
+
+impl Migration for CreateLines {
+    const NAME: &'static str = "create_lines";
+
+    fn up(schema: &mut Schema) {
+        schema.create("lines", |table| {
+            table.uuid_id();
+            table.text("follows").nullable();
+        });
+    }
+}
+
+struct FollowByUuid;
+
+impl Migration for FollowByUuid {
+    const NAME: &'static str = "follow_by_uuid";
+
+    fn up(schema: &mut Schema) {
+        schema.alter("lines", |table| {
+            table.change("follows").retype(Type::Uuid);
+        });
+    }
+}
+
+const FIRST: &str = "01890a5d-ac96-774b-bcce-b302099a8057";
+
+#[test]
+fn a_uuid_column_holds_only_uuids_in_small_letters() {
+    let directory = TempDirectory::new("uuids");
+    run(async {
+        let lines = crate::migrations![CreateLines, FollowByUuid];
+        let (_databases, database) = open(&directory, lines).await;
+        let insert = |id: &str, follows: &str| {
+            format!("INSERT INTO lines (id, follows) VALUES ('{id}', {follows})")
+        };
+
+        exec(&database, &insert(FIRST, "NULL")).await.unwrap();
+        for wrong in [
+            "",
+            "one",
+            &FIRST.to_uppercase(),
+            &FIRST.replace('-', ""),
+            &FIRST.replace("ac96", "zzzz"),
+            &format!("{FIRST}0"),
+        ] {
+            assert!(exec(&database, &insert(wrong, "NULL")).await.is_err());
+            let update = format!("UPDATE lines SET follows = '{wrong}'");
+            assert!(exec(&database, &update).await.is_err());
+        }
+        let second = FIRST.replace("ac96", "ac97");
+        exec(&database, &insert(&second, &format!("'{FIRST}'")))
+            .await
+            .unwrap();
+    });
+}
+
+#[test]
+fn a_text_column_that_holds_other_text_is_not_made_a_uuid() {
+    let directory = TempDirectory::new("not-uuids");
+    run(async {
+        let (databases, database) = open(&directory, crate::migrations![CreateLines]).await;
+        let insert = format!("INSERT INTO lines (id, follows) VALUES ('{FIRST}', 'one')");
+        exec(&database, &insert).await.unwrap();
+        databases.close(database.id()).await.unwrap();
+
+        let lines = crate::migrations![CreateLines, FollowByUuid];
+        let refused = session(&directory, lines).await.unwrap_err();
+        assert_eq!(refused.code(), Code::Check);
+    });
+}

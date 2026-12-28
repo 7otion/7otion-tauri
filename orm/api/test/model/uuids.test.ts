@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 
 import type { Database } from '../../src/database/database';
 import { Statement } from '../../src/database/statement';
+import type { DatabaseError } from '../../src/errors';
 import { Model } from '../../src/model/model';
 import type { Collection } from '../../src/query/collection.svelte';
 import { Column } from '../../src/schema/column';
@@ -245,9 +246,16 @@ describe('keys the ORM makes', () => {
 			(await rejection(Notebook.create({ id: bad, title: 'One' })))
 				.message,
 		).toContain('Uuid.parse()');
-		await database.run(
-			new Statement("INSERT INTO notebooks VALUES ('not-one', 'One')"),
+		const insert = new Statement(
+			"INSERT INTO notebooks VALUES ('not-one', 'One')",
 		);
+		const refused = (await rejection(
+			database.run(insert),
+		)) as DatabaseError;
+		expect(refused.code).toBe('check');
+		// As a file whose table has no such check would hold it.
+		await database.run(new Statement('PRAGMA ignore_check_constraints=ON'));
+		await database.run(insert);
 		expect((await rejection(Notebook.query().toArray())).message).toContain(
 			'declared as a uuid but holds "not-one"',
 		);

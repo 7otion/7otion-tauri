@@ -1,5 +1,8 @@
 use super::quote;
 
+/// The digits between a UUID's hyphens.
+const UUID_GROUPS: [usize; 5] = [8, 4, 4, 4, 12];
+
 /// How a date column stores its value, as the ORM's `date()` storages name it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DateStorage {
@@ -19,7 +22,7 @@ pub enum Type {
     Integer,
     Real,
     Text,
-    /// Text in small letters.
+    /// Text that is a UUID in small letters.
     Uuid,
     Blob,
     /// 1 or 0.
@@ -61,6 +64,10 @@ impl Type {
         match self {
             Type::Boolean => Some(format!("{} IN (0, 1)", quote(column))),
             Type::Json => Some(format!("json_valid({})", quote(column))),
+            Type::Uuid => {
+                let form = UUID_GROUPS.map(|digits| "[0-9a-f]".repeat(digits));
+                Some(format!("{} GLOB '{}'", quote(column), form.join("-")))
+            }
             _ => None,
         }
     }
