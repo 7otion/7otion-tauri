@@ -817,10 +817,13 @@ fn defaults_apply_and_pragmas_override_them_on_readers_too() {
             .pragma("busy_timeout", "1234")
             .readers(1);
         let (handle, database) = open(&databases, Some(config)).await;
-        assert_eq!(
-            scalar(&database, handle, "PRAGMA busy_timeout", None).await,
-            json!(1234)
-        );
+        let mut reader = database.reader().await.unwrap();
+        let of_reader: i64 = sqlx::query_scalar("PRAGMA busy_timeout")
+            .fetch_one(&mut *reader)
+            .await
+            .unwrap();
+        assert_eq!(of_reader, 1234);
+        drop(reader);
         let tx = database.begin(handle).await.unwrap();
         assert_eq!(
             scalar(&database, handle, "PRAGMA busy_timeout", Some(tx)).await,
