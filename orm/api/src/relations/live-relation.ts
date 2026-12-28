@@ -380,6 +380,11 @@ export class LiveRelation<R extends Model> implements Live {
 		}
 	}
 
+	/** `constraint` for rows read again: a language removed since it was first asked is no error. */
+	private static following(constraint: EagerConstraint): EagerConstraint {
+		return query => constraint(query).followed();
+	}
+
 	private static rowsOf<R>(value: unknown): readonly R[] {
 		if (Array.isArray(value)) return value as readonly R[];
 		return value === null ? [] : [value as R];
@@ -395,7 +400,7 @@ export class LiveRelation<R extends Model> implements Live {
 			(parent, value) => {
 				found.set(parent, LiveRelation.rowsOf<R>(value));
 			},
-			this.constraint,
+			this.constraint && LiveRelation.following(this.constraint),
 		);
 		return found;
 	}

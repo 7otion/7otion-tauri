@@ -148,6 +148,7 @@ describe('saving a version', () => {
 		const tip = await Tip.create({ text: 'Taste' });
 		await tip.loadLanguages('fr');
 		const before = tip.updated_at;
+		// A stamp made now would differ: they are kept to the millisecond.
 		await Bun.sleep(5);
 		await tip.in('fr').update({ text: 'Goûter' });
 		expect(tip.in('fr').updated_at).toEqual(before);

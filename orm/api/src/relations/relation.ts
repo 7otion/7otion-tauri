@@ -18,7 +18,20 @@ export interface Existence {
 /** The parent drops the value if the relation changed meanwhile. */
 export type Deliver = (parent: Model, value: unknown) => void;
 
+/** Gives a related model's version in the language of the relation. */
+export type VersionOf = (related: ModelClass<any>) => ModelClass<any>;
+
 export interface AnyRelation {
+	/** The same relation, of a version of its model to those `versionOf` gives. */
+	between(versionClass: ModelClass<any>, versionOf: VersionOf): AnyRelation;
+
+	/** The queries that read what `parents` point at. */
+	asked(
+		parents: readonly Model[],
+		name: string,
+		constraint?: EagerConstraint,
+	): ModelQuery<any>[];
+
 	eagerLoad(
 		parents: readonly Model[],
 		name: string,

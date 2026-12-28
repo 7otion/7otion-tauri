@@ -27,7 +27,7 @@ export class BelongsTo<R extends Model, RC = unknown> extends KeyedRelation<
 	constructor(
 		parentClass: ModelRef<any>,
 		related: Related<ModelRef<R>>,
-		keys: BelongsToKeys,
+		private readonly keys: BelongsToKeys,
 	) {
 		super(parentClass, related);
 		this.foreignKey = KeyedRelation.columns(keys.foreignKey);
@@ -35,6 +35,13 @@ export class BelongsTo<R extends Model, RC = unknown> extends KeyedRelation<
 			? KeyedRelation.columns(keys.ownerKey)
 			: null;
 		this.onDelete = onDeleteOf(keys.onDelete, parentClass.name);
+	}
+
+	protected redeclared(
+		parentClass: ModelRef<any>,
+		related: Related<ModelRef<R>>,
+	): BelongsTo<R, RC> {
+		return new BelongsTo(parentClass, related, this.keys);
 	}
 
 	/** Read from the related class at first use, which a thunk may not have resolved before. */

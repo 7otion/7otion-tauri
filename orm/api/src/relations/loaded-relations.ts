@@ -9,7 +9,6 @@ import { EagerLoader, type EagerPaths } from '../query/eager-loader';
 import { LiveRegistry } from '../query/live';
 import type { Model } from '../model/model';
 import type { ModelClass } from '../model/types';
-import { refuseRelation } from '../translate/refusals';
 import { LiveLookup } from './live-lookup';
 import type { EagerConstraint } from './relation';
 
@@ -259,7 +258,6 @@ export class LoadedRelations {
 
 	/** A to-one whose row was deleted reads as null. */
 	read(name: string): unknown {
-		refuseRelation(this.modelClass(), name);
 		if (this.related.has(name)) {
 			const held = this.related.get(name);
 			if (held === null || held instanceof Collection) return held;

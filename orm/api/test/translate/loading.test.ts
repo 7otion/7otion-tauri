@@ -8,6 +8,7 @@ import { Watch } from '../../test-kit/watch.svelte';
 import { Author, Chapter, Recipe } from '../harness/cookbook';
 import { refusal, refused } from '../harness/refusal';
 import { TranslatedBed } from '../harness/translated';
+import { until } from '../harness/until';
 
 /** The recipes through SQLite's own table of tables: any view does. */
 class Listed extends Model<typeof Listed.schema> {
@@ -339,6 +340,7 @@ describe('loading rows in other languages', () => {
 			await bed.told(
 				`DELETE FROM cookbook_recipes WHERE id = ${soup!.id}`,
 			);
+			await until(() => !soup!.exists);
 			soup!.$stands(true);
 			expect(await refused(soup!.loadLanguages('fr'))).toContain(
 				'no longer exists',
@@ -374,18 +376,6 @@ describe('loading rows in other languages', () => {
 			await french.refresh();
 			expect(french.title).toBe('Potage');
 		});
-	});
-
-	test('a version has no relations', async () => {
-		const { french } = await bed.soup();
-		for (const message of [
-			refusal(() => french.steps),
-			await refused(french.load('chapter')),
-			await refused(french.sync('steps', [])),
-		]) {
-			expect(message).toContain('Recipe (fr)');
-			expect(message).toContain('the row it is a version of');
-		}
 	});
 
 	test('a file opened next has versions of its own', async () => {

@@ -209,17 +209,19 @@ describe('the stand-in keeps to what the crate does', () => {
 	test('a statement already waiting for the writer runs before close() closes the file', async () => {
 		const db = await bed.databaseWith(SCHEMA);
 
-		let letGo!: () => void;
-		const held = db.transaction(
-			() => new Promise<void>(resolve => (letGo = resolve)),
-		);
-		await new Promise(resolve => setTimeout(resolve, 10));
+		const begun = Promise.withResolvers<void>();
+		const over = Promise.withResolvers<void>();
+		const held = db.transaction(() => {
+			begun.resolve();
+			return over.promise;
+		});
+		await begun.promise;
 
 		const waiting = db.run(
 			new Statement("INSERT INTO notes (id, body) VALUES (1, 'a')"),
 		);
 		await new Promise(resolve => setTimeout(resolve, 10));
-		letGo();
+		over.resolve();
 		await held;
 		const closing = db.close();
 

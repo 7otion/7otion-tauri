@@ -22,7 +22,7 @@ abstract class Has<R extends Model, RC = unknown> extends KeyedRelation<R, RC> {
 	constructor(
 		parentClass: ModelRef<any>,
 		related: Related<ModelRef<R>>,
-		keys: HasKeys,
+		protected readonly keys: HasKeys,
 	) {
 		super(parentClass, related);
 		this.foreignKey = KeyedRelation.columns(keys.foreignKey);
@@ -51,11 +51,25 @@ export class HasOne<R extends Model, RC = unknown> extends Has<R, RC> {
 	protected get many(): boolean {
 		return false;
 	}
+
+	protected redeclared(
+		parentClass: ModelRef<any>,
+		related: Related<ModelRef<R>>,
+	): HasOne<R, RC> {
+		return new HasOne(parentClass, related, this.keys);
+	}
 }
 
 export class HasMany<R extends Model, RC = unknown> extends Has<R, RC> {
 	protected get many(): boolean {
 		return true;
+	}
+
+	protected redeclared(
+		parentClass: ModelRef<any>,
+		related: Related<ModelRef<R>>,
+	): HasMany<R, RC> {
+		return new HasMany(parentClass, related, this.keys);
 	}
 }
 
@@ -72,11 +86,18 @@ export class MorphMany<R extends Model, RC = unknown> extends HasMany<R, RC> {
 	constructor(
 		parentClass: ModelRef<any>,
 		related: Related<ModelRef<R>>,
-		keys: MorphManyKeys,
+		protected override readonly keys: MorphManyKeys,
 	) {
 		super(parentClass, related, keys);
 		this.typeColumn = keys.typeColumn;
 		this.typeValue = keys.typeValue;
+	}
+
+	protected override redeclared(
+		parentClass: ModelRef<any>,
+		related: Related<ModelRef<R>>,
+	): MorphMany<R, RC> {
+		return new MorphMany(parentClass, related, this.keys);
 	}
 
 	protected override scope(query: ModelQuery<R>): ModelQuery<R> {

@@ -47,7 +47,7 @@ type Order =
 
 interface SelectParts {
 	table: string;
-	/** The language its tables are read in; null for what they hold themselves. */
+	/** The language its tables are read in; null for that of the statement it is in. */
 	language: LanguageSource | null;
 	distinct: boolean;
 	/** Empty selects every column. */
@@ -68,14 +68,10 @@ export class SelectBuilder extends Filtered implements StatementSource {
 		super();
 	}
 
-	/** With `language`, its tables, the joined ones too, are read in that one. */
-	static from(
-		table: string,
-		language: LanguageSource | null = null,
-	): SelectBuilder {
+	static from(table: string): SelectBuilder {
 		return new SelectBuilder({
 			table,
-			language,
+			language: null,
 			distinct: false,
 			columns: [],
 			joins: [],
@@ -86,6 +82,16 @@ export class SelectBuilder extends Filtered implements StatementSource {
 			limit: null,
 			offset: null,
 		});
+	}
+
+	/** @internal Its tables, the joined ones and those of its conditions too, are read in `language`. */
+	in(language: LanguageSource): this {
+		return this.with({ language });
+	}
+
+	/** @internal */
+	get language(): LanguageSource | null {
+		return this.parts.language;
 	}
 
 	/** Adds columns to select; none selected means every column. */
@@ -368,6 +374,10 @@ export class SelectBuilder extends Filtered implements StatementSource {
 	}
 
 	write(writer: SqlWriter): string {
+		return writer.in(this.parts.language, () => this.writeParts(writer));
+	}
+
+	private writeParts(writer: SqlWriter): string {
 		const { parts } = this;
 
 		// Each part binds as it is written, so they are written in the order they appear.
@@ -375,8 +385,8 @@ export class SelectBuilder extends Filtered implements StatementSource {
 			'SELECT',
 			parts.distinct ? 'DISTINCT' : '',
 			SelectBuilder.writeSelection(parts.columns, writer),
-			`FROM ${this.writeTable(parts.table, writer)}`,
-			...parts.joins.map(join => this.writeJoin(join, writer)),
+			`FROM ${writer.table(parts.table)}`,
+			...parts.joins.map(join => SelectBuilder.writeJoin(join, writer)),
 			SelectBuilder.clause('WHERE', parts.where.write(writer)),
 			parts.groupBy.length > 0
 				? `GROUP BY ${writer.identifiers(parts.groupBy)}`
@@ -455,16 +465,9 @@ export class SelectBuilder extends Filtered implements StatementSource {
 			.join(', ');
 	}
 
-	private writeTable(table: string, writer: SqlWriter): string {
-		const { language } = this.parts;
-		return language
-			? language.write(table, writer)
-			: writer.identifier(table);
-	}
-
-	private writeJoin(join: Join, writer: SqlWriter): string {
+	private static writeJoin(join: Join, writer: SqlWriter): string {
 		return (
-			`${join.type.toUpperCase()} JOIN ${this.writeTable(join.table, writer)} ` +
+			`${join.type.toUpperCase()} JOIN ${writer.table(join.table)} ` +
 			`ON ${writer.identifier(join.left)} ${join.operator} ${writer.identifier(join.right)}`
 		);
 	}

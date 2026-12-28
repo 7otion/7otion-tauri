@@ -3,11 +3,17 @@ import { OrmError } from '../errors';
 import type { Model } from '../model/model';
 import type { ModelClass, ModelRef } from '../model/types';
 import type { Source } from '../query/collection.svelte';
+import type { ModelQuery } from '../query/model-query';
 import type { Table } from '../schema/table';
 import { BelongsTo } from './belongs-to';
 import { KeyedRelation, type Related } from './keyed-relation';
 import { onDeleteOf, type OnDelete } from './on-delete';
-import type { AnyRelation, Deliver, EagerConstraint } from './relation';
+import type {
+	AnyRelation,
+	Deliver,
+	EagerConstraint,
+	VersionOf,
+} from './relation';
 
 export interface MorphToKeys {
 	/** Column on this model naming the target's type. */
@@ -29,6 +35,17 @@ export class MorphTo<R extends Model = Model> implements AnyRelation {
 		private readonly keys: MorphToKeys,
 	) {
 		this.onDelete = onDeleteOf(keys.onDelete, parentClass.name);
+	}
+
+	between(versionClass: ModelClass<any>, versionOf: VersionOf): MorphTo<R> {
+		const types = Object.keys(this.keys.types).map(type => [
+			type,
+			() => versionOf(this.target(type)),
+		]);
+		return new MorphTo(versionClass, {
+			...this.keys,
+			types: Object.fromEntries(types),
+		});
 	}
 
 	get typeColumn(): string {
@@ -79,6 +96,17 @@ export class MorphTo<R extends Model = Model> implements AnyRelation {
 
 		for (const [relation, same] of aimed)
 			await relation.eagerLoad(same, name, deliver, constraint, tx);
+	}
+
+	asked(
+		parents: readonly Model[],
+		name: string,
+		constraint?: EagerConstraint,
+	): ModelQuery<any>[] {
+		const aimed = new Set(parents.map(parent => this.relationOf(parent)));
+		return [...aimed].flatMap(
+			relation => relation?.asked(parents, name, constraint) ?? [],
+		);
 	}
 
 	sourceFor(

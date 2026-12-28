@@ -302,16 +302,16 @@ describe('finding rows by their translations', () => {
 		});
 
 		test('follows a write of Rust, of the row and of a text', async () => {
-			const { soup, broth, count, shown } = await follow();
+			const { soup, broth, list, count, missing, shown } = await follow();
 			await bed.told(
 				`UPDATE cookbook_recipes SET title = 'Stock' WHERE id = ${soup.id}`,
 			);
-			await until(() => count.current === 2);
+			await until(() => count.current === 2 && list.length === 2);
 			expect(shown()).toEqual([['Goulash', 'Stock'], ['Broth']]);
 			await bed.told(
 				TranslatedBed.insert(broth, 'title', 'fr', 'Bouillon'),
 			);
-			await until(() => shown()[1]!.length === 0);
+			await until(() => missing.length === 0);
 			expect(shown()).toEqual([['Goulash', 'Stock'], []]);
 		});
 

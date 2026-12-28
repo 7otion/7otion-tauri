@@ -250,6 +250,25 @@ export async function usage(): Promise<void> {
 		.toArray();
 	const progress: TranslationProgress = await languages.progress('fr');
 	const left: number = progress.missing + progress.outdated;
+	const frenchBooks: Collection<Book> = await Book.query()
+		.where('title', 'Dune')
+		.in('fr')
+		.with('author.books', { chapters: query => query.orderBy('heading') })
+		.whereHas('author', named => named.in('fr').where('name', 'Anne'))
+		.orderBy('title')
+		.get();
+	const frenchAuthor: string | undefined = frenchBooks.first?.author?.name;
+	const renamed: number = await Book.query()
+		.in(languages.main ?? 'fr')
+		.update({ title: 'Dune' });
+	const lastTitle: string | null = await Book.query().in('fr').max('title');
+	// @ts-expect-error a language is named by its code
+	Book.query().in(1);
+	// @ts-expect-error a query in a language still names the model's columns
+	Book.query().in('fr').where('nope', 1);
+	// @ts-expect-error a query reads in one language
+	Book.query().in('fr', 'ar');
+	void [frenchAuthor, renamed, lastTitle];
 	// @ts-expect-error a state is one of three words
 	Author.query().whereTranslation('fr', 'stale');
 	// @ts-expect-error a column is one of the model's

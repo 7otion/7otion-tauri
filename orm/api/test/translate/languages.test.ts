@@ -9,6 +9,7 @@ import { rejection } from '../../test-kit/rejection';
 import { reported } from '../../test-kit/unawaited';
 import { Watch } from '../../test-kit/watch.svelte';
 import { Step, Tip } from '../harness/cookbook';
+import { until } from '../harness/until';
 
 const STEPS = '_translation_texts_cookbook_steps$text';
 const TIPS = '_translation_texts_cookbook_tips$text';
@@ -218,8 +219,7 @@ describe('the languages of a file', () => {
 					"INSERT INTO _translation_languages (code) VALUES ('fr')",
 				],
 			});
-			for (let tries = 0; tries < 200 && codes.reruns === 0; tries++)
-				await Bun.sleep(5);
+			await until(() => codes.last.length === 2);
 			expect(codes.last).toEqual(['en', 'fr']);
 			codes.stop();
 		},

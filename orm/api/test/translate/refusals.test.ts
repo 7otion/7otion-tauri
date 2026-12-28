@@ -8,6 +8,7 @@ import { rejection } from '../../test-kit/rejection';
 import { Author, Chapter, Recipe, Tip } from '../harness/cookbook';
 import { refusal, refused } from '../harness/refusal';
 import { TranslatedBed } from '../harness/translated';
+import { until } from '../harness/until';
 
 describe('what a version of a row refuses', () => {
 	const bed = TranslatedBed.use();
@@ -84,6 +85,15 @@ describe('what a version of a row refuses', () => {
 		expect(french.isDirty).toBe(true);
 	});
 
+	test('to be given the members of a relation, which the row has', async () => {
+		const { french } = await bed.soup();
+		bed.crate.calls.length = 0;
+		expect(await refused(french.sync('steps', []))).toContain(
+			'Sync it on the row it is a version of',
+		);
+		expect(bed.crate.calls).toEqual([]);
+	});
+
 	test('a save once its row was deleted, and takes one when it is back', async () => {
 		const { database, soup, french } = await bed.soup();
 		await soup.delete();
@@ -97,6 +107,7 @@ describe('what a version of a row refuses', () => {
 	test('a save once its row was deleted past the page', async () => {
 		const { soup, french } = await bed.soup();
 		await bed.told(`DELETE FROM cookbook_recipes WHERE id = ${soup.id}`);
+		await until(() => !french.exists);
 		french.$stands(true);
 		const saving = french.update({ title: 'Soupe' });
 		expect((await rejection(saving)).message).toContain(

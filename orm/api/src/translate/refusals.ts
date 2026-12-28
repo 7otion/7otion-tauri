@@ -11,15 +11,16 @@ import type { LanguageSource } from './language-source';
 export function refuseVersions(
 	modelClass: ModelClass<any>,
 	kind: WriteKind,
-	models: readonly Model[],
+	models: readonly Model[] = [],
 ): void {
-	const version = models
-		.map(model => model.constructor as ModelClass)
-		.find(
-			own =>
-				own.$language !== null &&
-				!(kind === 'updated' && own === modelClass),
-		);
+	const version = [
+		modelClass,
+		...models.map(model => model.constructor as ModelClass),
+	].find(
+		own =>
+			own.$language !== null &&
+			!(kind === 'updated' && own === modelClass),
+	);
 	if (version) throw new OrmError(refusalOf(version, kind));
 }
 
@@ -35,15 +36,15 @@ export function refuseMember(
 	);
 }
 
-/** Refuses the relations of a version, which are the row's. */
-export function refuseRelation(
+/** Refuses to give a relation of a version its members, which the row has. */
+export function refuseSync(
 	{ name, $language }: ModelClass<any>,
 	relation: string,
 ): void {
 	if (!$language) return;
 	throw new OrmError(
-		`[orm] ${name} shows the columns of a row in the language '${$language.code}', and none of ` +
-			`its relations. Read '${relation}' from the row it is a version of.`,
+		`[orm] ${name} is a row in the language '${$language.code}' and no row of its own, so it gives ` +
+			`'${relation}' no members. Sync it on the row it is a version of.`,
 	);
 }
 

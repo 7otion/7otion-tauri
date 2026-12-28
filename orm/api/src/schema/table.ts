@@ -92,6 +92,11 @@ export class Table {
 		return held;
 	}
 
+	/** @internal The columns read with `column`, without which a model could not tell all of it. */
+	readWith(_column: string): readonly string[] {
+		return [];
+	}
+
 	/** @internal Those of `values` whose columns are the model's own. */
 	own<T>(values: Readonly<Record<string, T>>): Readonly<Record<string, T>> {
 		return values;

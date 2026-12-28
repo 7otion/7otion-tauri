@@ -42,6 +42,24 @@ impl Migration for CreateCookbook {
             table.text("text").translated();
             table.recorded();
         });
+        schema.create("cookbook_tags", |table| {
+            table.id();
+            table.text("label").translated();
+            table.recorded();
+        });
+        schema.create("cookbook_taggings", |table| {
+            table.id();
+            table.integer("recipe_id").references("cookbook_recipes");
+            table.integer("tag_id").references("cookbook_tags");
+            table.recorded();
+        });
+        schema.create("cookbook_notes", |table| {
+            table.id();
+            table.text("target_kind");
+            table.integer("target_id");
+            table.text("body").translated();
+            table.recorded();
+        });
         schema.create("cookbook_tips", |table| {
             table.id();
             table.text("text").translated();

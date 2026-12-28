@@ -129,9 +129,11 @@ describe('how far a file is translated', () => {
 				'count(*) FILTER (WHERE `state` = ?) AS `outdated` FROM (' +
 				[
 					states('cookbook_chapters', 'title'),
+					states('cookbook_notes', 'body'),
 					states('cookbook_recipes', 'about'),
 					states('cookbook_recipes', 'title'),
 					states('cookbook_steps', 'text'),
+					states('cookbook_tags', 'label'),
 					states('cookbook_tips', 'level'),
 					states('cookbook_tips', 'text'),
 				].join(' UNION ALL ') +

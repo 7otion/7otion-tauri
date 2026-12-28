@@ -18,6 +18,8 @@ export class VersionTable extends Table {
 	private readonly held = new Map<string, string>();
 	/** By the column a text to show is held in, the one it shows. */
 	private readonly shows = new Map<string, string>();
+	/** By a translated column, those of the view that tell of its translation. */
+	private readonly told = new Map<string, readonly string[]>();
 	/** What is no column of the model's own. */
 	private readonly added: ReadonlySet<string>;
 
@@ -48,11 +50,12 @@ export class VersionTable extends Table {
 			owner,
 		);
 		this.added = new Set(Object.keys(beside));
-		for (const [column, { text, shown }] of Object.entries(
+		for (const [column, { text, shown, from, state }] of Object.entries(
 			translated?.columns ?? {},
 		)) {
 			this.held.set(column, shown).set(text, column);
 			this.shows.set(shown, column);
+			this.told.set(column, [text, from, state]);
 		}
 	}
 
@@ -109,6 +112,10 @@ export class VersionTable extends Table {
 
 	override shownIn(held: string): string {
 		return this.shows.get(held) ?? held;
+	}
+
+	override readWith(column: string): readonly string[] {
+		return this.told.get(column) ?? [];
 	}
 
 	override own<T>(values: Readonly<Record<string, T>>): Record<string, T> {

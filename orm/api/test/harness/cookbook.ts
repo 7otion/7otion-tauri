@@ -56,6 +56,9 @@ export class Recipe extends Model<typeof Recipe.schema> {
 	declare chapter: Chapter | null;
 	declare author: Author | null;
 	declare steps: Collection<Step>;
+	declare opening: Step | null;
+	declare tags: Collection<Tag>;
+	declare notes: Collection<Note>;
 
 	static readonly relations = {
 		chapter: this.belongsTo(() => Chapter, {
@@ -67,6 +70,17 @@ export class Recipe extends Model<typeof Recipe.schema> {
 			onDelete: 'nullify',
 		}),
 		steps: this.hasMany(() => Step, { foreignKey: 'recipe_id' }),
+		opening: this.hasOne(() => Step, { foreignKey: 'recipe_id' }),
+		tags: this.belongsToMany(() => Tag, {
+			pivot: () => Tagging,
+			foreignPivotKey: 'recipe_id',
+			relatedPivotKey: 'tag_id',
+		}),
+		notes: this.morphMany(() => Note, {
+			foreignKey: 'target_id',
+			typeColumn: 'target_kind',
+			typeValue: 'recipe',
+		}),
 	};
 }
 
@@ -85,6 +99,71 @@ export class Step extends Model<typeof Step.schema> {
 	static readonly relations = {
 		recipe: this.belongsTo(() => Recipe, {
 			foreignKey: 'recipe_id',
+			onDelete: 'cascade',
+		}),
+	};
+}
+
+export class Tag extends Model<typeof Tag.schema> {
+	static readonly schema = this.define({
+		table: 'cookbook_tags',
+		columns: {
+			id: Column.integer().primary().generated(),
+			label: Column.text(),
+		},
+	});
+
+	declare recipes: Collection<Recipe>;
+
+	static readonly relations = {
+		recipes: this.belongsToMany(() => Recipe, {
+			pivot: () => Tagging,
+			foreignPivotKey: 'tag_id',
+			relatedPivotKey: 'recipe_id',
+		}),
+	};
+}
+
+export class Tagging extends Model<typeof Tagging.schema> {
+	static readonly schema = this.define({
+		table: 'cookbook_taggings',
+		columns: {
+			id: Column.integer().primary().generated(),
+			recipe_id: Column.integer(),
+			tag_id: Column.integer(),
+		},
+	});
+
+	static readonly relations = {
+		recipe: this.belongsTo(() => Recipe, {
+			foreignKey: 'recipe_id',
+			onDelete: 'cascade',
+		}),
+		tag: this.belongsTo(() => Tag, {
+			foreignKey: 'tag_id',
+			onDelete: 'cascade',
+		}),
+	};
+}
+
+export class Note extends Model<typeof Note.schema> {
+	static readonly schema = this.define({
+		table: 'cookbook_notes',
+		columns: {
+			id: Column.integer().primary().generated(),
+			target_kind: Column.text(),
+			target_id: Column.integer(),
+			body: Column.text(),
+		},
+	});
+
+	declare target: Recipe | Step | null;
+
+	static readonly relations = {
+		target: this.morphTo<Recipe | Step>({
+			typeColumn: 'target_kind',
+			keyColumn: 'target_id',
+			types: { recipe: () => Recipe, step: () => Step },
 			onDelete: 'cascade',
 		}),
 	};

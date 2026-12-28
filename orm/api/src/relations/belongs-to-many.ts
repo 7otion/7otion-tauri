@@ -3,8 +3,6 @@ import type { Transaction } from '../database/transaction';
 import { OrmError } from '../errors';
 import type { Model } from '../model/model';
 import type { ModelClass, ModelRef } from '../model/types';
-import type { Decider } from '../query/collection.svelte';
-import { ModelQuery } from '../query/model-query';
 import { Chunks } from '../sql/chunks';
 import { SelectBuilder } from '../sql/select';
 import { KeyIndex } from './key-index';
@@ -35,6 +33,13 @@ export class BelongsToMany<R extends Model, RC = unknown> extends KeyedRelation<
 		private readonly keys: BelongsToManyKeys,
 	) {
 		super(parentClass, related);
+	}
+
+	protected redeclared(
+		parentClass: ModelRef<any>,
+		related: Related<ModelRef<R>>,
+	): BelongsToMany<R, RC> {
+		return new BelongsToMany(parentClass, related, this.keys);
 	}
 
 	ownerColumns(): readonly string[] {
@@ -73,15 +78,11 @@ export class BelongsToMany<R extends Model, RC = unknown> extends KeyedRelation<
 		const related = this.relatedClass();
 		const pivot = this.pivotTable;
 		const pivotClass = this.pivotClass();
-		const shaped = this.shaped(name, constraint).builder;
-		const filter = shaped.filterColumns();
-		const others: Decider[] = [
-			{
-				modelClass: related,
-				columns: filter === null ? null : [this.relatedKey, ...filter],
-			},
-			...(shaped.conditions.others() as Decider[]),
-		];
+		const shaped = this.shaped(name, constraint);
+		const filter = shaped.builder.filterColumns();
+		const others = shaped.languages.readWithin(
+			filter === null ? null : [this.relatedKey, ...filter],
+		);
 		if (pivotClass) {
 			others.push({
 				modelClass: pivotClass,
@@ -90,7 +91,7 @@ export class BelongsToMany<R extends Model, RC = unknown> extends KeyedRelation<
 		}
 
 		const linked = KeyedRelation.correlated(
-			shaped,
+			shaped.builder,
 			related.table.name,
 			[this.relatedKey],
 			pivot,
@@ -283,12 +284,11 @@ export class BelongsToMany<R extends Model, RC = unknown> extends KeyedRelation<
 			),
 		]);
 
-		return ModelQuery.forLoad(
-			related,
+		return this.loading(name, constraint).getForKeys(
 			[this.relatedKey],
-			constraint,
-			name,
-		).getForKeys([this.relatedKey], keys, tx);
+			keys,
+			tx,
+		);
 	}
 
 	private get parentKey(): string {

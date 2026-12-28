@@ -81,16 +81,16 @@ describe('the state of a translation', () => {
 	});
 
 	test('follows a base text Rust writes', async () => {
-		const { soup, french } = await bed.soup('Soupe');
+		const { soup } = await bed.soup('Soupe');
 		const shown = shownOf(soup, 'title');
 		await bed.told(
 			`UPDATE cookbook_recipes SET title = 'Broth' WHERE id = ${soup.id}`,
 		);
-		await until(() => french.state('title') === 'outdated');
+		await until(() => shown().at(-1) === 'outdated from Soup');
 		await bed.told(
 			`UPDATE cookbook_recipes SET title = 'Soup' WHERE id = ${soup.id}`,
 		);
-		await until(() => french.state('title') === 'current');
+		await until(() => shown().at(-1) === 'current from Soup');
 		expect(shown()).toEqual([
 			'current from Soup',
 			'outdated from Soup',

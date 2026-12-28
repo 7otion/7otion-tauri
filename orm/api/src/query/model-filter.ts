@@ -405,16 +405,11 @@ export abstract class ModelFilter<M extends Model, R = any> {
 		}
 		const deciding = builder.decidingColumns();
 		const selected = builder.selectedColumns();
-		const others = [
-			{
-				modelClass: subquery.model,
-				columns:
-					deciding === null || selected === null
-						? null
-						: [...deciding, ...selected],
-			},
-			...builder.others(),
-		];
+		const others = subquery.languages.readWithin(
+			deciding === null || selected === null
+				? null
+				: [...deciding, ...selected],
+		);
 		if (negated)
 			return connector === 'and'
 				? this.conditions.whereNotInQuery(column, builder, others)
@@ -500,7 +495,7 @@ export abstract class ModelFilter<M extends Model, R = any> {
 					'Compare with null to match a missing value.',
 			);
 		}
-		return this.table.column(this.table.shownAs(name)).encode(value);
+		return this.table.column(name).encode(value);
 	}
 }
 

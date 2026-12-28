@@ -2,11 +2,13 @@ import { afterEach, describe, expect, test } from 'bun:test';
 
 import type { Database } from '../../src/database/database';
 import { AfterCommitError } from '../../src/errors';
+import { Model } from '../../src/model/model';
+import { VersionClasses } from '../../src/translate/version-classes';
 import { rejection } from '../../test-kit/rejection';
 import { reported } from '../../test-kit/unawaited';
 import { Watch } from '../../test-kit/watch.svelte';
 import { Author, Chapter, Recipe, Tip } from '../harness/cookbook';
-import { collected } from '../harness/collected';
+import { COLLECTING_MS, collected } from '../harness/collected';
 import { LateAnswers } from '../harness/late-answers';
 import { TranslatedBed } from '../harness/translated';
 import { until } from '../harness/until';
@@ -306,7 +308,7 @@ describe('a version of a row', () => {
 			await soup.loadLanguages('ar');
 			bed.crate.calls.length = 0;
 			await bed.told(TranslatedBed.insert(soup, 'title', 'fr', 'Soupe'));
-			await until(() => french.title === 'Soupe');
+			await until(() => shown.last[0] === 'Soupe');
 			expect(french.$attributes.get('title$state')).toBe('current');
 			// The Arabic shows what it did.
 			expect(reads()).toBe(1);
@@ -326,16 +328,17 @@ describe('a version of a row', () => {
 		});
 
 		test('of the row, its translations with it', async () => {
-			const { soup, french, shown } = await open('Soupe');
+			const { soup, shown } = await open('Soupe');
+			const minutes = watch(() => soup.in('fr').minutes);
 			await bed.told(
 				`UPDATE cookbook_recipes SET title = 'Broth', minutes = 7 WHERE id = ${soup.id}`,
 			);
-			await until(() => french.minutes === 7);
+			await until(() => minutes.last === 7);
 			expect(titlesOf(shown)).toEqual(['Soupe']);
 			await bed.told(
 				`DELETE FROM cookbook_recipes WHERE id = ${soup.id}`,
 			);
-			await until(() => !french.exists);
+			await until(() => !shown.last[1]);
 			expect(shown.last).toEqual(['Soupe', false]);
 		});
 	});
@@ -356,29 +359,44 @@ describe('a version of a row', () => {
 			expect(reads()).toBe(1);
 		});
 
-		test('one nobody holds any more asks for none', async () => {
-			await bed.open();
-			await (async () => {
+		test(
+			'one nobody holds any more asks for none',
+			async () => {
+				await bed.open();
+				const gone = await (async () => {
+					const [soup] = (await bed.recipes('Soup')) as [Recipe];
+					await soup.loadLanguages('fr');
+					await soup.update({ title: 'Broth' });
+					return [new WeakRef(soup), new WeakRef(soup.in('fr'))];
+				})();
+				expect(reads()).toBe(2);
+				await collected(gone);
+				bed.crate.calls.length = 0;
+				const soup = await Recipe.query().firstOrFail();
+				await soup.update({ title: 'Stock' });
+				expect(reads()).toBe(0);
+			},
+			COLLECTING_MS,
+		);
+
+		test(
+			'a version lives as long as its row is held',
+			async () => {
+				await bed.open();
 				const [soup] = (await bed.recipes('Soup')) as [Recipe];
 				await soup.loadLanguages('fr');
+				// Another row's French, held by nobody, goes in the same collections.
+				const gone = await (async () => {
+					const [stew] = (await bed.recipes('Stew')) as [Recipe];
+					await stew.loadLanguages('fr');
+					return [new WeakRef(stew.in('fr'))];
+				})();
+				await collected(gone);
 				await soup.update({ title: 'Broth' });
-			})();
-			expect(reads()).toBe(2);
-			await collected();
-			bed.crate.calls.length = 0;
-			const soup = await Recipe.query().firstOrFail();
-			await soup.update({ title: 'Stock' });
-			expect(reads()).toBe(0);
-		});
-
-		test('a version lives as long as its row is held', async () => {
-			await bed.open();
-			const [soup] = (await bed.recipes('Soup')) as [Recipe];
-			await soup.loadLanguages('fr');
-			await collected();
-			await soup.update({ title: 'Broth' });
-			expect(soup.in('fr').title).toBe('Broth');
-		});
+				expect(soup.in('fr').title).toBe('Broth');
+			},
+			COLLECTING_MS,
+		);
 	});
 
 	describe('read while the row changes', () => {
@@ -412,8 +430,10 @@ describe('a version of a row', () => {
 			const answer = late.keep('SELECT * FROM (SELECT');
 			const loading = soup.loadLanguages('fr');
 			await answer.given;
+			const classes = VersionClasses.of(Model.database);
+			const before = classes.changesOf('cookbook_recipes');
 			await bed.told(TranslatedBed.insert(soup, 'title', 'fr', 'Soupe'));
-			await Bun.sleep(40);
+			await until(() => classes.changesOf('cookbook_recipes') > before);
 			answer.release();
 			await loading;
 			expect(soup.in('fr').title).toBe('Soupe');
@@ -442,7 +462,7 @@ describe('a version of a row', () => {
 			const reading = Recipe.query().withLanguages('fr').get();
 			await answer.given;
 			const saving = soup.update({ title: 'Broth' });
-			await Bun.sleep(20);
+			await until(() => soup.title === 'Broth');
 			answer.release();
 			const [list] = await Promise.all([reading, saving]);
 			expect(list.map(row => row.in('fr').title)).toEqual(['Broth']);

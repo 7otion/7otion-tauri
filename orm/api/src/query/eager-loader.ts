@@ -25,6 +25,8 @@ export class EagerLoader {
 		private readonly paths: EagerPaths,
 		private readonly tx?: Transaction,
 		private readonly held: HeldRelations = 'anew',
+		/** For rows read again, whose constraints were found to name languages of the file. */
+		private readonly isFollowed = false,
 	) {}
 
 	/** Takes the tokens of every path's first segment now, ahead of the load itself. */
@@ -71,6 +73,8 @@ export class EagerLoader {
 			// Parents read before `Model.connect()` switched files would be given rows of the file now open.
 			for (const parent of parents) parent.$assertCurrent();
 			EagerLoader.assertKeysRead(parents, owner, relation, here);
+			for (const query of this.asking(parents, relation, here))
+				await query.languages.ask(this.tx);
 
 			for (const [asked, same] of this.byConstraint(
 				parents,
@@ -117,6 +121,19 @@ export class EagerLoader {
 			rest.join('.'),
 			`${here}.`,
 		);
+	}
+
+	/** The queries that load the relation with a constraint naming a language, which the file is yet to be asked for. */
+	private asking(
+		parents: readonly Model[],
+		relation: AnyRelation,
+		here: string,
+	): ModelQuery<any>[] {
+		const constraint = this.paths.get(here);
+		if (!constraint || this.held !== 'anew' || this.isFollowed) return [];
+		return relation
+			.asked(parents, here, constraint)
+			.filter(query => query.languages.areUnasked);
 	}
 
 	private byConstraint(

@@ -42,7 +42,7 @@ import {
 	type TranslationState,
 } from '../translate/layout';
 import { LoadedVersions } from '../translate/loaded-versions';
-import { refuseRelation, requireVersion } from '../translate/refusals';
+import { requireVersion } from '../translate/refusals';
 import { VersionLoader } from '../translate/version-loader';
 import { ModelDelete } from '../write/model-delete';
 import { ModelInsert, type InsertOrIgnoreOptions } from '../write/model-insert';
@@ -254,7 +254,7 @@ abstract class BaseModel {
 	): ModelQuery<M, R> {
 		return new ModelQuery<M, R>(
 			this,
-			SelectBuilder.from(this.table.name, this.$language),
+			SelectBuilder.from(this.table.name),
 			new Map(),
 			this.$generation,
 		);
@@ -972,7 +972,6 @@ abstract class BaseModel {
 	): Promise<this[HeadOf<P> & keyof this]> {
 		try {
 			this.$assertCurrent();
-			refuseRelation(this.constructor as unknown as ModelClass, path);
 		} catch (error) {
 			return Promise.reject(error);
 		}

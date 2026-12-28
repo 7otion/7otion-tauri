@@ -73,13 +73,23 @@ export function decides(deciders: readonly Decider[], entry: Entry): boolean {
 		if (entry.kind !== 'updated') return !updatesOnly;
 		return (
 			columns === null ||
-			Object.keys(entry.changes).some(
-				column =>
-					columns.includes(column) ||
-					columns.includes(`${modelClass.table.name}.${column}`),
+			Object.keys(entry.changes).some(held =>
+				isAmong(columns, held, modelClass.table),
 			)
 		);
 	});
+}
+
+/** Whether what a model of `table` holds in `held` is shown in one of `columns`, each bare or with the table's name. */
+export function isAmong(
+	columns: readonly string[],
+	held: string,
+	table: Table,
+): boolean {
+	const column = table.shownIn(held);
+	return (
+		columns.includes(column) || columns.includes(`${table.name}.${column}`)
+	);
 }
 
 /**

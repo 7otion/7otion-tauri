@@ -6,6 +6,7 @@ import { FILE, TestBed } from '../../test-kit/database';
 import { rejection } from '../../test-kit/rejection';
 import { LateAnswers } from '../harness/late-answers';
 import { Line, Place, Scene, Tag } from '../harness/story.svelte';
+import { until } from '../harness/until';
 
 /** Rows written by Rust, or by going through the history, beside the page's own reads and writes of them. */
 describe('rows written elsewhere beside the page’s own work', () => {
@@ -27,7 +28,7 @@ describe('rows written elsewhere beside the page’s own work', () => {
 			statements,
 		});
 
-	/** Until the page has shown what it was told of. */
+	/** Time for the page to hear what it was told of and act on it: for what must change nothing, there is nothing to wait for. */
 	const told = () => Bun.sleep(40);
 
 	test('a read made before an undo does not put back what it took back', async () => {
@@ -53,7 +54,7 @@ describe('rows written elsewhere beside the page’s own work', () => {
 		const first = Place.query().first();
 		await beforeRust.given;
 		await rust("UPDATE story_places SET name = 'Rust'");
-		await told();
+		await until(() => place.name === 'Rust');
 		beforeRust.release();
 		await first;
 		expect(place.name).toBe('Rust');
@@ -141,7 +142,7 @@ describe('rows written elsewhere beside the page’s own work', () => {
 
 		select.release();
 		await saving;
-		await told();
+		await until(() => place.name === 'R');
 
 		expect(list.map(({ id, name }) => [id, name])).toEqual([[50, 'R']]);
 		expect(list.first).toBe(place);
@@ -163,6 +164,7 @@ describe('rows written elsewhere beside the page’s own work', () => {
 			}),
 		);
 
+		await until(() => place.name === 'R');
 		expect(place.name).toBe('R');
 	});
 

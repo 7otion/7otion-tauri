@@ -7,6 +7,7 @@ import { FILE, TestBed } from '../../test-kit/database';
 import { rejection } from '../../test-kit/rejection';
 import { Watch } from '../../test-kit/watch.svelte';
 import { Author, Chapter, Recipe, Step, Tip } from '../harness/cookbook';
+import { until } from '../harness/until';
 
 const SET = { migrations: 'cookbook' };
 
@@ -37,8 +38,11 @@ describe('opening a file that translates', () => {
 			recorded: [
 				'cookbook_authors',
 				'cookbook_chapters',
+				'cookbook_notes',
 				'cookbook_recipes',
 				'cookbook_steps',
+				'cookbook_taggings',
+				'cookbook_tags',
 			],
 			position: {
 				order: expect.any(Number),
@@ -65,6 +69,10 @@ describe('opening a file that translates', () => {
 						versions: '_translation_versions_cookbook_chapters',
 						columns: { title: texts('cookbook_chapters', 'title') },
 					},
+					cookbook_notes: {
+						versions: '_translation_versions_cookbook_notes',
+						columns: { body: texts('cookbook_notes', 'body') },
+					},
 					cookbook_recipes: {
 						versions: '_translation_versions_cookbook_recipes',
 						columns: {
@@ -75,6 +83,10 @@ describe('opening a file that translates', () => {
 					cookbook_steps: {
 						versions: '_translation_versions_cookbook_steps',
 						columns: { text: texts('cookbook_steps', 'text') },
+					},
+					cookbook_tags: {
+						versions: '_translation_versions_cookbook_tags',
+						columns: { label: texts('cookbook_tags', 'label') },
 					},
 					cookbook_tips: {
 						versions: '_translation_versions_cookbook_tips',
@@ -122,8 +134,7 @@ describe('opening a file that translates', () => {
 		expect(without.languages.all).toEqual([]);
 
 		await bed.database({ ...SET, mainLanguage: 'en' }).$ready();
-		for (let tries = 0; tries < 200 && shown.last === null; tries++)
-			await Bun.sleep(5);
+		await until(() => shown.last !== null);
 		expect(shown.last).toBe('en');
 		shown.stop();
 	});

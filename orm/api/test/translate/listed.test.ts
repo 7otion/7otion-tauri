@@ -102,7 +102,7 @@ describe('versions in what follows the database', () => {
 			expect([list.length, count.current, all.length]).toEqual([0, 0, 1]);
 
 			await bed.told(TranslatedBed.insert(soup, 'title', 'fr', 'Soupe'));
-			await until(() => count.current === 1);
+			await until(() => count.current === 1 && list.length === 1);
 			expect(list.rows).toEqual([french]);
 			expect(count.current).toBe(1);
 

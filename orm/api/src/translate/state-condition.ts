@@ -19,6 +19,7 @@ import { VersionClasses } from './version-classes';
 export class StateCondition implements Subquery, Decider {
 	/** A version comes and goes with its row, which the query follows itself. */
 	readonly updatesOnly = true;
+	readonly asksLanguage = true;
 	private versions: ModelClass<any> | null = null;
 
 	constructor(

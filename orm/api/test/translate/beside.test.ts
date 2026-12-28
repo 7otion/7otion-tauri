@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 
 import type { ModelClass } from '../../src/model/types';
+import { LiveRegistry } from '../../src/query/live';
 import { rejection } from '../../test-kit/rejection';
 import { reported } from '../../test-kit/unawaited';
 import { Watch } from '../../test-kit/watch.svelte';
@@ -167,7 +168,8 @@ describe('a version saved beside other writes', () => {
 				throw new Error('stop');
 			}),
 		);
-		await Bun.sleep(20);
+		// After the turn that shows what Rust wrote, which waits for that read.
+		await LiveRegistry.of(database).turn(async () => {});
 		resolve();
 		await rolledBack;
 		await until(() => french.title === 'Soupe');

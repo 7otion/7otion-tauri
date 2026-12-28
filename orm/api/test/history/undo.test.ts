@@ -21,6 +21,7 @@ import {
 	Shot,
 	Tag,
 } from '../harness/story.svelte';
+import { until } from '../harness/until';
 
 describe('undo through the models', () => {
 	const bed = TestBed.use();
@@ -375,12 +376,6 @@ describe('undo through the models', () => {
 			outline.lines.settled(),
 		]);
 		const pictures = new Watch(() => outline.pictures.rows.length);
-		const until = async (isSo: () => boolean) => {
-			for (let tries = 0; tries < 200 && !isSo(); tries++)
-				await Bun.sleep(5);
-			expect(isSo()).toBe(true);
-		};
-
 		await bed.crate.invoke('write_from_rust', {
 			path: bed.crate.file('app.sqlite'),
 			statements: [
@@ -392,6 +387,7 @@ describe('undo through the models', () => {
 
 		// As markup shows it: every list of one commit at once, which a read in between may not.
 		await until(() => pictures.last === 2);
+		expect(pictures.last).toBe(2);
 		pictures.stop();
 		expect(outline.scenes.collection.pluck('title')).toEqual([
 			'Two',
@@ -435,8 +431,7 @@ describe('undo through the models', () => {
 			});
 			const lines = await Line.query().liveCount();
 			expect(lines.current).toBe(3);
-			for (let tries = 0; tries < 200 && held.length === 0; tries++)
-				await Bun.sleep(5);
+			await until(() => held.length > 0);
 			expect(held).toHaveLength(1);
 			held[0]!();
 			await Bun.sleep(50);

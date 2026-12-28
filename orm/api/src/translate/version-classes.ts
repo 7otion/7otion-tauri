@@ -2,6 +2,7 @@ import type { Database } from '../database/database';
 import { OrmError } from '../errors';
 import type { Model } from '../model/model';
 import type { ModelClass } from '../model/types';
+import type { AnyRelation, VersionOf } from '../relations/relation';
 import { LanguageSource } from './language-source';
 import { VersionTable } from './version-table';
 
@@ -82,6 +83,7 @@ export class VersionClasses {
 	): ModelClass<M> {
 		const layout = this.database.languages.$requireLayout();
 		const name = `${modelClass.name} (${language})`;
+		const source = new LanguageSource(this.database, language, true);
 		const versionClass = class extends (modelClass as unknown as ModelClass) {};
 		Object.defineProperties(versionClass, {
 			name: { value: name },
@@ -92,9 +94,31 @@ export class VersionClasses {
 					layout,
 				),
 			},
-			$language: { value: new LanguageSource(language, layout) },
+			$language: { value: source },
+			query: { value: () => modelClass.query().readIn(source) },
+			relations: {
+				value: VersionClasses.relationsOf(
+					modelClass,
+					versionClass,
+					related => this.classFor(related, language),
+				),
+			},
 		});
 		return versionClass as unknown as ModelClass<M>;
+	}
+
+	/** The relations of `modelClass`, between the versions of its models. */
+	private static relationsOf(
+		modelClass: ModelClass<any>,
+		versionClass: ModelClass<any>,
+		versionOf: VersionOf,
+	): Record<string, AnyRelation> {
+		return Object.fromEntries(
+			Object.entries(modelClass.relations).map(([name, relation]) => [
+				name,
+				relation.between(versionClass, versionOf),
+			]),
+		);
 	}
 
 	private static assertNoVersion({ name, $language }: ModelClass<any>): void {

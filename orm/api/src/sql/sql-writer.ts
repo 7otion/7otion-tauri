@@ -1,11 +1,14 @@
 import { Statement, type Value } from '../database/statement';
 import { QueryError } from '../errors';
+import type { LanguageSource } from '../translate/language-source';
 
 export class SqlWriter {
 	/** Past this many values a list binds as one JSON array, so no list meets SQLite's limit on params. */
 	static readonly LONG_LIST = 1000;
 
 	private readonly params: Value[] = [];
+	/** The language tables are read in; null for what they hold themselves. */
+	private language: LanguageSource | null = null;
 
 	bind(value: Value): string {
 		if (value === undefined) {
@@ -68,6 +71,22 @@ export class SqlWriter {
 				return SqlWriter.quote(segment);
 			})
 			.join('.');
+	}
+
+	/** What `write` gives, its tables read in `language`; null leaves them in that of what is around it. */
+	in(language: LanguageSource | null, write: () => string): string {
+		const around = this.language;
+		this.language = language ?? around;
+		try {
+			return write();
+		} finally {
+			this.language = around;
+		}
+	}
+
+	/** What a FROM or a JOIN reads the table `name` from. */
+	table(name: string): string {
+		return this.language?.write(name, this) ?? this.identifier(name);
 	}
 
 	identifiers(names: readonly string[]): string {

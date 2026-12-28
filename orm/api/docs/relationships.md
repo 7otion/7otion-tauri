@@ -84,6 +84,9 @@ the query it builds. A `limit()` in it counts the rows of all the parents
 together, not of each; after a write, the parent concerned is read again alone. For
 "the latest three of each", query each parent.
 
+A query [read in a language](translations.md#showing-or-exporting-in-one-language) loads its
+relations in that one: `Step.query().in('fr').with('recipe.chapter')`.
+
 ## Lazy loading
 
 ```ts

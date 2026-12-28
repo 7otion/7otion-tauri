@@ -560,21 +560,23 @@ describe('Transaction', () => {
 	test('closing the database rolls back a transaction left open', async () => {
 		const db = await bed.databaseWith(SCHEMA);
 		const other = bed.database();
-		let release!: () => void;
+		const written = Promise.withResolvers<void>();
+		const over = Promise.withResolvers<void>();
 
 		const open = rejection(
 			db.transaction(async tx => {
 				await db.run(insert('a'), tx);
-				await new Promise<void>(resolve => (release = resolve));
+				written.resolve();
+				await over.promise;
 			}),
 		);
-		await new Promise(resolve => setTimeout(resolve, 10));
+		await written.promise;
 		await db.close();
 
 		await other.run(insert('free'));
 		expect(await bodies(other)).toEqual(['free']);
 
-		release();
+		over.resolve();
 		await open;
 		expect(bed.crate.direct(FILE).inTransaction).toBe(false);
 	});

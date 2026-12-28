@@ -12,7 +12,7 @@ import type {
 	Patch,
 } from '../model/types';
 import { HasMany, MorphMany } from '../relations/has';
-import { refuseMember, refuseRelation } from '../translate/refusals';
+import { refuseMember, refuseSync } from '../translate/refusals';
 import { FreshModels } from './fresh-models';
 import { ModelDelete } from './model-delete';
 import { ModelInsert } from './model-insert';
@@ -66,7 +66,7 @@ export class RelationWriter<R extends Model> {
 		private readonly name: string,
 	) {
 		const parentClass = parent.constructor as ModelClass;
-		refuseRelation(parentClass, name);
+		refuseSync(parentClass, name);
 		const relation = parentClass.$relation(name);
 		if (!(relation instanceof HasMany)) {
 			throw new OrmError(

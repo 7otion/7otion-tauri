@@ -16,6 +16,7 @@ import type {
 	Deliver,
 	EagerConstraint,
 	Existence,
+	VersionOf,
 } from './relation';
 
 export type KeyColumns = string | readonly string[];
@@ -45,6 +46,21 @@ export abstract class KeyedRelation<
 	) {}
 
 	protected abstract get matching(): Matching;
+
+	/** The same relation, declared by `parentClass` to `related`. */
+	protected abstract redeclared(
+		parentClass: ModelRef<any>,
+		related: Related<ModelRef<R>>,
+	): KeyedRelation<R, RC>;
+
+	between(
+		versionClass: ModelClass<any>,
+		versionOf: VersionOf,
+	): KeyedRelation<R, RC> {
+		return this.redeclared(versionClass, () =>
+			versionOf(this.relatedClass()),
+		);
+	}
 
 	abstract ownerColumns(): readonly string[];
 
@@ -98,6 +114,29 @@ export abstract class KeyedRelation<
 		);
 	}
 
+	asked(
+		_parents: readonly Model[],
+		name: string,
+		constraint?: EagerConstraint,
+	): ModelQuery<any>[] {
+		return [this.shaped(name, constraint)];
+	}
+
+	/** The query that reads the related rows; refuses one in another language than the row it is on. */
+	protected loading(
+		name: string,
+		constraint: EagerConstraint | undefined,
+	): ModelQuery<R> {
+		const query = this.shaped(name, constraint);
+		const { rowClass } = query.languages;
+		if (rowClass === this.relatedClass()) return query;
+		throw new OrmError(
+			`[orm] The constraint on '${name}' reads ${rowClass.name} rows, and a relation of ` +
+				`${this.parentClass.name} holds rows in the language of its own. Leave in() out of the ` +
+				'constraint, and name the language on the query the relation is loaded with.',
+		);
+	}
+
 	classes(): readonly ModelClass<any>[] {
 		return [this.relatedClass()];
 	}
@@ -106,7 +145,7 @@ export abstract class KeyedRelation<
 		name: string,
 		constraint: EagerConstraint | undefined,
 	): readonly Decider[] {
-		return this.shaped(name, constraint).builder.others() as Decider[];
+		return this.shaped(name, constraint).languages.others();
 	}
 
 	version(
@@ -128,25 +167,20 @@ export abstract class KeyedRelation<
 			);
 		}
 
-		const shaped = this.shaped(name, constraint).builder;
-		const filter = shaped.filterColumns();
+		const shaped = this.shaped(name, constraint);
+		const filter = shaped.builder.filterColumns();
 		return {
 			subquery: KeyedRelation.correlated(
-				shaped,
+				shaped.builder,
 				related,
 				relatedColumns,
 				parent,
 				parentColumns,
 			),
 			columns: parentColumns,
-			others: [
-				{
-					modelClass: this.relatedClass(),
-					columns:
-						filter === null ? null : [...relatedColumns, ...filter],
-				},
-				...(shaped.conditions.others() as Decider[]),
-			],
+			others: shaped.languages.readWithin(
+				filter === null ? null : [...relatedColumns, ...filter],
+			),
 		};
 	}
 
@@ -365,9 +399,11 @@ export abstract class KeyedRelation<
 			if (key) wanted.set(key.signature, key.translated);
 		}
 
-		const rows = await this.scope(
-			ModelQuery.forLoad(related, relatedColumns, constraint, name),
-		).getForKeys(relatedColumns, [...wanted.values()], tx);
+		const rows = await this.loading(name, constraint).getForKeys(
+			relatedColumns,
+			[...wanted.values()],
+			tx,
+		);
 
 		const live = LiveRelation.of(this, name, constraint);
 		const found = new KeyIndex<R>();

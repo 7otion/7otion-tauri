@@ -34,20 +34,15 @@ import {
 	type AggregateFunction,
 	type Direction,
 } from '../sql/select';
-import { StateCondition } from '../translate/state-condition';
-import { VersionLoader } from '../translate/version-loader';
+import { LanguageSource } from '../translate/language-source';
 import { QueryWriter } from '../write/query-writer';
-import {
-	Collection,
-	LiveCollection,
-	type Decider,
-	type Judge,
-} from './collection.svelte';
+import { Collection, LiveCollection, type Judge } from './collection.svelte';
 import { EagerLoader, type EagerPaths } from './eager-loader';
 import { Hydrator } from './hydrator';
 import { LiveRegistry } from './live';
 import { LiveValue, type ValueSource } from './live-value';
 import { ModelConditions, ModelFilter, type ModelGroup } from './model-filter';
+import { QueryLanguages } from './query-languages';
 import { rawReads, type RawOptions } from './reads';
 
 export type EagerConstraints<R> = {
@@ -71,10 +66,8 @@ export class ModelQuery<M extends Model, R = any>
 		readonly eager: EagerPaths,
 		/** @internal Inherited by every query derived from this one, never read afresh. */
 		readonly generation: number,
-		/** @internal The languages to load the rows in, beside the one they are read in. */
-		readonly languages: readonly string[] = [],
-		/** Read again for a live value, whose languages were found to be there: it goes on without one removed since. */
-		private readonly isFollowed = false,
+		/** @internal */
+		readonly languages = new QueryLanguages(modelClass, builder),
 	) {
 		super();
 	}
@@ -129,6 +122,21 @@ export class ModelQuery<M extends Model, R = any>
 	}
 
 	// shape
+
+	/**
+	 * The same query read in `language`: its rows are those `row.in(language)` gives, its conditions
+	 * and its order go by the texts they show, and so does every relation it loads or asks about.
+	 */
+	in(language: string): this {
+		return this.readIn(
+			new LanguageSource(this.modelClass.database, language),
+		);
+	}
+
+	/** @internal */
+	readIn(language: LanguageSource): this {
+		return this.withBuilder(this.builder.in(language));
+	}
 
 	/** Adds to what is already selected. */
 	select(...columns: ColumnRef<M>[]): this {
@@ -252,9 +260,7 @@ export class ModelQuery<M extends Model, R = any>
 
 	/** Loads each row in `languages` too, for `row.in('fr')` to give: one statement per language. */
 	withLanguages(...languages: string[]): this {
-		return this.derived({
-			languages: [...new Set([...this.languages, ...languages])],
-		});
+		return this.derived({ languages: this.languages.and(languages) });
 	}
 
 	// reads
@@ -265,9 +271,9 @@ export class ModelQuery<M extends Model, R = any>
 	 */
 	async get(tx?: Transaction): Promise<Collection<M>> {
 		if (tx) return new Collection(await this.toArray(tx));
-		if (this.asksLanguages) await this.assertLanguages();
+		if (this.languages.areUnasked) await this.askLanguages();
 
-		const { builder } = this;
+		const { builder, languages } = this;
 		// Read without its key, a row is a copy no write reaches: every write asks for them again.
 		const keyed = this.selectsKey();
 		// Read and registered between two commits, so none lands unseen in between.
@@ -275,12 +281,12 @@ export class ModelQuery<M extends Model, R = any>
 			async () =>
 				new LiveCollection<M>(
 					{
-						modelClass: this.modelClass,
+						modelClass: languages.rowClass,
 						fetch: () => this.getArray(undefined, true),
 						decidingColumns: keyed
 							? builder.decidingColumns()
 							: null,
-						also: this.also(),
+						also: languages.others(),
 						bounded: builder.hasLimitOrOffset || !keyed,
 						shifts: builder.skipsRows,
 						// A row that joins without a query lacks what a raw selection computes.
@@ -330,24 +336,25 @@ export class ModelQuery<M extends Model, R = any>
 		column: string | null,
 		options: Pick<ValueSource<T>, 'moved' | 'same'> = {},
 	): Promise<LiveValue<T>> {
-		if (this.asksLanguages) await this.assertLanguages();
-		const { builder } = this;
+		if (this.languages.areUnasked) await this.askLanguages();
+		const { builder, languages } = this;
+		const cells = this.cells();
 		const filter = builder.filterColumns();
-		const followed = this.derived({ isFollowed: true });
+		const followed = this.followed();
 		return LiveRegistry.of(this.modelClass.database).shared(
 			async () =>
 				new LiveValue<T>(
 					{
 						...options,
-						modelClass: this.modelClass,
+						modelClass: languages.rowClass,
 						fetch: () => read(followed),
 						decidingColumns:
 							filter === null || column === null
 								? filter
 								: [...filter, column],
-						also: this.also(),
+						also: languages.others(),
 						matches: row => {
-							const truth = builder.judge(this.cells(row as M));
+							const truth = builder.judge(cells(row as M));
 							return truth === undefined
 								? undefined
 								: truth === true;
@@ -358,12 +365,9 @@ export class ModelQuery<M extends Model, R = any>
 		);
 	}
 
-	private also(): Decider[] {
-		return this.builder.others() as Decider[];
-	}
-
 	private judge(): Judge<M> {
-		const { builder, eager, languages, modelClass } = this;
+		const { builder, eager, languages } = this;
+		const cells = this.cells();
 		const shown = this.shownColumns();
 		return {
 			isWhole: row => {
@@ -371,27 +375,25 @@ export class ModelQuery<M extends Model, R = any>
 				return shown.every(column => column in values);
 			},
 			matches: row => {
-				const truth = builder.judge(this.cells(row));
+				const truth = builder.judge(cells(row));
 				return truth === undefined ? undefined : truth === true;
 			},
 			ordered: builder.isOrdered,
-			order: (a, b) => builder.order(this.cells(a), this.cells(b)),
+			order: (a, b) => builder.order(cells(a), cells(b)),
 			load: async rows => {
 				await new EagerLoader(eager, undefined, 'kept').load(
 					rows,
-					modelClass,
+					languages.rowClass,
 				);
-				await new VersionLoader(languages, undefined, 'kept').load(
-					rows,
-					modelClass,
-				);
+				await languages.load(rows, 'kept');
 			},
 		};
 	}
 
 	/** The columns of its own each row is read with. */
 	private shownColumns(): string[] {
-		const { builder, table } = this;
+		const { builder } = this;
+		const { table } = this.languages.rowClass;
 		const columns = [...table.columns.keys()];
 		return !builder.hasSelection ||
 			builder.selects('*') ||
@@ -402,14 +404,16 @@ export class ModelQuery<M extends Model, R = any>
 				);
 	}
 
-	private cells(model: M): CellReader {
-		const prefix = `${this.table.name}.`;
-		return column => {
+	/** What a row shows in a column, as the conditions and the order read it. */
+	private cells(): (model: M) => CellReader {
+		const { table } = this.languages.rowClass;
+		const prefix = `${table.name}.`;
+		return model => column => {
 			const name = column.startsWith(prefix)
 				? column.slice(prefix.length)
 				: column;
-			return this.table.has(name)
-				? model.$attributes.cell(this.table.shownAs(name))
+			return table.has(name)
+				? model.$attributes.cell(table.shownAs(name))
 				: undefined;
 		};
 	}
@@ -419,26 +423,24 @@ export class ModelQuery<M extends Model, R = any>
 		this.assertUngrouped('get');
 		this.assertOwnColumns();
 		this.assertCurrent();
+		const { rowClass, isFollowed } = this.languages;
 		const models = await new Hydrator(
-			this.modelClass,
+			rowClass,
 			this.generation,
 			tx,
-		).hydrate(this.send(this.rowsOfModel(), tx));
+		).hydrate(this.send(this.languages.whole(this.rowsOfModel()), tx));
 
 		const held = keepLoaded ? 'kept' : 'anew';
-		await new EagerLoader(this.eager, tx, held).load(
+		await new EagerLoader(this.eager, tx, held, isFollowed).load(
 			models,
-			this.modelClass,
+			rowClass,
 		);
-		await new VersionLoader(this.languages, tx, held).load(
-			models,
-			this.modelClass,
-		);
+		await this.languages.load(models, held, tx);
 		return models;
 	}
 
 	async toArray(tx?: Transaction): Promise<M[]> {
-		if (this.asksLanguages) await this.assertLanguages(tx);
+		if (this.languages.areUnasked) await this.askLanguages(tx);
 		return this.getArray(tx);
 	}
 
@@ -451,7 +453,7 @@ export class ModelQuery<M extends Model, R = any>
 		const found = await this.first(tx);
 		if (found === null) {
 			throw new ModelNotFoundError(
-				this.modelClass.name,
+				this.languages.rowClass.name,
 				'matches the query',
 			);
 		}
@@ -572,13 +574,13 @@ export class ModelQuery<M extends Model, R = any>
 
 	async update(patch: UpdatePatch<M>, tx?: Transaction): Promise<number> {
 		this.assertCurrent();
-		if (this.asksLanguages) await this.assertLanguages(tx);
+		if (this.languages.areUnasked) await this.askLanguages(tx);
 		return new QueryWriter(this).update(patch, tx);
 	}
 
 	async delete(tx?: Transaction): Promise<number> {
 		this.assertCurrent();
-		if (this.asksLanguages) await this.assertLanguages(tx);
+		if (this.languages.areUnasked) await this.askLanguages(tx);
 		return new QueryWriter(this).delete(tx);
 	}
 
@@ -604,21 +606,23 @@ export class ModelQuery<M extends Model, R = any>
 		builder = this.builder,
 		eager = this.eager,
 		languages = this.languages,
-		isFollowed = this.isFollowed,
 	}: {
 		builder?: SelectBuilder;
 		eager?: EagerPaths;
-		languages?: readonly string[];
-		isFollowed?: boolean;
+		languages?: QueryLanguages<M>;
 	}): this {
 		return new ModelQuery<M, R>(
 			this.modelClass,
 			builder,
 			eager,
 			this.generation,
-			languages,
-			isFollowed,
+			languages.of(builder),
 		) as this;
+	}
+
+	/** @internal For rows read again: it goes on without a language removed since it was first asked. */
+	followed(): this {
+		return this.derived({ languages: this.languages.followed() });
 	}
 
 	/** @internal */
@@ -645,13 +649,15 @@ export class ModelQuery<M extends Model, R = any>
 		return this.derived({
 			builder: this.builder.selectNothing().distinct(false),
 			eager: new Map(),
-			languages: [],
+			languages: this.languages.withoutBeside(),
 		});
 	}
 
 	/** A model shows its row to the whole page, and saves by it. */
 	private assertOwnColumns(): void {
-		const selected = this.builder.imposed([...this.table.columns.keys()]);
+		const selected = this.builder.imposed([
+			...this.languages.rowClass.table.columns.keys(),
+		]);
 		if (selected === null) return;
 
 		const { name } = this.modelClass;
@@ -679,7 +685,7 @@ export class ModelQuery<M extends Model, R = any>
 		statement: StatementSource,
 		tx?: Transaction,
 	): Promise<Row[]> {
-		if (this.asksLanguages) await this.assertLanguages(tx);
+		if (this.languages.areUnasked) await this.askLanguages(tx);
 		return this.send(statement, tx);
 	}
 
@@ -688,33 +694,14 @@ export class ModelQuery<M extends Model, R = any>
 		tx?: Transaction,
 	): Promise<Row[]> {
 		this.assertCurrent();
+		if (!tx && this.languages.areGone) return [];
 		return (await this.modelClass.database.run(statement, tx)).rows;
 	}
 
-	/** Whether it names a language not yet looked for: to load the rows in, or in a condition. */
-	private get asksLanguages(): boolean {
-		return (
-			!this.isFollowed &&
-			(this.languages.length > 0 || this.states().length > 0)
-		);
-	}
-
-	/** The conditions on translations, those of the queries within it too. */
-	private states(): StateCondition[] {
-		return this.builder
-			.others()
-			.filter(other => other instanceof StateCondition);
-	}
-
-	/**
-	 * Opens the file, whose names those conditions are written with, and refuses a language it has
-	 * not, before anything is read. Rows read again for a value that follows them go without a
-	 * language removed since: the write that has them read stands.
-	 */
-	private async assertLanguages(tx?: Transaction): Promise<void> {
+	/** Before anything is read. A stale query would ask the file that is open now. */
+	private askLanguages(tx?: Transaction): Promise<void> {
 		this.assertCurrent();
-		await VersionLoader.assertLoadable(this.modelClass, this.languages, tx);
-		for (const state of this.states()) await state.assertAskable(tx);
+		return this.languages.ask(tx);
 	}
 
 	private assertCurrent(): void {

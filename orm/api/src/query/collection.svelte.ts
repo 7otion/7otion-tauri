@@ -1,9 +1,11 @@
 import type { Pause } from '../reactivity/pause.svelte';
 import { Signal } from '../reactivity/signal.svelte';
 import type { Model } from '../model/model';
+import type { Transaction } from '../database/transaction';
 import type { ModelClass } from '../model/types';
+import type { LanguageSource } from '../translate/language-source';
 import { LiveRegistry, type Entry, type Live } from './live';
-import { decides } from './reads';
+import { decides, isAmong } from './reads';
 
 /** A read-only list of rows. `rows` is replaced whole on every change and never edited. */
 export class Collection<T> implements Iterable<T> {
@@ -149,6 +151,11 @@ export interface Decider {
 	columns: readonly string[] | null;
 	/** Whether its rows coming and going decide nothing. */
 	updatesOnly?: boolean;
+	/** Whether it names a language the file is yet to be asked for, with `assertAskable`. */
+	readonly asksLanguage?: boolean;
+	assertAskable?(tx?: Transaction): Promise<void>;
+	/** The same in `language`; itself where it names one. Left out by what reads its table as it is. */
+	in?(language: LanguageSource): Decider;
 }
 
 export interface Decided {
@@ -198,13 +205,10 @@ export function decidedBy(
 	source: Pick<Source<any>, 'modelClass' | 'decidingColumns'>,
 	held: string,
 ): boolean {
-	const columns = source.decidingColumns;
-	const { table } = source.modelClass;
-	const column = table.shownIn(held);
+	const { decidingColumns, modelClass } = source;
 	return (
-		columns === null ||
-		columns.includes(column) ||
-		columns.includes(`${table.name}.${column}`)
+		decidingColumns === null ||
+		isAmong(decidingColumns, held, modelClass.table)
 	);
 }
 

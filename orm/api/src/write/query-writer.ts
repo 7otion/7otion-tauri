@@ -4,6 +4,7 @@ import type { Model } from '../model/model';
 import type { ModelClass, UpdatePatch } from '../model/types';
 import type { ModelQuery } from '../query/model-query';
 import type { Conditions } from '../sql/conditions';
+import { refuseVersions } from '../translate/refusals';
 import { ModelDelete } from './model-delete';
 import { ModelUpdate } from './model-update';
 import { WriteLifecycle } from './write-lifecycle';
@@ -13,7 +14,7 @@ export class QueryWriter<M extends Model> {
 	private readonly modelClass: ModelClass<M>;
 
 	constructor(private readonly query: ModelQuery<M, any>) {
-		this.modelClass = query.modelClass;
+		this.modelClass = query.languages.rowClass;
 	}
 
 	/**
@@ -43,6 +44,7 @@ export class QueryWriter<M extends Model> {
 	/** The matched rows are read first, in the write's transaction, so every instance and collection shows they are gone. */
 	async delete(tx?: Transaction): Promise<number> {
 		this.matched('delete');
+		refuseVersions(this.modelClass, 'deleted');
 
 		return WriteLifecycle.transaction(
 			this.modelClass.database,

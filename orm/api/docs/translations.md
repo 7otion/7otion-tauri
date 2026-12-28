@@ -95,6 +95,9 @@ translated ones in French.
     ```
 
 - A row that joins a live collection later has its languages loaded as well.
+- The relations of a version are versions too: `await french.load('steps')` gives the French
+  steps. `with` on the query loads those of the row itself; to have both, read the French
+  ones [in a query of their own](#showing-or-exporting-in-one-language).
 - A row has one version per language: whoever loads it again gets the same object.
 - A model without translated columns has versions too, which show what the row does. A
   [model over a view](models.md#models-over-views) has none.
@@ -194,7 +197,7 @@ A version is not a row of its own. These throw an `OrmError`:
 - saving one whose row or language is gone
 - giving it to `updateMany`, `deleteMany` or `sync` of the model. Save several versions
   together in a [transaction](transactions.md)
-- reading or loading a relation: read it from the row
+- giving a relation its members with `sync`: sync it on the row
 
 ## Outdated translations
 
@@ -283,6 +286,64 @@ again, or use a live count.
 
 Both refuse the main language and one the file has not, and `whereTranslation` a model or a
 column that is not translated.
+
+## Showing or exporting in one language
+
+A page or an export that shows one language names it in the query:
+
+```ts
+const steps = await Step.query().in('fr').with('recipe.chapter').toArray();
+
+steps[0].text; // the French text, or the base text while there is none
+steps[0].recipe.title; // the French title
+steps[0].recipe.chapter.title; // and so on, through every relation
+
+await Recipe.query().in('fr').where('title', 'Tarte').first(); // filtered in French
+await Recipe.query().in('fr').orderBy('title').get(); // sorted in French, and live
+```
+
+An app whose readers choose the language they read in passes that choice:
+
+```ts
+readonly recipes = this.query(() =>
+	Recipe.query().in(settings.language).orderBy('title'),
+);
+```
+
+- The rows are the versions `row.in('fr')` gives, and so are those of every relation, behind
+  a model without translated columns too.
+- Conditions, sorting, aggregates, `whereHas`, joins and raw fragments go by the texts shown,
+  whether they stand before `in` or after it.
+- Without an order the rows come in any: often in that of an indexed translated column, and not
+  in that of the app's own query. As for any list, ask for the order you want with `orderBy`.
+- A missing text shows the base text, and an outdated one is still shown. An export that must
+  not do that looks for them first with [`whereTranslation`](#what-is-left-to-do), or asks each
+  row with `state`.
+- In the main language it is the app's own query, with the rows themselves.
+- A collection, a count and the other aggregates follow what a version follows.
+- `rows()` answers what the database has beside each text as well: `title$text` is the
+  translation, `title$from` what it was made from, `title$state` its state.
+- `update()` writes the translations of the rows it matches. `delete()` is refused, as deleting
+  a version is.
+
+A query within the query reads in the same language, unless it names one itself. So the rows
+in the main language can be found by their French:
+
+```ts
+Recipe.query().whereHas('steps', steps =>
+	steps.in('fr').where('text', 'Couper'),
+);
+```
+
+A `FROM` written in a raw fragment reads the base texts.
+
+These throw an `OrmError` when the query runs:
+
+- a language the file has not
+- a [model over a view](models.md#models-over-views), which has no versions, and a relation of
+  a version to one
+- `withLanguages` beside it: the other languages are asked of the row
+- `in` another language in the constraint a relation is loaded with
 
 ## Undo
 

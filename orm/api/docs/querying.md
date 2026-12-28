@@ -189,6 +189,9 @@ Recipe.query().whereTranslation('fr', 'missing', 'title');
 The rows whose text in a language is missing, outdated or current
 ([Translations](translations.md#what-is-left-to-do)).
 
+`Recipe.query().in('fr')` reads the whole query in French: its conditions, its order and its rows
+([Showing or exporting in one language](translations.md#showing-or-exporting-in-one-language)).
+
 ## Selecting, ordering, joins
 
 ```ts
