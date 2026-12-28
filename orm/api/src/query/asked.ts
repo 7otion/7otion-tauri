@@ -1,14 +1,15 @@
 import type { Statement } from '../database/statement';
 import type { ModelClass } from '../model/types';
 import type { EagerConstraint } from '../relations/relation';
+import { Collection } from './collection.svelte';
 import type { ModelQuery } from './model-query';
 
 /** What a relation is loaded under: the query its constraint built, the constraint itself where that has no one class to start from, or null for none. */
 type Constrained = Asked | EagerConstraint | null;
 
 /**
- * What a query asks for, taken as it is asked: its statement, and the relations to load, a
- * constraint as the query it builds then, since the state it reads may change after.
+ * What a query asks for, taken as it is asked: its statement, the languages and the relations to
+ * load, a constraint as the query it builds then, since the state it reads may change after.
  */
 export class Asked {
 	private constructor(
@@ -16,6 +17,7 @@ export class Asked {
 		private readonly generation: number,
 		private readonly statement: Statement,
 		private readonly relations: ReadonlyMap<string, Constrained>,
+		private readonly languages: readonly string[],
 	) {}
 
 	/** Null for a query that cannot be written, which running it reports. */
@@ -27,12 +29,13 @@ export class Asked {
 		}
 	}
 
-	/** Whether both read the same rows and load the same relations. */
+	/** Whether both read the same rows and load the same languages and relations. */
 	sameAs(other: Asked): boolean {
 		return (
 			other.modelClass === this.modelClass &&
 			other.generation === this.generation &&
 			Asked.sameStatement(this.statement, other.statement) &&
+			Collection.same(other.languages, this.languages) &&
 			other.relations.size === this.relations.size &&
 			[...this.relations].every(([path, mine]) => {
 				const theirs = other.relations.get(path);
@@ -59,6 +62,7 @@ export class Asked {
 			query.generation,
 			query.toStatement(),
 			relations,
+			query.languages,
 		);
 	}
 

@@ -62,6 +62,9 @@ where:
 const rows = await history.undo(); // { kind: 'created' | 'updated' | 'deleted', model }[]
 ```
 
+A [translation](translations.md#undo) is `updated`, and its `model` is the row's version in
+that language: `model.language` says which.
+
 - Rows come back exactly as they were, ids and timestamps included.
 - No model event and no mutator runs.
 - Collections, counts and relations follow, and a model whose row comes back is
@@ -109,11 +112,12 @@ else was written. Go to one with `goTo(id)`, or bring its changes alone back wit
 ```ts
 await history.changes(step); // the rows one step changed
 await history.compare(from, to); // the rows that differ between two
-// { table, model, kind, key, before, after }
+// { table, model, language, kind, key, before, after }
 ```
 
 `before` and `after` hold the columns that differ, or the whole row where it is
-only on one side, and null on the other.
+only on one side, and null on the other. `language` is the main language for a row itself,
+and the translation's for a [translation](translations.md#undo).
 
 ## Taking back one step
 
@@ -139,6 +143,7 @@ while (clashes.length > 0) {
 | ----------------------- | ---------------------------------------------------------------------- |
 | `reason`                | below                                                                  |
 | `table`, `model`, `key` | the row                                                                |
+| `language`              | the main one, or that of the translation it is about                   |
 | `column`                | the one column it is about, or null when it is about the row           |
 | `now`                   | what is there: the column's value, or the row's columns, null for none |
 | `step`                  | what the step would put there                                          |

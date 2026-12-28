@@ -8,6 +8,7 @@ import {
 import { History } from '../history/history';
 import type { WireNotice } from '../history/wire';
 import { DraftReaders } from '../model/draft-readers';
+import { Languages } from '../translate/languages';
 import { Bridge, type BridgeOptions } from './bridge';
 import { Clock } from './clock';
 import {
@@ -44,6 +45,8 @@ export class Database {
 	readonly namespace: string;
 	/** The steps its recorded tables went through: undo, redo, and back to any of them. */
 	readonly history = new History(this);
+	/** The languages the file's translated columns are in. */
+	readonly languages = new Languages(this);
 	private readonly logger = new StatementLogger();
 	private readonly leaving: (() => void)[] = [];
 
@@ -56,6 +59,12 @@ export class Database {
 
 	constructor(options: DatabaseOptions) {
 		const { path, loggerEnabled, namespace, ...bridge } = options;
+		if (bridge.mainLanguage === '') {
+			throw new OrmError(
+				"[orm] mainLanguage is empty. Name the language the rows are written in, such as 'en', " +
+					'or leave the option out.',
+			);
+		}
 		this.path = path;
 		this.namespace = namespace ?? path;
 		this.options = bridge;
@@ -401,6 +410,7 @@ export class Database {
 			unlisten();
 			throw error;
 		}
+		this.languages.$open(bridge.translations);
 		if (this.closed) unlisten();
 		else this.unlisten = unlisten;
 		for (const notice of early) this.hear(notice, bridge);
@@ -414,13 +424,11 @@ export class Database {
 			notice.by === bridge.handle
 		)
 			return;
-		this.history.$show(notice.rows, notice.position).then(
-			failures => {
-				for (const { error } of failures) Unawaited.hand(error);
-			},
-			error => {
-				if (!this.closed) Unawaited.hand(error);
-			},
-		);
+		const fail = (error: unknown): void => {
+			if (!this.closed) Unawaited.hand(error);
+		};
+		this.history.$show(notice.rows, notice.position).then(failures => {
+			for (const { error } of failures) fail(error);
+		}, fail);
 	}
 }

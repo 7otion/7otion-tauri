@@ -55,7 +55,8 @@ export class LiveValue<T> implements Live {
 		const { source } = this;
 		let held = this.held;
 		// Moved by a write the read may have counted, it would count it twice.
-		let asks = write <= this.read;
+		const isRead = write <= this.read;
+		let asks = false;
 		/** The rows created or deleted so far. */
 		const told = new Set<Model>();
 		for (const entry of entries) {
@@ -65,7 +66,7 @@ export class LiveValue<T> implements Live {
 			}
 			if (entry.model.constructor !== source.modelClass) continue;
 			// Of two instances of one row, either may show the values it was counted with.
-			if (entry.isStray) {
+			if (isRead || entry.isStray) {
 				asks = true;
 				continue;
 			}

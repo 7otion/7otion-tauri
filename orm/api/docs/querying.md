@@ -51,7 +51,7 @@ await open.first!.update({ done: true }); // gone from `open`
 A written row is judged against the query in memory and put in its place, with
 the relations the query loads, without reading the list again. The query is
 read again when the row's fate depends on something the judge does not decide:
-`LIKE`, raw SQL, `whereHas`, a `whereIn` given a query, a join, `distinct`, raw
+`LIKE`, raw SQL, `whereHas`, `whereTranslation`, a `whereIn` given a query, a join, `distinct`, raw
 ordering, a JSON or custom column, or values of different types. A query with a
 limit or offset is read again when a written row matches it, one with an offset
 also when a column it filters or sorts by changed on any row, and one with a
@@ -178,6 +178,16 @@ User.query().whereHas('posts.comments');
 `orWhereHas` and `orWhereDoesntHave` exist too, and all four work inside a group
 ([Groups](#groups)). Not supported for `morphTo`, nor for a relation of a model
 to itself, except a `belongsToMany`.
+
+### By a translation
+
+```ts
+Recipe.query().whereTranslation('fr', 'outdated');
+Recipe.query().whereTranslation('fr', 'missing', 'title');
+```
+
+The rows whose text in a language is missing, outdated or current
+([Translations](translations.md#what-is-left-to-do)).
 
 ## Selecting, ordering, joins
 

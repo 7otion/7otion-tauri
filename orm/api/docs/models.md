@@ -34,6 +34,11 @@ come from. Declare `schema` before the other statics.
 Don't redeclare columns as class fields (`id!: number`); that hides the column,
 and the ORM throws when it sees it.
 
+A column or relation can't have the name of something every model has, such as `save`,
+`exists` or `draft`. The names for [translations](translations.md) are among them: `in`,
+`language`, `loadLanguages`, `state`, `madeFrom`, `confirm`, `clear` and
+`confirmTranslations`. The class that declares one throws.
+
 ## Reading and the draft
 
 Columns are read-only. Edits go on the model's **draft**, and `save()` writes

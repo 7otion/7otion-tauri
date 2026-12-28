@@ -35,6 +35,15 @@ import type { AnyRelation } from '../relations/relation';
 import type { Column } from '../schema/column';
 import { Table, type TableDefinition } from '../schema/table';
 import { SelectBuilder } from '../sql/select';
+import type { LanguageSource } from '../translate/language-source';
+import {
+	requireTranslated,
+	type TranslatedColumn,
+	type TranslationState,
+} from '../translate/layout';
+import { LoadedVersions } from '../translate/loaded-versions';
+import { refuseRelation, requireVersion } from '../translate/refusals';
+import { VersionLoader } from '../translate/version-loader';
 import { ModelDelete } from '../write/model-delete';
 import { ModelInsert, type InsertOrIgnoreOptions } from '../write/model-insert';
 import { ModelUpdate } from '../write/model-update';
@@ -47,6 +56,8 @@ import {
 } from '../write/relation-writer';
 import { RowFinder } from '../write/row-finder';
 import { SecondInstances } from '../write/second-instances';
+import { TextConfirmation } from '../write/text-confirmation';
+import { VersionWrites } from '../write/version-writes';
 import { WriteLifecycle } from '../write/write-lifecycle';
 import { Accessors } from './accessors';
 import { Attributes, type Checkpoint } from './attributes';
@@ -114,6 +125,7 @@ abstract class BaseModel {
 				DeleteRules.check(database, send, recorded),
 			);
 			database.history.$connect(new ConnectedModels(database));
+			database.languages.$connect(new VersionWrites(database));
 		}
 		if (previous) IdentityMap.of(previous).unpin();
 		previous?.left();
@@ -209,6 +221,9 @@ abstract class BaseModel {
 		return database;
 	}
 
+	/** @internal The language its rows are read in; null for a model itself, whose rows are in the main one. */
+	static readonly $language: LanguageSource | null = null;
+
 	/** @internal */
 	static get $events(): EventRegistry {
 		let events = BaseModel.eventRegistries.get(this);
@@ -239,7 +254,7 @@ abstract class BaseModel {
 	): ModelQuery<M, R> {
 		return new ModelQuery<M, R>(
 			this,
-			SelectBuilder.from(this.table.name),
+			SelectBuilder.from(this.table.name, this.$language),
 			new Map(),
 			this.$generation,
 		);
@@ -431,6 +446,9 @@ abstract class BaseModel {
 	declare readonly $relations: LoadedRelations;
 
 	/** @internal */
+	declare readonly $versions: LoadedVersions;
+
+	/** @internal */
 	declare $exists: boolean;
 
 	/** @internal The transaction that made `$exists` what it is, whose rollback takes it back. */
@@ -464,6 +482,10 @@ abstract class BaseModel {
 				value: new LoadedRelations(this),
 				configurable: true,
 			},
+			$versions: {
+				value: new LoadedVersions(this),
+				configurable: true,
+			},
 			$exists: { value: false, writable: true, configurable: true },
 			$standsBy: { value: null, writable: true, configurable: true },
 			$generation: {
@@ -487,6 +509,107 @@ abstract class BaseModel {
 	get exists(): boolean {
 		this.$signals.readExists();
 		return this.$exists;
+	}
+
+	/** The language it shows its texts in: the database's main one, but for a version of a row; null where the database has none. */
+	get language(): string | null {
+		const { $language } = this.constructor as unknown as ModelClass;
+		return $language
+			? $language.code
+			: (BaseModel.$default?.languages.main ?? null);
+	}
+
+	/**
+	 * The row in `language`, as `withLanguages` on its query or `loadLanguages` loaded it; the
+	 * model itself for the language it is in. A text with no translation shows the base text.
+	 */
+	in(language: string): this {
+		this.$assertReadable();
+		if (language === this.language) return this;
+		return this.$versions.read(language) as this;
+	}
+
+	/** Loads the row in `languages`, for `in` to give; reads again those it has. */
+	async loadLanguages(
+		...args: [Transaction | undefined, ...string[]] | string[]
+	): Promise<void> {
+		const { tx, names: languages } = BaseModel.handled(args);
+		const modelClass = this.constructor as unknown as ModelClass<this>;
+		this.$assertCurrent();
+		this.$assertReadable();
+		if (this.$scope && this.$scope !== tx) {
+			throw new OrmError(
+				`[orm] This ${modelClass.name} was read inside a transaction, so its languages are ` +
+					"loaded with that transaction's handle: loadLanguages(tx, 'fr').",
+			);
+		}
+		this.$assertStored('load the languages of');
+		await VersionLoader.assertLoadable(modelClass, languages, tx);
+		await new VersionLoader(languages, tx).load([this], modelClass);
+
+		const isLoaded = (language: string) =>
+			language === this.language ||
+			this.$versions.get(language) !== undefined;
+		if (!languages.every(isLoaded)) throw this.$goneError();
+	}
+
+	/** Of a version of the row, whether it has a translation of `column`, made from the base text as it is now. */
+	state(column: ColumnKey<this>): TranslationState {
+		return this.$ofTranslation(column, 'state') as TranslationState;
+	}
+
+	/** Of a version of the row, the base text its translation of `column` was made from; null where it has none. */
+	madeFrom(column: ColumnKey<this>): string | null {
+		return this.$ofTranslation(column, 'from') as string | null;
+	}
+
+	/** @internal */
+	$ofTranslation(
+		column: string,
+		what: keyof Pick<TranslatedColumn, 'state' | 'from'>,
+	): unknown {
+		this.$assertReadable();
+		const held = this.$translated(column)[what];
+		this.$signals.readColumn(held);
+		return this.$attributes.committedValue(held);
+	}
+
+	/** @internal The names a version holds its translation of `column` under. */
+	$translated(column: string): TranslatedColumn {
+		const modelClass = this.constructor as unknown as ModelClass;
+		const { layout } = requireVersion(modelClass, column);
+		return requireTranslated(layout, modelClass, column);
+	}
+
+	/**
+	 * Of a version of the row, says its translation of `column` is right for the base text as it is
+	 * now. Where it has none, the words of the base text become it. No event runs.
+	 */
+	async confirm(column: ColumnKey<this>, tx?: Transaction): Promise<this> {
+		await new TextConfirmation(this, column).ofVersion(tx);
+		return this;
+	}
+
+	/** Of a version of the row, takes its translation of `column` away, as saving nothing does, and an unsaved edit of it. */
+	async clear(column: ColumnKey<this>, tx?: Transaction): Promise<this> {
+		this.$translated(column);
+		this.$assertWritable(tx);
+		this.$assertStored('update');
+		const before = this.$attributes.pendingSnapshot();
+		await this.update({ [column]: null } as Patch<this>, tx);
+		// Typed since, it is another edit.
+		if (!this.$attributes.pendingChangedSince(before).includes(column))
+			this.$discard([column]);
+		return this;
+	}
+
+	/** Says the translations of `column` in every language are right for the base text as it is now. A missing one stays missing. No event runs. */
+	async confirmTranslations(
+		column: ColumnKey<this>,
+		tx?: Transaction,
+	): Promise<this> {
+		await new TextConfirmation(this, column).ofRow(tx);
+		return this;
 	}
 
 	/** Whether the draft holds edits not yet saved. Depends on the edits and the row both: a save takes an edit without changing what the draft shows. */
@@ -669,8 +792,8 @@ abstract class BaseModel {
 	}
 
 	/**
-	 * @internal Refuses a model read before the last `Model.connect()`, one read in a
-	 * transaction other than `tx`, and one whose class declares a field with a column's name.
+	 * @internal Refuses a model read before the last `Model.connect()`, one read in a transaction
+	 * other than `tx`, and one whose class declares a field with a column's name.
 	 */
 	$assertWritable(tx?: Transaction): void {
 		this.$assertCurrent();
@@ -693,7 +816,7 @@ abstract class BaseModel {
 	}
 
 	/** @internal Refuses a model that is not in the database, or was read without its key, which `action` needs to find its row. */
-	$assertStored(action: 'update' | 'delete'): void {
+	$assertStored(action: 'update' | 'delete' | 'load the languages of'): void {
 		const { name, table } = this.constructor as unknown as ModelClass;
 		if (!this.$exists) {
 			throw new OrmError(
@@ -774,13 +897,20 @@ abstract class BaseModel {
 		return DraftReaders.writing(() => this.saveNow(args));
 	}
 
+	/** What a call was given: names, and before them the handle of a transaction, if any. */
+	private static handled<N extends string>(
+		args: readonly (Transaction | N | undefined)[],
+	): { tx: Transaction | undefined; names: N[] } {
+		return {
+			tx: args[0] instanceof Transaction ? args[0] : undefined,
+			names: args.filter((arg): arg is N => typeof arg === 'string'),
+		};
+	}
+
 	private async saveNow(
 		args: readonly (Transaction | ColumnKey<this> | undefined)[],
 	): Promise<this> {
-		const tx = args[0] instanceof Transaction ? args[0] : undefined;
-		const columns = args.filter(
-			(arg): arg is ColumnKey<this> => typeof arg === 'string',
-		);
+		const { tx, names: columns } = BaseModel.handled(args);
 
 		this.$assertWritable(tx);
 		const modelClass = this.constructor as unknown as ModelClass<this>;
@@ -842,6 +972,7 @@ abstract class BaseModel {
 	): Promise<this[HeadOf<P> & keyof this]> {
 		try {
 			this.$assertCurrent();
+			refuseRelation(this.constructor as unknown as ModelClass, path);
 		} catch (error) {
 			return Promise.reject(error);
 		}
@@ -850,15 +981,16 @@ abstract class BaseModel {
 		>;
 	}
 
-	/** Also reloads the loaded relations, or only `paths`, under the constraints they were loaded with. */
+	/**
+	 * Also reads the versions loaded for it again, and reloads the loaded relations, or only
+	 * `paths`, under the constraints they were loaded with.
+	 */
 	async refresh(
 		paths?: readonly LoadPath<this>[],
 		tx?: Transaction,
 	): Promise<void> {
 		this.$assertCurrent();
 		const modelClass = this.constructor as unknown as ModelClass<this>;
-		const key = this.$attributes.persistedKey();
-
 		const signature = this.$attributes.persistedKeySignature();
 		if (signature === null) {
 			throw new OrmError(
@@ -870,14 +1002,9 @@ abstract class BaseModel {
 		const held = map.get(modelClass, signature);
 		const fresh = await modelClass
 			.query()
-			.whereKey(key as PrimaryKeyOf<this>)
+			.whereKey(this.$attributes.persistedKey() as PrimaryKeyOf<this>)
 			.first(tx);
-		if (!fresh) {
-			throw new OrmError(
-				`[orm] The ${modelClass.name} with ` +
-					`${modelClass.table.primaryKey.columns.join('/')} = ${key.join('/')} no longer exists.`,
-			);
-		}
+		if (!fresh) throw this.$goneError();
 
 		// Read as itself, the shared instance already holds the fresh values.
 		if (fresh !== this) {
@@ -895,7 +1022,20 @@ abstract class BaseModel {
 				}
 			}
 		}
+		await new VersionLoader(this.$versions.languages, tx).load(
+			[this],
+			modelClass,
+		);
 		await this.$relations.replay(this.$relations.recorded(paths), tx);
+	}
+
+	/** @internal */
+	$goneError(): OrmError {
+		const { name, table } = this.constructor as unknown as ModelClass;
+		return new OrmError(
+			`[orm] The ${name} with ${table.primaryKey.columns.join('/')} = ` +
+				`${this.$attributes.persistedKey().join('/')} no longer exists.`,
+		);
 	}
 
 	async sync<
@@ -919,10 +1059,9 @@ abstract class BaseModel {
 		const { table } = this.constructor as unknown as ModelClass;
 		this.$signals.readRow();
 		return Object.fromEntries(
-			Object.entries(this.$attributes.all()).map(([column, value]) => [
-				column,
-				table.column(column).copy(value),
-			]),
+			Object.entries(table.shown(this.$attributes.all())).map(
+				([column, value]) => [column, table.column(column).copy(value)],
+			),
 		);
 	}
 

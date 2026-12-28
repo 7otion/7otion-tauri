@@ -34,6 +34,8 @@ import {
 	type AggregateFunction,
 	type Direction,
 } from '../sql/select';
+import { StateCondition } from '../translate/state-condition';
+import { VersionLoader } from '../translate/version-loader';
 import { QueryWriter } from '../write/query-writer';
 import {
 	Collection,
@@ -69,6 +71,10 @@ export class ModelQuery<M extends Model, R = any>
 		readonly eager: EagerPaths,
 		/** @internal Inherited by every query derived from this one, never read afresh. */
 		readonly generation: number,
+		/** @internal The languages to load the rows in, beside the one they are read in. */
+		readonly languages: readonly string[] = [],
+		/** Read again for a live value, whose languages were found to be there: it goes on without one removed since. */
+		private readonly isFollowed = false,
 	) {
 		super();
 	}
@@ -241,12 +247,14 @@ export class ModelQuery<M extends Model, R = any>
 			}
 		}
 
-		return new ModelQuery<M, R>(
-			this.modelClass,
-			this.builder,
-			eager,
-			this.generation,
-		) as this;
+		return this.derived({ eager });
+	}
+
+	/** Loads each row in `languages` too, for `row.in('fr')` to give: one statement per language. */
+	withLanguages(...languages: string[]): this {
+		return this.derived({
+			languages: [...new Set([...this.languages, ...languages])],
+		});
 	}
 
 	// reads
@@ -256,7 +264,8 @@ export class ModelQuery<M extends Model, R = any>
 	 * transaction, the collection is a plain snapshot: what it holds may never be committed.
 	 */
 	async get(tx?: Transaction): Promise<Collection<M>> {
-		if (tx) return new Collection(await this.getArray(tx));
+		if (tx) return new Collection(await this.toArray(tx));
+		if (this.asksLanguages) await this.assertLanguages();
 
 		const { builder } = this;
 		// Read without its key, a row is a copy no write reaches: every write asks for them again.
@@ -286,24 +295,24 @@ export class ModelQuery<M extends Model, R = any>
 	}
 
 	liveCount(): Promise<LiveValue<number>> {
-		return this.live(() => this.count(), null, {
+		return this.live(query => query.count(), null, {
 			moved: (count, kind) =>
 				kind === 'created' ? count + 1 : count - 1,
 		});
 	}
 
 	liveSum(column: NumericKey<M>): Promise<LiveValue<number>> {
-		return this.live(() => this.sum(column), column);
+		return this.live(query => query.sum(column), column);
 	}
 
 	liveAvg(column: NumericKey<M>): Promise<LiveValue<number | null>> {
-		return this.live(() => this.avg(column), column);
+		return this.live(query => query.avg(column), column);
 	}
 
 	liveMin<K extends ColumnKey<M>>(
 		column: K,
 	): Promise<LiveValue<ColumnsOf<M>[K] | null>> {
-		return this.live(() => this.min(column), column, {
+		return this.live(query => query.min(column), column, {
 			same: (a, b) => this.table.column(column).same(a, b),
 		});
 	}
@@ -311,25 +320,27 @@ export class ModelQuery<M extends Model, R = any>
 	liveMax<K extends ColumnKey<M>>(
 		column: K,
 	): Promise<LiveValue<ColumnsOf<M>[K] | null>> {
-		return this.live(() => this.max(column), column, {
+		return this.live(query => query.max(column), column, {
 			same: (a, b) => this.table.column(column).same(a, b),
 		});
 	}
 
-	private live<T>(
-		read: () => Promise<T>,
+	private async live<T>(
+		read: (query: this) => Promise<T>,
 		column: string | null,
 		options: Pick<ValueSource<T>, 'moved' | 'same'> = {},
 	): Promise<LiveValue<T>> {
-		const filter = this.builder.filterColumns();
+		if (this.asksLanguages) await this.assertLanguages();
 		const { builder } = this;
+		const filter = builder.filterColumns();
+		const followed = this.derived({ isFollowed: true });
 		return LiveRegistry.of(this.modelClass.database).shared(
 			async () =>
 				new LiveValue<T>(
 					{
 						...options,
 						modelClass: this.modelClass,
-						fetch: read,
+						fetch: () => read(followed),
 						decidingColumns:
 							filter === null || column === null
 								? filter
@@ -342,7 +353,7 @@ export class ModelQuery<M extends Model, R = any>
 								: truth === true;
 						},
 					},
-					await read(),
+					await read(followed),
 				),
 		);
 	}
@@ -352,7 +363,7 @@ export class ModelQuery<M extends Model, R = any>
 	}
 
 	private judge(): Judge<M> {
-		const { builder, eager, modelClass } = this;
+		const { builder, eager, languages, modelClass } = this;
 		const shown = this.shownColumns();
 		return {
 			isWhole: row => {
@@ -365,11 +376,16 @@ export class ModelQuery<M extends Model, R = any>
 			},
 			ordered: builder.isOrdered,
 			order: (a, b) => builder.order(this.cells(a), this.cells(b)),
-			load: rows =>
-				new EagerLoader(eager, undefined, 'kept').load(
+			load: async rows => {
+				await new EagerLoader(eager, undefined, 'kept').load(
 					rows,
 					modelClass,
-				),
+				);
+				await new VersionLoader(languages, undefined, 'kept').load(
+					rows,
+					modelClass,
+				);
+			},
 		};
 	}
 
@@ -393,7 +409,7 @@ export class ModelQuery<M extends Model, R = any>
 				? column.slice(prefix.length)
 				: column;
 			return this.table.has(name)
-				? model.$attributes.cell(name)
+				? model.$attributes.cell(this.table.shownAs(name))
 				: undefined;
 		};
 	}
@@ -407,10 +423,14 @@ export class ModelQuery<M extends Model, R = any>
 			this.modelClass,
 			this.generation,
 			tx,
-		).hydrate(this.run(this.rowsOfModel(), tx));
+		).hydrate(this.send(this.rowsOfModel(), tx));
 
 		const held = keepLoaded ? 'kept' : 'anew';
 		await new EagerLoader(this.eager, tx, held).load(
+			models,
+			this.modelClass,
+		);
+		await new VersionLoader(this.languages, tx, held).load(
 			models,
 			this.modelClass,
 		);
@@ -418,11 +438,12 @@ export class ModelQuery<M extends Model, R = any>
 	}
 
 	async toArray(tx?: Transaction): Promise<M[]> {
+		if (this.asksLanguages) await this.assertLanguages(tx);
 		return this.getArray(tx);
 	}
 
 	async first(tx?: Transaction): Promise<M | null> {
-		const [first] = await this.atMostOne().getArray(tx);
+		const [first] = await this.atMostOne().toArray(tx);
 		return first ?? null;
 	}
 
@@ -551,11 +572,13 @@ export class ModelQuery<M extends Model, R = any>
 
 	async update(patch: UpdatePatch<M>, tx?: Transaction): Promise<number> {
 		this.assertCurrent();
+		if (this.asksLanguages) await this.assertLanguages(tx);
 		return new QueryWriter(this).update(patch, tx);
 	}
 
 	async delete(tx?: Transaction): Promise<number> {
 		this.assertCurrent();
+		if (this.asksLanguages) await this.assertLanguages(tx);
 		return new QueryWriter(this).delete(tx);
 	}
 
@@ -574,11 +597,27 @@ export class ModelQuery<M extends Model, R = any>
 	}
 
 	private withBuilder(builder: SelectBuilder): this {
+		return this.derived({ builder });
+	}
+
+	private derived({
+		builder = this.builder,
+		eager = this.eager,
+		languages = this.languages,
+		isFollowed = this.isFollowed,
+	}: {
+		builder?: SelectBuilder;
+		eager?: EagerPaths;
+		languages?: readonly string[];
+		isFollowed?: boolean;
+	}): this {
 		return new ModelQuery<M, R>(
 			this.modelClass,
 			builder,
-			this.eager,
+			eager,
 			this.generation,
+			languages,
+			isFollowed,
 		) as this;
 	}
 
@@ -601,14 +640,13 @@ export class ModelQuery<M extends Model, R = any>
 			: this.withBuilder(this.builder.select(...missing));
 	}
 
-	/** @internal Also drops distinct and the relations to load. */
+	/** @internal Also drops distinct, and the relations and languages to load. */
 	withoutSelection(): this {
-		return new ModelQuery<M, R>(
-			this.modelClass,
-			this.builder.selectNothing().distinct(false),
-			new Map(),
-			this.generation,
-		) as this;
+		return this.derived({
+			builder: this.builder.selectNothing().distinct(false),
+			eager: new Map(),
+			languages: [],
+		});
 	}
 
 	/** A model shows its row to the whole page, and saves by it. */
@@ -641,8 +679,42 @@ export class ModelQuery<M extends Model, R = any>
 		statement: StatementSource,
 		tx?: Transaction,
 	): Promise<Row[]> {
+		if (this.asksLanguages) await this.assertLanguages(tx);
+		return this.send(statement, tx);
+	}
+
+	private async send(
+		statement: StatementSource,
+		tx?: Transaction,
+	): Promise<Row[]> {
 		this.assertCurrent();
 		return (await this.modelClass.database.run(statement, tx)).rows;
+	}
+
+	/** Whether it names a language not yet looked for: to load the rows in, or in a condition. */
+	private get asksLanguages(): boolean {
+		return (
+			!this.isFollowed &&
+			(this.languages.length > 0 || this.states().length > 0)
+		);
+	}
+
+	/** The conditions on translations, those of the queries within it too. */
+	private states(): StateCondition[] {
+		return this.builder
+			.others()
+			.filter(other => other instanceof StateCondition);
+	}
+
+	/**
+	 * Opens the file, whose names those conditions are written with, and refuses a language it has
+	 * not, before anything is read. Rows read again for a value that follows them go without a
+	 * language removed since: the write that has them read stands.
+	 */
+	private async assertLanguages(tx?: Transaction): Promise<void> {
+		this.assertCurrent();
+		await VersionLoader.assertLoadable(this.modelClass, this.languages, tx);
+		for (const state of this.states()) await state.assertAskable(tx);
 	}
 
 	private assertCurrent(): void {

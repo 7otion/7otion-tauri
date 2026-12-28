@@ -7,6 +7,7 @@ import type { Checkpoint } from '../model/attributes';
 import type { Model } from '../model/model';
 import type { Changes, ModelClass, Written } from '../model/types';
 import type { Entry, WriteKind } from '../query/live';
+import { refuseVersions } from '../translate/refusals';
 import { Settlement } from './settlement';
 import { WriteHandlers } from './write-handlers';
 import { WriteOrder } from './write-order';
@@ -59,18 +60,25 @@ export class WriteLifecycle<M extends Model> {
 			tx?: Transaction;
 			models: readonly M[];
 			oneStatement: boolean | (() => boolean);
+			/** Left out, those of the kind of write. */
+			handlers?: WriteHandlers;
 		},
 		work: (lifecycle: WriteLifecycle<M>) => Promise<T>,
 	): Promise<T> {
-		const { tx, models, oneStatement } = options;
+		const {
+			tx,
+			models,
+			oneStatement,
+			handlers = WriteHandlers.of(modelClass, kind),
+		} = options;
 		if (modelClass.table.isView) {
 			throw new OrmError(
 				`[orm] ${modelClass.name} is read from a view, which SQLite computes from other ` +
 					'tables, so its rows cannot be written. Write the tables it reads.',
 			);
 		}
+		refuseVersions(modelClass, kind, models);
 		const { database } = modelClass;
-		const handlers = new WriteHandlers(modelClass, kind);
 		const isOneStatement = () =>
 			!handlers.has('before', 'after') &&
 			(typeof oneStatement === 'function'
@@ -125,7 +133,7 @@ export class WriteLifecycle<M extends Model> {
 		return new WriteLifecycle(
 			modelClass,
 			kind,
-			new WriteHandlers(modelClass, kind),
+			WriteHandlers.of(modelClass, kind),
 			tx,
 			Settlement.of(modelClass.database, tx),
 		);
@@ -237,8 +245,10 @@ export class WriteLifecycle<M extends Model> {
 	 */
 	async finish(landed: readonly Landed<M>[]): Promise<void> {
 		if (landed.length === 0) return;
+		const { table } = this.modelClass;
 		const written: Written<M> = landed.map(
-			({ model, changes }) => [model, changes] as const,
+			({ model, changes }) =>
+				[model, table.own(changes) as Changes<M>] as const,
 		);
 		const { kind } = this;
 		const at = Clock.now();

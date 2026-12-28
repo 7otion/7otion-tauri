@@ -2,6 +2,7 @@ import { Notices } from '../reactivity/notices';
 import { Signal } from '../reactivity/signal.svelte';
 
 const edit = (column: string): string => `$edit:${column}`;
+const VERSIONS = '$versions';
 
 export class ModelSignals {
 	private readonly row = new Signal();
@@ -46,6 +47,11 @@ export class ModelSignals {
 		this.relate(() => this.bump([name]));
 	}
 
+	/** The row holds a version it did not. */
+	versionsLoaded(): void {
+		this.bump([VERSIONS]);
+	}
+
 	/** Runs `work`, which changes what a relation holds; it is told with the write that landed, if one waits to be settled. */
 	relate(work: () => void): void {
 		if (this.unsettled > 0) Notices.during(this.kept, work);
@@ -76,6 +82,10 @@ export class ModelSignals {
 
 	readRelation(name: string): void {
 		this.read(name);
+	}
+
+	readVersions(): void {
+		this.read(VERSIONS);
 	}
 
 	readEdit(name: string): void {

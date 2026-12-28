@@ -92,13 +92,13 @@ export class Attributes {
 		return ArrayBuffer.isView(value) ? structuredClone(value) : value;
 	}
 
-	/** Copies of every column the draft shows, pending over committed. */
+	/** Copies of every column of the model's own as the draft shows it, pending over committed. */
 	draftValues(): Record<string, unknown> {
 		const { made } = this.table.primaryKey;
 		const values = { ...this.committed, ...this.pending };
 		if (!this.loaded && made !== null) values[made] = this.draftValue(made);
 		return Object.fromEntries(
-			Object.entries(values).map(([column, value]) => [
+			Object.entries(this.table.own(values)).map(([column, value]) => [
 				column,
 				this.table.column(column).copy(value),
 			]),
@@ -144,6 +144,7 @@ export class Attributes {
 					'it is set on insert and refreshed on every update. It cannot be assigned.',
 			);
 		}
+		this.table.assertChangeable(column);
 		if (value === undefined) {
 			throw new OrmError(
 				`[orm] ${this.modelName}.${column} was assigned undefined, which no column holds. ` +

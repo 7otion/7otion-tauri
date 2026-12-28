@@ -16,6 +16,7 @@ import {
 	type WireNotice,
 	type WireRelations,
 } from '../history/wire';
+import type { TranslationLayout } from '../translate/layout';
 import type { Row, Statement, StatementResult, Value } from './statement';
 
 const PLUGIN = 'plugin:7otion-sqlite';
@@ -53,6 +54,8 @@ type Command =
 export interface BridgeOptions {
 	/** The migration set the file runs when it opens, by the name the plugin registered it under. */
 	migrations?: string;
+	/** The language the texts of the rows themselves are in. For a new file, which keeps it from then on. */
+	mainLanguage?: string;
 	/** SQLCipher key. One passed from JavaScript crosses IPC and stays in webview memory. */
 	key?: string;
 	/** Run in order after the crate's defaults; one naming a default replaces it. */
@@ -80,6 +83,7 @@ interface Loaded {
 	path: string;
 	recorded: string[];
 	position: Position | null;
+	translations: TranslationLayout | null;
 }
 
 export class Bridge {
@@ -88,6 +92,8 @@ export class Bridge {
 		readonly path: string,
 		/** The tables the file keeps the changes of. */
 		readonly recorded: ReadonlySet<string>,
+		/** Null for a file that translates nothing. */
+		readonly translations: TranslationLayout | null,
 		private readonly stand: (position: Position | null) => void,
 	) {}
 
@@ -110,6 +116,7 @@ export class Bridge {
 		const loaded = await Bridge.call<Loaded>('load', {
 			path,
 			migrations: options.migrations ?? null,
+			mainLanguage: options.mainLanguage ?? null,
 			config: Bridge.config(options),
 		});
 		stand(loaded.position);
@@ -117,6 +124,7 @@ export class Bridge {
 			loaded.handle,
 			loaded.path,
 			new Set(loaded.recorded),
+			loaded.translations,
 			stand,
 		);
 	}

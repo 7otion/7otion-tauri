@@ -84,6 +84,7 @@ export class QueryWriter<M extends Model> {
 						'computes it from the row. It cannot be assigned.',
 				);
 			}
+			table.assertChangeable(column);
 			values[column] = table.column(column).accept(value);
 		}
 		return values;

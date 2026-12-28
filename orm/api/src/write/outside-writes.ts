@@ -1,67 +1,45 @@
-import { Clock } from '../database/clock';
 import type { Database } from '../database/database';
-import { decodeWire, type WireWritten } from '../history/wire';
-import type { MovedRow } from '../history/types';
 import type { AfterCommitFailure } from '../errors';
+import type { Shown } from '../history/history';
+import type { MovedRow } from '../history/types';
+import type { WireWritten } from '../history/wire';
 import { IdentityMap } from '../model/identity-map';
 import { Model } from '../model/model';
 import type { ModelClass } from '../model/types';
-import { Hydrator } from '../query/hydrator';
 import { LiveRegistry, type Entry } from '../query/live';
 import { DeleteRules } from '../relations/delete-rules';
-import { Chunks } from '../sql/chunks';
-import type { Row } from '../database/statement';
-import { SecondInstances } from './second-instances';
-import { Settlement } from './settlement';
-
-/** A row written elsewhere, by the key it has in one model's terms. */
-interface Arrival {
-	written: WireWritten;
-	/** The key as the model holds it, in its key columns' order. */
-	key: unknown[];
-	signature: string;
-	/** Shows the row once more. */
-	again(): Promise<AfterCommitFailure[]>;
-}
+import { RowsAgain } from './rows-again';
+import { VersionWrites } from './version-writes';
 
 /**
  * Makes the models show rows no write of theirs told of: what going through the history changed,
- * and what Rust wrote. Each row is read again, and the live values follow it as they do any commit.
+ * and what Rust wrote.
  */
 export class OutsideWrites {
 	private readonly map: IdentityMap;
 	private readonly registry: LiveRegistry;
+	private readonly rows: RowsAgain;
+	private readonly versions: VersionWrites;
 
 	constructor(private readonly database: Database) {
 		this.map = IdentityMap.of(database);
 		this.registry = LiveRegistry.of(database);
+		this.rows = new RowsAgain(database);
+		this.versions = new VersionWrites(database);
 	}
 
 	/**
-	 * Runs in a turn, after every earlier commit; `stand` is told with it. Unless `isAsked`, a
-	 * table nothing on the page follows is not read. The rows by the first model of each table.
+	 * Runs in a turn. Unless `isAsked`, a table nothing on the page follows is not read. The rows
+	 * by the first model of each table, and the texts by their versions.
 	 */
-	async show(
-		rows: readonly WireWritten[],
-		stand: () => void,
-		isAsked: boolean,
-	): Promise<{ moved: MovedRow[]; failures: AfterCommitFailure[] }> {
-		return this.registry.commit(() => {
-			stand();
-			return this.settle(rows, isAsked);
-		});
-	}
-
-	private async settle(
-		rows: readonly WireWritten[],
-		isAsked: boolean,
-	): Promise<{ moved: MovedRow[]; failures: AfterCommitFailure[] }> {
+	async show(rows: readonly WireWritten[], isAsked: boolean): Promise<Shown> {
 		const moved: MovedRow[] = [];
 		const entries: Entry[] = [];
 		const failures: AfterCommitFailure[] = [];
 		// The models read another database by now, whose rows these are not.
 		if (Model.$default !== this.database) return { moved, failures: [] };
-		for (const [table, written] of OutsideWrites.byTable(rows)) {
+		const byTable = OutsideWrites.byTable(rows);
+		for (const [table, written] of byTable) {
 			for (const [index, modelClass] of this.classesOver(
 				table,
 			).entries()) {
@@ -69,15 +47,13 @@ export class OutsideWrites {
 				if (!this.isFollowed(modelClass) && !(isAsked && isFirst))
 					continue;
 				try {
-					const arrivals = written.flatMap(row =>
-						this.arrival(modelClass, row),
+					const arrivals = written.flatMap(
+						row => RowsAgain.arrival(modelClass, row) ?? [],
 					);
-					// Before the row is read, and after: a write may begin meanwhile.
-					for (const arrival of arrivals)
-						this.showAfterWrites(modelClass, arrival);
-					const found = await this.entriesOf(modelClass, arrivals);
-					for (const arrival of arrivals)
-						this.showAfterWrites(modelClass, arrival);
+					const found = await this.rows.entriesOf(
+						modelClass,
+						arrivals,
+					);
 					entries.push(...found);
 					if (isFirst)
 						moved.push(
@@ -92,36 +68,12 @@ export class OutsideWrites {
 				}
 			}
 		}
-		failures.push(...(await this.follow(entries)));
+		// Before the lists, which load the versions a row that joins them has not.
+		const versions = await this.versions.told(byTable, isAsked);
+		moved.push(...versions.moved);
+		failures.push(...versions.failures);
+		failures.push(...(await this.rows.follow(entries)));
 		return { moved, failures };
-	}
-
-	/** What reads the rows' models, and the live values their classes decide, are put right. */
-	private async follow(
-		entries: readonly Entry[],
-	): Promise<AfterCommitFailure[]> {
-		const seconds = new SecondInstances();
-		for (const entry of entries) {
-			if (entry.second)
-				seconds.unite(entry, entry.model, entry.second, false);
-		}
-		const failures = await seconds.loadRelations();
-		for (const { model, kind, changes } of entries) {
-			if (kind === 'deleted') continue;
-			try {
-				await model.$relations.followKeys(Object.keys(changes));
-			} catch (error) {
-				failures.push({ source: 'loaded relations', error });
-			}
-		}
-		// Numbered before every read, so a count asks again: it may hold these rows already.
-		for (const error of await this.registry.reconcile(
-			[...entries, ...seconds.strays],
-			0,
-		)) {
-			failures.push({ source: 'collections', error });
-		}
-		return failures;
 	}
 
 	private static byTable(
@@ -150,243 +102,5 @@ export class OutsideWrites {
 
 	private isFollowed(modelClass: ModelClass<any>): boolean {
 		return this.map.holds(modelClass) || this.registry.follows(modelClass);
-	}
-
-	/** The entries of rows written elsewhere. One that a write of the page has passed on since is left to that write to tell. */
-	private entriesOf(
-		modelClass: ModelClass<any>,
-		arrivals: readonly Arrival[],
-	): Promise<Entry[]> {
-		return this.read(modelClass, arrivals, (hydrator, fresh) => {
-			const entries: Entry[] = [];
-			for (const arrival of arrivals) {
-				const { written, signature } = arrival;
-				if (
-					this.map.isPassedSince(
-						modelClass,
-						signature,
-						hydrator.began,
-					)
-				)
-					continue;
-				const row = fresh.get(signature);
-				if (row) {
-					entries.push(this.come(modelClass, arrival, row, hydrator));
-				} else if (written.kind === 'deleted') {
-					entries.push(this.gone(modelClass, arrival));
-				}
-				// Else deleted since, which a later notice tells.
-			}
-			return entries;
-		});
-	}
-
-	/**
-	 * Has the row shown again once each write of the page under way that has it too is over: only
-	 * the row says then which came last, and whether the page's stood.
-	 */
-	private showAfterWrites(
-		modelClass: ModelClass<any>,
-		{ signature, again }: Arrival,
-	): void {
-		Settlement.after(this.database, modelClass.table, signature, again);
-	}
-
-	/** `arrival` once more, under the key its row has by now. */
-	private async showAgain(
-		modelClass: ModelClass<any>,
-		arrival: Arrival,
-		model: Model | undefined,
-	): Promise<AfterCommitFailure[]> {
-		const signature = model?.$exists
-			? model.$attributes.persistedKeySignature()
-			: null;
-		const now =
-			signature === null || signature === arrival.signature
-				? arrival
-				: {
-						...arrival,
-						key: model!.$attributes.persistedKey(),
-						signature,
-					};
-		try {
-			return await this.follow(await this.entriesOf(modelClass, [now]));
-		} catch (error) {
-			return [{ source: modelClass.name, error }];
-		}
-	}
-
-	/** None for a model whose key columns are not the table's. */
-	private arrival(
-		modelClass: ModelClass<any>,
-		written: WireWritten,
-	): Arrival[] {
-		const { table } = modelClass;
-		const { columns } = table.primaryKey;
-		const stored = columns.map(column => {
-			const value = written.key[column];
-			return value === undefined ? undefined : decodeWire(value);
-		});
-		const signature = table.storedSignature(columns, stored);
-		if (signature === null) return [];
-		const key = columns.map((column, index) =>
-			table.column(column).decode(stored[index]),
-		);
-		const held = this.map.get(modelClass, signature);
-		const arrival: Arrival = {
-			written,
-			key,
-			signature,
-			again: () => this.showAgain(modelClass, arrival, held),
-		};
-		return [arrival];
-	}
-
-	/** What `take` makes of the rows as they are now, by key. A deleted one nobody holds is not asked for. */
-	private async read<T>(
-		modelClass: ModelClass<any>,
-		arrivals: readonly Arrival[],
-		take: (hydrator: Hydrator<Model>, fresh: Map<string, Row>) => T,
-	): Promise<T> {
-		const { table } = modelClass;
-		const { columns } = table.primaryKey;
-		const asked = arrivals.filter(
-			({ written, signature }) =>
-				written.kind !== 'deleted' ||
-				this.map.get(modelClass, signature) !== undefined,
-		);
-		const hydrator = new Hydrator<Model>(
-			modelClass,
-			modelClass.$generation,
-			undefined,
-		);
-		try {
-			const fresh = new Map<string, Row>();
-			for (const chunk of Chunks.of(
-				asked.map(({ key }) => key),
-				columns.length,
-			)) {
-				const found = await modelClass
-					.query()
-					.whereAnyOf(columns, chunk)
-					.rows();
-				for (const row of found) {
-					const signature = table.storedSignature(
-						columns,
-						columns.map(column => row[column]),
-					);
-					if (signature !== null) fresh.set(signature, row);
-				}
-			}
-			return take(hydrator, fresh);
-		} finally {
-			hydrator.over();
-		}
-	}
-
-	/** The row as it is now, on the instance held for it, or on the one held when it was deleted. */
-	private come(
-		modelClass: ModelClass<any>,
-		{ written, signature }: Arrival,
-		row: Row,
-		hydrator: Hydrator<Model>,
-	): Entry {
-		const holder = this.map.get(modelClass, signature);
-		// A row that came back is the object it was, whoever read it before this.
-		const back =
-			holder && written.kind !== 'created'
-				? undefined
-				: this.map.revive(modelClass, signature);
-		const known = back ?? holder;
-		// One from before the last `Model.connect()` gives way to this read.
-		const held =
-			known?.$generation === modelClass.$generation ? known : undefined;
-		const wasThere = held?.$exists === true;
-		const before = wasThere ? { ...held.$attributes.all() } : {};
-		const values = modelClass.table.decode(row);
-		held?.$refreshed(values, { began: hydrator.began, isTold: true });
-		// Held under the key it has by now: one that came back may have had another last.
-		const second = held && this.map.register(held);
-		const model = held ?? hydrator.modelOf(row);
-
-		const kind =
-			written.kind === 'created' || (held && !wasThere)
-				? 'created'
-				: 'updated';
-		return {
-			model,
-			kind,
-			changes: OutsideWrites.changes(
-				model,
-				before,
-				kind === 'updated' ? written.columns : [],
-			),
-			key: signature,
-			at: Clock.now(),
-			second,
-		};
-	}
-
-	/**
-	 * The columns said to have changed, and any that did; every one when neither is known, as for
-	 * a row this page did not hold. What one said to have changed was before is not known where a
-	 * read has shown the change already.
-	 */
-	private static changes(
-		model: Model,
-		before: Readonly<Record<string, unknown>>,
-		said: readonly string[],
-	): Entry['changes'] {
-		const { table } = model.constructor as ModelClass;
-		const now = model.$attributes.all();
-		const names = [...table.columns.keys()].filter(name => name in now);
-		const changed = names.filter(
-			name =>
-				said.includes(name) ||
-				!(name in before) ||
-				!table.column(name).storesAs(now[name], before[name]),
-		);
-		return Object.fromEntries(
-			(changed.length > 0 ? changed : names).map(name => {
-				const isShown = table
-					.column(name)
-					.storesAs(now[name], before[name]);
-				return [
-					name,
-					{ from: isShown ? undefined : before[name], to: now[name] },
-				];
-			}),
-		);
-	}
-
-	/** A row nobody held is told of by a detached instance that has its key alone. */
-	private gone(
-		modelClass: ModelClass<any>,
-		{ key, signature }: Arrival,
-	): Entry {
-		let model: Model | undefined = this.map.get(modelClass, signature);
-		if (model) {
-			this.map.retire(model);
-			model.$signals.gone(modelClass.table.columns.keys());
-			model.$signals.dropped();
-		} else {
-			this.map.gone(modelClass, signature);
-			model = new modelClass() as Model;
-			model.$attributes.accept(
-				Object.fromEntries(
-					modelClass.table.primaryKey.columns.map((column, index) => [
-						column,
-						key[index],
-					]),
-				),
-			);
-		}
-		return {
-			model,
-			kind: 'deleted',
-			changes: {},
-			key: signature,
-			at: Clock.now(),
-		};
 	}
 }

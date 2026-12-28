@@ -1,19 +1,16 @@
 import type { Database } from '../database/database';
-import type { AfterCommitFailure } from '../errors';
-import type { ModelClass } from '../model/types';
 import { DeleteRules } from '../relations/delete-rules';
 import { OutsideWrites } from '../write/outside-writes';
-import type { HistoryModels } from './history';
-import type { Clash, MovedRow, RowDifference, RowRef } from './types';
-import {
-	decodeWire,
-	type Wire,
-	type WireClash,
-	type WireDifference,
-	type WireRelations,
-	type WireRow,
-	type WireRowRef,
-	type WireWritten,
+import type { HistoryModels, Shown } from './history';
+import { ToldRow } from './told-row';
+import type { Clash, RowDifference } from './types';
+import type {
+	Wire,
+	WireClash,
+	WireDifference,
+	WireRelations,
+	WireRow,
+	WireWritten,
 } from './wire';
 
 /** The history of a database in the terms of the models connected to it. */
@@ -28,70 +25,34 @@ export class ConnectedModels implements HistoryModels {
 		return DeleteRules.relations(this.database);
 	}
 
-	show(
-		rows: readonly WireWritten[],
-		stand: () => void,
-		isAsked: boolean,
-	): Promise<{ moved: MovedRow[]; failures: AfterCommitFailure[] }> {
-		return this.outside.show(rows, stand, isAsked);
+	show(rows: readonly WireWritten[], isAsked: boolean): Promise<Shown> {
+		return this.outside.show(rows, isAsked);
 	}
 
-	clash({ id, reason, column, now, step, others, ...row }: WireClash): Clash {
-		const ref = ConnectedModels.ref(row);
+	clash({ id, reason, column, now, step, others, ...ref }: WireClash): Clash {
+		const row = new ToldRow(this.database, ref);
 		const value = (side: Wire | WireRow): unknown =>
 			column === null
-				? ConnectedModels.row(ref.model, side as WireRow | null)
-				: ConnectedModels.value(ref.model, column, side as Wire);
+				? row.row(side as WireRow | null)
+				: row.value(column, side as Wire);
 		return {
-			...ref,
+			...row.ref,
 			id,
 			reason,
-			column,
+			column: column === null ? null : row.column(column),
 			now: value(now),
 			step: value(step),
-			others: others.map(other => ConnectedModels.ref(other)),
+			others: others.map(other => new ToldRow(this.database, other).ref),
 		};
 	}
 
-	difference({ kind, before, after, ...row }: WireDifference): RowDifference {
-		const ref = ConnectedModels.ref(row);
+	difference({ kind, before, after, ...ref }: WireDifference): RowDifference {
+		const row = new ToldRow(this.database, ref);
 		return {
-			...ref,
-			kind,
-			before: ConnectedModels.row(ref.model, before),
-			after: ConnectedModels.row(ref.model, after),
+			...row.ref,
+			kind: row.kind(kind),
+			before: row.row(before),
+			after: row.row(after),
 		};
-	}
-
-	private static ref({ table, key }: WireRowRef): RowRef {
-		const model = DeleteRules.classesOver(table)[0] ?? null;
-		return { table, model, key: ConnectedModels.row(model, key) ?? {} };
-	}
-
-	private static row(
-		model: ModelClass | null,
-		row: WireRow | null,
-	): Record<string, unknown> | null {
-		if (row === null) return null;
-		return Object.fromEntries(
-			Object.entries(row).map(([column, value]) => [
-				column,
-				ConnectedModels.value(model, column, value),
-			]),
-		);
-	}
-
-	/** As the model reads the column; as it is stored where no model does, or the model refuses it. */
-	private static value(
-		model: ModelClass | null,
-		column: string,
-		value: Wire,
-	): unknown {
-		const stored = decodeWire(value);
-		try {
-			return model ? model.table.column(column).decode(stored) : stored;
-		} catch {
-			return stored;
-		}
 	}
 }

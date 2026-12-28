@@ -6,6 +6,7 @@ import type { ModelClass } from './types';
 const HELD = [
 	'$attributes',
 	'$relations',
+	'$versions',
 	'$signals',
 	'$draft',
 	'$exists',
@@ -21,11 +22,12 @@ const HELD = [
  * is called on it runs there, so whoever holds it follows the row.
  */
 export class StandIns {
-	/** `second` stands for `model` from now on, which takes the edits made on it. `modelPrototype` is `Model`'s own. */
+	/** `second` stands for `model` from now on, which takes the edits made on it and the versions loaded for it. `modelPrototype` is `Model`'s own. */
 	static make(second: Model, model: Model, modelPrototype: object): void {
 		const { $signals } = second;
 		const shown = model.$attributes.shownSnapshot();
 		model.$attributes.takeEdits(second.$attributes);
+		model.$versions.takeFrom(second.$versions);
 		second.$discard();
 		DraftReaders.end(second);
 
@@ -47,6 +49,7 @@ export class StandIns {
 		const columns = [...table.columns.keys()];
 		$signals.gone([...columns, ...Object.keys(relations)]);
 		$signals.edited(columns);
+		$signals.versionsLoaded();
 	}
 
 	/** The model `given` stands for, as a draft does for its own; `given` itself for any other. */

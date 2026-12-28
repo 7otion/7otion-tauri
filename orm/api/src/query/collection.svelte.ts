@@ -193,16 +193,18 @@ export interface Judge<M extends Model> {
 	load(rows: readonly M[]): Promise<void>;
 }
 
-/** Whether a change to `column` may change what `source` fetches. */
+/** Whether a change to what is held in `held` may change what `source` fetches. */
 export function decidedBy(
 	source: Pick<Source<any>, 'modelClass' | 'decidingColumns'>,
-	column: string,
+	held: string,
 ): boolean {
 	const columns = source.decidingColumns;
+	const { table } = source.modelClass;
+	const column = table.shownIn(held);
 	return (
 		columns === null ||
 		columns.includes(column) ||
-		columns.includes(`${source.modelClass.table.name}.${column}`)
+		columns.includes(`${table.name}.${column}`)
 	);
 }
 

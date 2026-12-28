@@ -5,6 +5,7 @@ import type { ModelQuery } from '../query/model-query';
 import type { AnyRelation } from '../relations/relation';
 import type { Column } from '../schema/column';
 import type { Table, TableDefinition } from '../schema/table';
+import type { LanguageSource } from '../translate/language-source';
 import type { Model } from './model';
 
 export type InferColumns<C> = {
@@ -222,6 +223,8 @@ export interface ModelRef<M extends Model = Model> {
 	readonly mutators?: Mutators<any>;
 	/** @internal */
 	readonly $generation: number;
+	/** @internal The language its rows are read in, where it is a version of a model. */
+	readonly $language: LanguageSource | null;
 	/** @internal */
 	readonly $events: EventRegistry;
 	readonly events?: ModelEvents<any>;

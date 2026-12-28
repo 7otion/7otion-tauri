@@ -13,16 +13,17 @@ A `Database` is one SQLite file. Nothing opens until the first statement. The
 first statement after `Model.connect` checks the file's foreign keys against the
 models' `onDelete` rules first ([Relationships](relationships.md)).
 
-| option          | default | meaning                                                          |
-| --------------- | ------- | ---------------------------------------------------------------- |
-| `path`          | —       | Relative to the app's data directory unless absolute.            |
-| `migrations`    | none    | The migration set to run on open, as registered in Rust.         |
-| `namespace`     | `path`  | Prefix for the keys of values its stores keep, whatever backend. |
-| `pragmas`       | none    | Extra pragmas, run after the defaults.                           |
-| `writerWaitMs`  | `10000` | How long a write waits for the writer before failing as `busy`.  |
-| `readers`       | `4`     | Number of read-only connections.                                 |
-| `key`           | none    | SQLCipher key. Needs the crate's `encryption` feature.           |
-| `loggerEnabled` | `false` | Log every statement to the console.                              |
+| option          | default | meaning                                                              |
+| --------------- | ------- | -------------------------------------------------------------------- |
+| `path`          | —       | Relative to the app's data directory unless absolute.                |
+| `migrations`    | none    | The migration set to run on open, as registered in Rust.             |
+| `mainLanguage`  | none    | The language of a new file's rows ([Translations](translations.md)). |
+| `namespace`     | `path`  | Prefix for the keys of values its stores keep, whatever backend.     |
+| `pragmas`       | none    | Extra pragmas, run after the defaults.                               |
+| `writerWaitMs`  | `10000` | How long a write waits for the writer before failing as `busy`.      |
+| `readers`       | `4`     | Number of read-only connections.                                     |
+| `key`           | none    | SQLCipher key. Needs the crate's `encryption` feature.               |
+| `loggerEnabled` | `false` | Log every statement to the console.                                  |
 
 Files open in WAL mode with foreign keys on. Prefer passing an encryption key
 from Rust; one passed from JavaScript crosses IPC, and a warning is logged.

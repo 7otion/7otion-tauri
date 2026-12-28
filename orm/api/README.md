@@ -127,6 +127,7 @@ refetching.
 - [Model events](docs/events.md)
 - [Transactions](docs/transactions.md)
 - [History](docs/history.md)
+- [Translations](docs/translations.md)
 - [Svelte](docs/svelte.md)
 - [State](docs/state.md)
 - [Testing an app](docs/testing.md)

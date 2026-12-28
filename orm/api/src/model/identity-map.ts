@@ -288,6 +288,23 @@ export class IdentityMap {
 		);
 	}
 
+	/** Every instance of `modelClass` held, and those held when their rows were deleted. */
+	known<M extends Model>(modelClass: ModelClass<M>): M[] {
+		const known = [this.held, this.departed].flatMap(rows =>
+			[...(rows.get(modelClass)?.values() ?? [])].flatMap(
+				ref => (ref.deref() as M | undefined) ?? [],
+			),
+		);
+		return [...new Set(known)];
+	}
+
+	/** Whether an instance of the row `signature` is held, or was when it was deleted. */
+	knows(modelClass: object, signature: string): boolean {
+		return [this.held, this.departed].some(
+			rows => rows.get(modelClass)?.get(signature)?.deref() !== undefined,
+		);
+	}
+
 	private pass(
 		modelClass: object,
 		signature: string,

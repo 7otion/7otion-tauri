@@ -12,10 +12,13 @@ import {
 	type Codec,
 	type Collection,
 	type Draft,
+	type Languages,
 	type ModelEvents,
 	type ModelQuery,
 	type Shared,
 	type Transaction,
+	type TranslationProgress,
+	type TranslationState,
 } from '@7otion-tauri/orm';
 
 class Money {
@@ -54,7 +57,7 @@ class Book extends Model<typeof Book.schema> {
 			price: Column.custom(MoneyCodec),
 			in_print: Column.boolean(),
 			meta: Column.json<{ pages: number }>().nullable(),
-			state: Column.text<'draft' | 'final'>(),
+			stage: Column.text<'draft' | 'final'>(),
 			created_at: Column.date('unix'),
 			updated_at: Column.date('unix'),
 		},
@@ -188,9 +191,80 @@ export async function usage(): Promise<void> {
 	const db = new Database({
 		path: 'library.sqlite',
 		pragmas: { synchronous: 'NORMAL' },
+		mainLanguage: 'en',
 		loggerEnabled: true,
 	});
 	Model.connect(db);
+
+	const languages: Languages = Model.database.languages;
+	const main: string | null = languages.main;
+	const codes: readonly string[] = languages.all;
+	await languages.add('fr');
+	await db.transaction(tx => languages.remove('fr', tx));
+	// @ts-expect-error a language is added, not put in the list
+	languages.all.push('ar');
+	// @ts-expect-error the main language is named as the file is opened
+	languages.main = 'fr';
+	void [main, codes];
+
+	const shelf = await Author.query()
+		.with({ books: query => query.withLanguages('fr') })
+		.withLanguages('fr', 'ar')
+		.toArray();
+	const french: Author = shelf[0]!.in('fr');
+	const frenchName: string = french.name;
+	const spoken: string | null = french.language;
+	await shelf[0]!.loadLanguages('fr', 'ar');
+	await db.transaction(tx => shelf[0]!.loadLanguages(tx, 'fr'));
+	french.draft().name = 'Anne';
+	const translated: Author = await french.save();
+	await french.save('name');
+	await french.update({ name: '' });
+	await db.transaction(tx => french.update({ name: 'Anne' }, tx));
+	french.discard('name');
+	const [moved] = await db.history.undo();
+	const movedIn: string | null = moved!.model.language;
+	const [changed] = await db.history.changes(db.history.current);
+	const changedIn: string | null = changed!.language;
+	void [translated, movedIn, changedIn];
+
+	const state: TranslationState = french.state('name');
+	const isDone: boolean = french.state('name') === 'current';
+	const madeFrom: string | null = french.madeFrom('name');
+	const confirmed: Author = await french.confirm('name');
+	const cleared: Author = await french.clear('name');
+	const confirmedAll: Author = await shelf[0]!.confirmTranslations('name');
+	await db.transaction(async tx => {
+		await french.confirm('name', tx);
+		await french.clear('name', tx);
+		await shelf[0]!.confirmTranslations('name', tx);
+	});
+	const outdated: Author[] = await Author.query()
+		.where('id', '>', 1)
+		.whereTranslation('fr', 'outdated')
+		.where(group =>
+			group
+				.whereTranslation('fr', 'missing', 'name')
+				.orWhereTranslation('ar', 'missing', 'name'),
+		)
+		.toArray();
+	const progress: TranslationProgress = await languages.progress('fr');
+	const left: number = progress.missing + progress.outdated;
+	// @ts-expect-error a state is one of three words
+	Author.query().whereTranslation('fr', 'stale');
+	// @ts-expect-error a column is one of the model's
+	Author.query().whereTranslation('fr', 'missing', 'nope');
+	// @ts-expect-error as in confirming one
+	await french.confirm('nope');
+	void [state, isDone, madeFrom, confirmed, cleared, confirmedAll];
+	void [outdated, left];
+	// @ts-expect-error a version shows the database, as the row does
+	french.name = 'Anne';
+	// @ts-expect-error the language of a row is not assigned
+	french.language = 'ar';
+	// @ts-expect-error a language is named by its code
+	Author.query().withLanguages(1);
+	void [frenchName, spoken];
 
 	const book = await Book.create({
 		author_id: 1,

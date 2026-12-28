@@ -1,5 +1,6 @@
 import type { Statement, StatementSource, Value } from '../database/statement';
 import { QueryError } from '../errors';
+import type { LanguageSource } from '../translate/language-source';
 import {
 	Conditions,
 	type CellReader,
@@ -46,6 +47,8 @@ type Order =
 
 interface SelectParts {
 	table: string;
+	/** The language its tables are read in; null for what they hold themselves. */
+	language: LanguageSource | null;
 	distinct: boolean;
 	/** Empty selects every column. */
 	columns: readonly Selection[];
@@ -65,9 +68,14 @@ export class SelectBuilder extends Filtered implements StatementSource {
 		super();
 	}
 
-	static from(table: string): SelectBuilder {
+	/** With `language`, its tables, the joined ones too, are read in that one. */
+	static from(
+		table: string,
+		language: LanguageSource | null = null,
+	): SelectBuilder {
 		return new SelectBuilder({
 			table,
+			language,
 			distinct: false,
 			columns: [],
 			joins: [],
@@ -302,6 +310,7 @@ export class SelectBuilder extends Filtered implements StatementSource {
 	others(): object[] {
 		return [
 			...this.parts.where.others(),
+			...this.parts.having.others(),
 			...this.parts.orderBy.flatMap(entry =>
 				entry.kind === 'raw' ? [...(entry.reads?.others ?? [])] : [],
 			),
@@ -366,8 +375,8 @@ export class SelectBuilder extends Filtered implements StatementSource {
 			'SELECT',
 			parts.distinct ? 'DISTINCT' : '',
 			SelectBuilder.writeSelection(parts.columns, writer),
-			`FROM ${writer.identifier(parts.table)}`,
-			...parts.joins.map(join => SelectBuilder.writeJoin(join, writer)),
+			`FROM ${this.writeTable(parts.table, writer)}`,
+			...parts.joins.map(join => this.writeJoin(join, writer)),
 			SelectBuilder.clause('WHERE', parts.where.write(writer)),
 			parts.groupBy.length > 0
 				? `GROUP BY ${writer.identifiers(parts.groupBy)}`
@@ -446,9 +455,16 @@ export class SelectBuilder extends Filtered implements StatementSource {
 			.join(', ');
 	}
 
-	private static writeJoin(join: Join, writer: SqlWriter): string {
+	private writeTable(table: string, writer: SqlWriter): string {
+		const { language } = this.parts;
+		return language
+			? language.write(table, writer)
+			: writer.identifier(table);
+	}
+
+	private writeJoin(join: Join, writer: SqlWriter): string {
 		return (
-			`${join.type.toUpperCase()} JOIN ${writer.identifier(join.table)} ` +
+			`${join.type.toUpperCase()} JOIN ${this.writeTable(join.table, writer)} ` +
 			`ON ${writer.identifier(join.left)} ${join.operator} ${writer.identifier(join.right)}`
 		);
 	}

@@ -2,6 +2,7 @@ import type { Value } from '../database/statement';
 import { OrmError, QueryError } from '../errors';
 import type { Model } from '../model/model';
 import type {
+	ColumnKey,
 	ColumnRef,
 	ColumnsOf,
 	ModelClass,
@@ -16,6 +17,8 @@ import type {
 import type { EagerConstraint } from '../relations/relation';
 import type { Table } from '../schema/table';
 import type { CompareOperator, Conditions, WhereArgs } from '../sql/conditions';
+import type { TranslationState } from '../translate/layout';
+import { StateCondition } from '../translate/state-condition';
 import type { ModelQuery } from './model-query';
 import { rawReads, type RawOptions } from './reads';
 
@@ -256,6 +259,23 @@ export abstract class ModelFilter<M extends Model, R = any> {
 		return this.has('or', true, relation, constraint);
 	}
 
+	/** The rows whose translation in `language` is in `state`: that of `column`, or without one that of any translated column. */
+	whereTranslation(
+		language: string,
+		state: TranslationState,
+		column?: ColumnKey<M>,
+	): this {
+		return this.translation('and', language, state, column);
+	}
+
+	orWhereTranslation(
+		language: string,
+		state: TranslationState,
+		column?: ColumnKey<M>,
+	): this {
+		return this.translation('or', language, state, column);
+	}
+
 	/** A composite key takes its values in declaration order. */
 	whereKey(primaryKey: PrimaryKeyOf<M>): this {
 		const columns = this.table.primaryKey.columns;
@@ -341,6 +361,29 @@ export abstract class ModelFilter<M extends Model, R = any> {
 				subquery,
 				columns,
 				others,
+			),
+		);
+	}
+
+	private translation(
+		connector: 'and' | 'or',
+		language: string,
+		state: TranslationState,
+		column: string | undefined,
+	): this {
+		const condition = new StateCondition(
+			this.modelClass,
+			language,
+			state,
+			column ?? null,
+		);
+		return this.withConditions(
+			this.conditions.exists(
+				connector,
+				false,
+				condition,
+				this.table.primaryKey.columns,
+				[condition],
 			),
 		);
 	}
@@ -457,7 +500,7 @@ export abstract class ModelFilter<M extends Model, R = any> {
 					'Compare with null to match a missing value.',
 			);
 		}
-		return this.table.column(name).encode(value);
+		return this.table.column(this.table.shownAs(name)).encode(value);
 	}
 }
 

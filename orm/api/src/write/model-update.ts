@@ -12,6 +12,7 @@ import type { Conditions } from '../sql/conditions';
 import type { Values } from '../sql/insert';
 import { UpdateBuilder } from '../sql/update';
 import { UpdateManyBuilder } from '../sql/update-many';
+import { TextWriter } from '../translate/text-writer';
 import { WriteLifecycle, type Landed } from './write-lifecycle';
 
 /** One model's row, ready to send. */
@@ -27,6 +28,14 @@ interface PlannedRow<M> {
 	rekeyed: boolean;
 	/** A `:before` handler edited the model, so its values are not `values` alone. */
 	edited: boolean;
+}
+
+/** What the database said of the rows sent. */
+export interface Answered<M> {
+	/** The models whose rows were not there. */
+	missing: M[];
+	/** By model, the columns the database computes. */
+	computed: Map<M, Record<string, unknown>>;
 }
 
 /**
@@ -99,7 +108,8 @@ export class ModelUpdate<M extends Model> {
 					{
 						tx,
 						models: changed,
-						oneStatement: changed.length === 1,
+						oneStatement:
+							changed.length === 1 && !this.modelClass.$language,
 					},
 					async lifecycle =>
 						result(await this.within(lifecycle, changed)),
@@ -350,13 +360,16 @@ export class ModelUpdate<M extends Model> {
 		];
 	}
 
-	/** Sends the UPDATEs, and returns the models whose rows turned out to be missing. */
+	/** Sends the UPDATEs, or for versions what writes their texts. */
 	private async send(
 		rows: readonly PlannedRow<M>[],
 		stamp: Record<string, unknown>,
 		{ tx, hadBeforeHandler }: WriteLifecycle<M>,
-	): Promise<{ missing: M[]; computed: Map<M, Record<string, unknown>> }> {
-		const { table, database } = this.modelClass;
+	): Promise<Answered<M>> {
+		const { table, database, $language } = this.modelClass;
+		if ($language)
+			return new TextWriter(this.modelClass, $language, tx).write(rows);
+
 		const stamped = table.encode(stamp);
 		const missing: M[] = [];
 		const computed = new Map<M, Record<string, unknown>>();

@@ -12,6 +12,7 @@ import type {
 	Patch,
 } from '../model/types';
 import { HasMany, MorphMany } from '../relations/has';
+import { refuseMember, refuseRelation } from '../translate/refusals';
 import { FreshModels } from './fresh-models';
 import { ModelDelete } from './model-delete';
 import { ModelInsert } from './model-insert';
@@ -64,7 +65,9 @@ export class RelationWriter<R extends Model> {
 		private readonly parent: Model,
 		private readonly name: string,
 	) {
-		const relation = (parent.constructor as ModelClass).$relation(name);
+		const parentClass = parent.constructor as ModelClass;
+		refuseRelation(parentClass, name);
+		const relation = parentClass.$relation(name);
 		if (!(relation instanceof HasMany)) {
 			throw new OrmError(
 				`[orm] '${name}' has no set to sync: sync() is for hasMany and morphMany, ` +
@@ -329,6 +332,7 @@ export class RelationWriter<R extends Model> {
 
 		if (!RelationWriter.isModel(member))
 			return member as Record<string, unknown>;
+		refuseMember(member.constructor as ModelClass, this.name);
 
 		// A member given as a model loses its generated id: that id is the model's own row,
 		// which may belong to another parent. The member is matched by its match columns instead.

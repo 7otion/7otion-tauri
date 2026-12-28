@@ -15,17 +15,19 @@ export interface Step {
 	readonly isClosed: boolean;
 }
 
-/** A row that going through the history changed. */
+/** A row that going through the history changed. For a translation, the row's version in its language, `updated`. */
 export interface MovedRow {
 	readonly kind: WriteKind;
 	readonly model: Model;
 }
 
-/** A row by its key, of a table no model may be known for. */
+/** A row by its key, of a table no model may be known for; a translation is told as its row in another language. */
 export interface RowRef {
 	readonly table: string;
 	readonly model: ModelClass | null;
 	readonly key: Readonly<Record<string, unknown>>;
+	/** The main language for the row itself, null where the file has none. */
+	readonly language: string | null;
 }
 
 /** A row two steps differ in. */

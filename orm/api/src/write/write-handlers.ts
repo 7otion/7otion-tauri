@@ -22,19 +22,26 @@ export class WriteHandlers {
 		deleted: DELETE_VERBS,
 	};
 
-	readonly verbs: readonly EventVerb[];
-	private readonly taken = new Map<string, Handlers>();
+	/** For a write no event tells of. */
+	static readonly none = new WriteHandlers([], new Map());
 
-	constructor(modelClass: ModelClass<any>, kind: WriteKind) {
-		this.verbs = WriteHandlers.VERBS[kind];
-		for (const verb of this.verbs) {
+	private constructor(
+		readonly verbs: readonly EventVerb[],
+		private readonly taken: ReadonlyMap<string, Handlers>,
+	) {}
+
+	static of(modelClass: ModelClass<any>, kind: WriteKind): WriteHandlers {
+		const verbs = WriteHandlers.VERBS[kind];
+		const taken = new Map<string, Handlers>();
+		for (const verb of verbs) {
 			for (const moment of ['before', 'after', 'committed'] as const) {
-				this.taken.set(
+				taken.set(
 					`${verb}:${moment}`,
 					modelClass.$events.handlersFor(`${verb}:${moment}`),
 				);
 			}
 		}
+		return new WriteHandlers(verbs, taken);
 	}
 
 	of(verb: EventVerb, moment: EventMoment): Handlers {

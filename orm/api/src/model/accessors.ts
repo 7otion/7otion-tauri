@@ -52,9 +52,11 @@ export class Accessors {
 				configurable: true,
 				get(this: Model) {
 					this.$assertReadable();
-					if (isMade) this.$signals.readEdit(column);
-					else this.$signals.readColumn(column);
-					return this.$attributes.committedValue(column);
+					const { table: own } = this.constructor as ModelClass;
+					const held = own.shownAs(column);
+					if (isMade) this.$signals.readEdit(held);
+					else this.$signals.readColumn(held);
+					return this.$attributes.committedValue(held);
 				},
 				set(this: Model) {
 					throw new OrmError(

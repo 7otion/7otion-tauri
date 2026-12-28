@@ -36,7 +36,11 @@ export class Table {
 	private resolvedReads: readonly Read[] | null = null;
 
 	/** `owner` is the model declaring it, which errors about a column's values name. */
-	constructor(definition: TableDefinition<any>, owner = definition.table) {
+	constructor(
+		/** @internal */
+		readonly definition: TableDefinition<any>,
+		owner = definition.table,
+	) {
 		this.name = definition.table;
 		this.columns = new Map(
 			Object.entries(definition.columns as Record<string, Column>).map(
@@ -77,6 +81,41 @@ export class Table {
 	column(name: string): Column {
 		return this.columns.get(name) ?? Column.undeclared;
 	}
+
+	/** @internal The column that holds what a model shows in `column`. */
+	shownAs(column: string): string {
+		return column;
+	}
+
+	/** @internal The column that what is held in `held` shows in. */
+	shownIn(held: string): string {
+		return held;
+	}
+
+	/** @internal Those of `values` whose columns are the model's own. */
+	own<T>(values: Readonly<Record<string, T>>): Readonly<Record<string, T>> {
+		return values;
+	}
+
+	/** @internal A row's `values` as a model shows them. */
+	shown(
+		values: Readonly<Record<string, unknown>>,
+	): Readonly<Record<string, unknown>> {
+		return values;
+	}
+
+	/** @internal Whether a draft hands out its own copy of an object in `column`, to edit in place. */
+	isEditedInPlace(column: string): boolean {
+		return this.column(column).copiedByDraft;
+	}
+
+	/** @internal Whether the mutator of a column is for `value`. */
+	isForMutator(value: unknown): boolean {
+		return value !== undefined;
+	}
+
+	/** @internal Refuses a column whose value is another table's to change. */
+	assertChangeable(_column: string): void {}
 
 	qualified(column: string): string {
 		return this.columns.has(column) ? `${this.name}.${column}` : column;
@@ -154,6 +193,13 @@ export class Table {
 		return this.signature(
 			columns,
 			columns.map(column => values[column]),
+		);
+	}
+
+	/** `key`, in the order of the key columns, by their names. */
+	keyValues<T>(key: readonly T[]): Record<string, T> {
+		return Object.fromEntries(
+			this.primaryKey.columns.map((name, index) => [name, key[index]!]),
 		);
 	}
 

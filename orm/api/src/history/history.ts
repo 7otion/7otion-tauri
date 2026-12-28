@@ -7,6 +7,7 @@ import {
 	OrmError,
 	type AfterCommitFailure,
 } from '../errors';
+import { LiveRegistry } from '../query/live';
 import { Signal } from '../reactivity/signal.svelte';
 import type {
 	Clash,
@@ -28,18 +29,20 @@ import type {
 	WireWritten,
 } from './wire';
 
+/** @internal The rows shown, by their models, and what failed after. */
+export interface Shown {
+	moved: MovedRow[];
+	failures: AfterCommitFailure[];
+}
+
 /** @internal The models connected to the database, as its history needs them. */
 export interface HistoryModels {
 	relations(): WireRelations;
 	/**
-	 * Makes the models show `rows` as they are now, and `stand` with them. Unless `isAsked`, rows
-	 * nothing on the page follows are left out.
+	 * Makes the models show `rows` as they are now, in a turn of the live registry. Unless
+	 * `isAsked`, rows nothing on the page follows are left out.
 	 */
-	show(
-		rows: readonly WireWritten[],
-		stand: () => void,
-		isAsked: boolean,
-	): Promise<{ moved: MovedRow[]; failures: AfterCommitFailure[] }>;
+	show(rows: readonly WireWritten[], isAsked: boolean): Promise<Shown>;
 	clash(clash: WireClash): Clash;
 	difference(difference: WireDifference): RowDifference;
 }
@@ -165,16 +168,28 @@ export class History {
 		rows: readonly WireWritten[],
 		position: Position | null,
 	): Promise<AfterCommitFailure[]> {
-		if (!this.models) {
-			this.$stand(position);
-			return [];
-		}
-		const { failures } = await this.models.show(
-			rows,
-			() => this.$stand(position),
-			false,
-		);
+		const { failures } = await this.told(rows, position, false);
 		return failures;
+	}
+
+	/**
+	 * Every row the ORM of this page did not write itself passes here, whether or not models are
+	 * connected. Runs in a turn, after every earlier commit, and shows all of it at once.
+	 */
+	private told(
+		rows: readonly WireWritten[],
+		position: Position | null,
+		isAsked: boolean,
+	): Promise<Shown> {
+		return LiveRegistry.of(this.database).commit(async () => {
+			this.$stand(position);
+			const failures = await this.database.languages.$follow(rows);
+			const shown = await this.models?.show(rows, isAsked);
+			return {
+				moved: shown?.moved ?? [],
+				failures: [...failures, ...(shown?.failures ?? [])],
+			};
+		});
 	}
 
 	private async travel(
@@ -191,7 +206,7 @@ export class History {
 				moved.clashes.map(clash => models.clash(clash)),
 			);
 		}
-		return this.shown(models, moved, rows => rows);
+		return this.shown(moved, rows => rows);
 	}
 
 	private async repeat(
@@ -213,19 +228,14 @@ export class History {
 				clashes: moved.clashes.map(clash => models.clash(clash)),
 			};
 		}
-		return this.shown(models, moved, rows => ({ rows, clashes: [] }));
+		return this.shown(moved, rows => ({ rows, clashes: [] }));
 	}
 
 	private async shown<T>(
-		models: HistoryModels,
 		{ rows, position }: WireMoved,
 		answer: (rows: MovedRow[]) => T,
 	): Promise<T> {
-		const { moved, failures } = await models.show(
-			rows,
-			() => this.$stand(position),
-			true,
-		);
+		const { moved, failures } = await this.told(rows, position, true);
 		const result = answer(moved);
 		if (failures.length > 0) throw new AfterCommitError(result, failures);
 		return result;

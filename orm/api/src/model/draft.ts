@@ -61,7 +61,7 @@ export class Drafts {
 				if (typeof key !== 'string')
 					return Reflect.get(target, key, target);
 				if (key in staged) return staged[key];
-				if (table.has(key) && table.column(key).copiedByDraft) {
+				if (table.has(key) && table.isEditedInPlace(key)) {
 					const shown = model.$attributes.draftValue(key);
 					if (shown !== null && typeof shown === 'object') {
 						staged[key] = table.column(key).snapshot(shown);
@@ -86,7 +86,10 @@ export class Drafts {
 				: given;
 			const mutator = mutators?.[column] as
 				((value: unknown, draft: Model) => unknown) | undefined;
-			const mutated = mutator ? mutator(value, stand) : value;
+			const mutated =
+				mutator && table.isForMutator(value)
+					? mutator(value, stand)
+					: value;
 			staged[column] = model.$attributes.assignable(column, mutated);
 		}
 		for (const [column, copy] of copies) {
@@ -117,8 +120,10 @@ export class Drafts {
 		modelPrototype: object,
 	): object {
 		const prototype = Object.create(modelClass.prototype);
+		const { table } = modelClass;
 
-		for (const [column, type] of modelClass.table.columns) {
+		for (const [column, type] of table.columns) {
+			const isEditedInPlace = table.isEditedInPlace(column);
 			Object.defineProperty(prototype, column, {
 				configurable: true,
 				get(this: DraftWithOwner) {
@@ -128,7 +133,7 @@ export class Drafts {
 					DraftReaders.read(owner, column);
 					const value = owner.$attributes.draftValue(column);
 					if (
-						!type.copiedByDraft ||
+						!isEditedInPlace ||
 						value === null ||
 						typeof value !== 'object'
 					)
@@ -147,7 +152,7 @@ export class Drafts {
 
 					if (
 						mutator &&
-						value !== undefined &&
+						table.isForMutator(value) &&
 						!Drafts.mutating.has(owner)
 					) {
 						Drafts.mutating.add(owner);

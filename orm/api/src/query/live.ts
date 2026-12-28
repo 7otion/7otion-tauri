@@ -206,6 +206,16 @@ export class LiveRegistry {
 		return lives;
 	}
 
+	/** Asks again for every value the rows of `classes` decide. Runs in a turn. The failures, but for values released before they failed. */
+	refetch(classes: readonly object[]): Promise<unknown[]> {
+		const lives = new Set(
+			classes.flatMap(modelClass => this.under(modelClass)),
+		);
+		return this.settled(
+			[...lives].map(live => [live, () => live.refetch()]),
+		);
+	}
+
 	/** Runs every one of `work` together; the failures, but for values released before they failed. */
 	private async settled(
 		work: readonly (readonly [Live, () => Promise<void>])[],

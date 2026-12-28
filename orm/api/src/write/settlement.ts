@@ -6,8 +6,8 @@ import { IdentityMap } from '../model/identity-map';
 import type { Model } from '../model/model';
 import type { ModelClass } from '../model/types';
 import { LiveRegistry, type Entry } from '../query/live';
-import type { Table } from '../schema/table';
 import { Adoption } from './adoption';
+import { VersionWrites } from './version-writes';
 
 /** A `:committed` handler, queued when its write began; `entries` are filled in once the write landed. */
 export interface QueuedHandler {
@@ -37,7 +37,7 @@ export class Settlement {
 	private readonly write: number;
 	/** Lets go of who held which key since before its first write landed. */
 	private forgetKeys = () => {};
-	/** The rows it writes, by table and key. */
+	/** The rows it writes, and the versions of rows. */
 	private readonly rows = new Set<string>();
 	/** What to do in its turn once it is over, whether it commits or not. */
 	private readonly afterwards = new Set<
@@ -92,32 +92,40 @@ export class Settlement {
 
 	/** Nothing is left to settle. */
 	drop(): void {
-		Settlement.underWay.get(this.database)?.delete(this);
+		this.leave();
 		this.forgetKeys();
+	}
+
+	private leave(): void {
+		Settlement.underWay.get(this.database)?.delete(this);
 	}
 
 	/** Notes the rows a write of it changes. */
 	concerns(models: readonly Model[]): void {
 		for (const model of models) {
-			const { table } = model.constructor as ModelClass;
 			const signature = model.$attributes.persistedKeySignature();
-			if (signature !== null)
-				this.rows.add(Settlement.rowOf(table, signature));
+			if (signature === null) continue;
+			const modelClass = model.constructor as ModelClass;
+			this.rows.add(Settlement.rowOf(modelClass, signature));
 		}
 	}
 
-	private static rowOf(table: Table, signature: string): string {
-		return `${table.name}/${signature}`;
+	/** A version of a row is written apart from the row, and from its other versions. */
+	private static rowOf(
+		{ table, $language }: ModelClass<any>,
+		signature: string,
+	): string {
+		return JSON.stringify([table.name, $language?.code ?? null, signature]);
 	}
 
-	/** Runs `work` in the turn of every settlement under way that writes the row `signature` of `table`, once it is over. */
+	/** Runs `work` in the turn of every settlement under way that writes the row `signature` of `modelClass`, once it is over. */
 	static after(
 		database: Database,
-		table: Table,
+		modelClass: ModelClass<any>,
 		signature: string,
 		work: () => Promise<AfterCommitFailure[]>,
 	): void {
-		const row = Settlement.rowOf(table, signature);
+		const row = Settlement.rowOf(modelClass, signature);
 		for (const settlement of Settlement.underWay.get(database) ?? []) {
 			if (settlement.rows.has(row)) settlement.afterwards.add(work);
 		}
@@ -174,6 +182,8 @@ export class Settlement {
 
 	/** Makes the models true, in the commit's turn; what it returns runs the `:committed` handlers. */
 	async settle(): Promise<() => Promise<AfterCommitFailure[]>> {
+		// What is read from here on has its writes.
+		this.leave();
 		const failures: AfterCommitFailure[] = [];
 		const handlers = this.handlers.splice(0);
 		const { shared } = await this.madeTrue(failures).finally(() =>
@@ -186,10 +196,11 @@ export class Settlement {
 				if (told.length === 0) continue;
 				try {
 					await handler(
-						told.map(
-							entry =>
-								[shared(entry).model, entry.changes] as const,
-						),
+						told.map(entry => {
+							const { model, changes } = shared(entry);
+							const { table } = model.constructor as ModelClass;
+							return [model, table.own(changes)] as const;
+						}),
 						queued.shared,
 					);
 				} catch (error) {
@@ -243,6 +254,11 @@ export class Settlement {
 		}
 		const registry = LiveRegistry.of(this.database);
 		failures.push(...(await adoption.seconds.loadRelations()));
+		failures.push(
+			...(await new VersionWrites(this.database).written(
+				written.map(shared),
+			)),
+		);
 		for (const error of await registry.reconcile(entries, this.write)) {
 			failures.push({ source: 'collections', error });
 		}
