@@ -28,6 +28,7 @@ const BunWebSocket = WebSocket as unknown as new (
 ) => WebSocket;
 const LISTENING = /ws:\/\/[^\s/]+\/ipc/;
 const READY = '[harness] ready';
+const ENDED = '[test] The harness process ended.';
 /** A run's root in the temp folder: this, its process id, `-` and random letters. */
 const ROOT_PREFIX = '7otion-tauri-orm-';
 const ROOT = new RegExp(`^${ROOT_PREFIX}(\\d+)-`);
@@ -106,6 +107,7 @@ export class CrateProcess {
 	private readonly connections = new Map<string, Sqlite>();
 	private next = 1;
 	private stopped = false;
+	private isCut = false;
 	private disposed: Promise<void> | null = null;
 	private reading!: Promise<void>;
 	private readonly socket: Promise<WebSocket>;
@@ -248,6 +250,12 @@ export class CrateProcess {
 		}
 	}
 
+	/** Whether the harness is no longer there to answer: Bun kills it with a test that ran out of time. */
+	get hasEnded(): boolean {
+		const { exitCode, signalCode } = this.process;
+		return this.isCut || exitCode !== null || signalCode !== null;
+	}
+
 	/** Everything `dispose` does that an exit handler can do, which cannot await: files the harness still holds stay. */
 	kill(): void {
 		this.stop();
@@ -314,6 +322,7 @@ export class CrateProcess {
 		options?: InvokeOptions,
 	): Promise<unknown> {
 		const socket = await this.socket;
+		if (this.hasEnded) throw new Error(ENDED);
 		const id = this.next++;
 		const settled = new Promise((answer, fail) => {
 			this.waiting.set(id, { resolve: answer, reject: fail });
@@ -373,11 +382,9 @@ export class CrateProcess {
 					this.settle(JSON.parse(String(event.data)) as Answer),
 				);
 				socket.addEventListener('close', () => {
-					for (const call of this.waiting.values()) {
-						call.reject(
-							new Error('[test] The harness process ended.'),
-						);
-					}
+					this.isCut = true;
+					for (const call of this.waiting.values())
+						call.reject(new Error(ENDED));
 					this.waiting.clear();
 				});
 			};

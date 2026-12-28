@@ -42,9 +42,14 @@ export const crate = {
 
 	/**
 	 * One crate for the whole run, reset between tests. Spawning the mock Tauri app costs
-	 * about as much as a test does, so a process per test is the suite's whole runtime.
+	 * about as much as a test does, so a process per test is the suite's whole runtime. One that
+	 * has ended is replaced, so what ended it fails its own test alone.
 	 */
 	open(): CrateProcess {
+		if (running?.hasEnded) {
+			running.kill();
+			running = null;
+		}
 		if (!running) {
 			running = new CrateProcess(crate.binary ?? undefined);
 			const started = running;

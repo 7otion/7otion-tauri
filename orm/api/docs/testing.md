@@ -224,6 +224,9 @@ read only inside a test. Disconnect the models after a test
 (`await Model.disconnect()`) when the next one connects its own; a file the
 harness still holds open stays until the run ends.
 
+Bun ends the harness with a test that runs past its time limit. That test fails, and
+the next one is given a new harness.
+
 Stored values do carry over, and so does a `Store`, which lives for the whole
 run: call `storage.clear()` in `beforeEach` where a store keeps values.
 
