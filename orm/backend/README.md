@@ -347,6 +347,7 @@ other. The crate keeps the rest beside the table:
   [`load`](../api/docs/translations.md) names. A file that has one keeps it, a file that
   translates nothing ignores it, and giving it is no step. `app.sqlite().load` names
   none, so a file only Rust has opened has no main language yet.
+  JavaScript's `languages.changeMain` makes another one the main language.
 - A language keeps its place in the order: one that undo brings back is where it was.
 - The translations of a recorded table are recorded, and the languages are once a
   recorded table is translated. The shown texts never are.

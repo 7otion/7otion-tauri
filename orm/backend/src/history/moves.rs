@@ -337,7 +337,7 @@ async fn carry_out<'s>(
 }
 
 /// Commits what worked, and rolls back what did not or could not be committed.
-async fn end<T>(connection: &mut SqliteConnection, result: Result<T>) -> Result<T> {
+pub(crate) async fn end<T>(connection: &mut SqliteConnection, result: Result<T>) -> Result<T> {
     let committed = match result {
         Ok(value) => sqlx::query("COMMIT")
             .execute(&mut *connection)
@@ -353,7 +353,8 @@ async fn end<T>(connection: &mut SqliteConnection, result: Result<T>) -> Result<
     committed
 }
 
-async fn moved(
+/// Tells the other pages of `rows`, which the page `by` is answered.
+pub(crate) async fn moved(
     teller: &Teller,
     connection: &mut SqliteConnection,
     by: HandleId,

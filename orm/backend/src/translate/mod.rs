@@ -6,6 +6,7 @@ mod key;
 mod language_triggers;
 mod languages;
 mod layout;
+mod main_language;
 mod opening;
 mod pointers;
 mod row_triggers;

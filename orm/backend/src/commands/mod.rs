@@ -1,4 +1,5 @@
 pub(crate) mod begin;
+pub(crate) mod change_main_language;
 pub(crate) mod changes;
 pub(crate) mod clear;
 pub(crate) mod close;

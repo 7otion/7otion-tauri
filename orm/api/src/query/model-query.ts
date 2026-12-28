@@ -128,9 +128,10 @@ export class ModelQuery<M extends Model, R = any>
 	 * and its order go by the texts they show, and so does every relation it loads or asks about.
 	 */
 	in(language: string): this {
-		return this.readIn(
-			new LanguageSource(this.modelClass.database, language),
-		);
+		const { database } = this.modelClass;
+		// Whose rows they are goes by the main language: a store that reads them builds this again once it changes.
+		void database.languages.main;
+		return this.readIn(new LanguageSource(database, language));
 	}
 
 	/** @internal */

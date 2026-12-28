@@ -5,7 +5,7 @@ use super::{CreateTranslated, TABLES, relations};
 use crate::migrate::{Migration, Schema};
 use crate::{Error, migrations};
 
-struct CreateNotes;
+pub(super) struct CreateNotes;
 
 impl Migration for CreateNotes {
     const NAME: &'static str = "create_notes";

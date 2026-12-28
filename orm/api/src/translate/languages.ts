@@ -7,6 +7,7 @@ import {
 	type AfterCommitFailure,
 } from '../errors';
 import type { WireWritten } from '../history/wire';
+import type { Model } from '../model/model';
 import { LiveRegistry } from '../query/live';
 import { Signal } from '../reactivity/signal.svelte';
 import { DeleteBuilder } from '../sql/delete';
@@ -17,8 +18,10 @@ import { ProgressCount, type TranslationProgress } from './progress-count';
 
 /** @internal The models connected to the database, as a change of its languages needs them. */
 export interface LanguageModels {
-	/** The database has got or lost `codes`. Runs in a turn of the live registry. What failed. */
+	/** The database is translated to `codes` now, or no longer. Runs in a turn of the live registry. What failed. */
 	languagesChanged(codes: readonly string[]): Promise<AfterCommitFailure[]>;
+	/** The rows of translated tables, and their versions, that have unsaved edits. */
+	unsavedTexts(): Model[];
 }
 
 /**
@@ -96,6 +99,25 @@ export class Languages {
 			);
 		}
 		await this.written(layout, tx);
+	}
+
+	/**
+	 * Makes `code` the main language: its texts become the rows' own, and those they had a
+	 * translation of them. One step of the history. Refused while a text has no translation in it,
+	 * or a translated row has an unsaved edit. Not to be called inside a transaction, which it would
+	 * wait for.
+	 */
+	async changeMain(code: string): Promise<void> {
+		await this.writable();
+		await this.$assertTranslated(code);
+		this.assertSaved();
+		const { rows, position } = await this.database.$ask(
+			`CHANGE MAIN LANGUAGE TO ${code}`,
+			bridge => bridge.changeMainLanguage(code),
+		);
+		const failures = await this.database.history.$show(rows, position);
+		if (failures.length > 0)
+			throw new AfterCommitError(undefined, failures);
 	}
 
 	/** How far the file is translated to `code`, at this moment: over every translated column of every table. */
@@ -198,19 +220,37 @@ export class Languages {
 
 	/** In a turn of the live registry, so of two reads the later is shown last. */
 	private async read(layout: LanguagesLayout): Promise<AfterCommitFailure[]> {
-		const before = this.codes;
+		const before = this.translated;
 		try {
 			const { main, codes } = await this.stored(layout);
 			this.show(main, codes);
 		} catch (error) {
 			return [{ source: 'languages', error }];
 		}
+		const now = this.translated;
 		const changed = [
-			...before.filter(code => !this.codes.includes(code)),
-			...this.codes.filter(code => !before.includes(code)),
+			...before.filter(code => !now.includes(code)),
+			...now.filter(code => !before.includes(code)),
 		];
 		if (changed.length === 0 || !this.models) return [];
 		return this.models.languagesChanged(changed);
+	}
+
+	/** Every language but the main one. */
+	private get translated(): string[] {
+		return this.codes.filter(code => code !== this.mainCode);
+	}
+
+	/** An edit of a text would come to mean another language. */
+	private assertSaved(): void {
+		const unsaved = this.models?.unsavedTexts() ?? [];
+		if (unsaved.length === 0) return;
+		const names = new Set(unsaved.map(row => row.constructor.name));
+		throw new OrmError(
+			'[orm] The main language cannot change while translated rows have unsaved edits, as ' +
+				`${unsaved.length} of ${[...names].join(', ')} have. Save or discard them first: ` +
+				'Model.unsaved() lists them.',
+		);
 	}
 
 	private async stored(

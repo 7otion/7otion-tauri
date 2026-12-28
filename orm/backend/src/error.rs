@@ -194,6 +194,23 @@ pub enum Error {
     )]
     MainLanguageTranslated { database: String, language: String },
 
+    #[error(
+        "{database} is not translated to {language:?}, so that cannot be made its main language: \
+         name one of its other languages"
+    )]
+    NotTranslatedTo { database: String, language: String },
+
+    #[error(
+        "{language:?} cannot be made the main language while a text has no translation in it; \
+         {count} have none: {places}. Translate them first"
+    )]
+    TextsMissing {
+        language: String,
+        count: i64,
+        /// The table, key and column of the first of them.
+        places: String,
+    },
+
     #[error("no migrations are registered under {0:?}")]
     UnknownMigrations(String),
 
@@ -242,6 +259,8 @@ impl Error {
             | Self::UnknownStep(_)
             | Self::ClosedStep(_)
             | Self::MainLanguageTranslated { .. }
+            | Self::NotTranslatedTo { .. }
+            | Self::TextsMissing { .. }
             | Self::UnknownMigrations(_)
             | Self::MigrationsMismatch { .. } => Code::Misuse,
             _ => Code::Unknown,

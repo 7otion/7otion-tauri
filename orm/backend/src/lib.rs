@@ -91,6 +91,7 @@ impl Builder {
                 commands::changes::changes,
                 commands::steps::steps,
                 commands::clear::clear,
+                commands::change_main_language::change_main_language,
             ])
             .setup(move |app, _api| {
                 let teller = app.clone();

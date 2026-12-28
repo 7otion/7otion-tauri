@@ -12,6 +12,7 @@ import { DeleteRules } from '../relations/delete-rules';
 import type { LanguageModels } from '../translate/languages';
 import {
 	translatedIn,
+	translatedTable,
 	type TranslatedPlace,
 	type TranslationLayout,
 } from '../translate/layout';
@@ -146,6 +147,14 @@ export class VersionWrites implements LanguageModels {
 		return failures;
 	}
 
+	unsavedTexts(): Model[] {
+		const { $layout } = this.database.languages;
+		return this.map.unsaved().filter(row => {
+			const { table } = row.constructor as ModelClass;
+			return $layout && translatedTable($layout, table.name);
+		});
+	}
+
 	/** Shows again what `entriesOf` reads for each version class over `tables`. */
 	private async show(
 		tables: Iterable<string>,
@@ -256,8 +265,11 @@ export class VersionWrites implements LanguageModels {
 			: arrivals.map(arrival => this.rows.gone(versionClass, arrival));
 	}
 
+	/** Whether the file is translated to it: the main language has no versions. */
 	private hasLanguageOf({ $language }: ModelClass<any>): boolean {
-		return this.database.languages.all.includes($language!.code);
+		const { main, all } = this.database.languages;
+		const { code } = $language!;
+		return code !== main && all.includes(code);
 	}
 
 	/** The one the row holds, or else the one held under the key it had. */

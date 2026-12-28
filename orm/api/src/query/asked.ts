@@ -14,6 +14,8 @@ type Constrained = Asked | EagerConstraint | null;
 export class Asked {
 	private constructor(
 		private readonly rowClass: object,
+		/** The language it is read in; null for the main one, whichever that is. */
+		private readonly language: string | null,
 		private readonly generation: number,
 		private readonly statement: Statement,
 		private readonly relations: ReadonlyMap<string, Constrained>,
@@ -33,6 +35,7 @@ export class Asked {
 	sameAs(other: Asked): boolean {
 		return (
 			other.rowClass === this.rowClass &&
+			other.language === this.language &&
 			other.generation === this.generation &&
 			Asked.sameStatement(this.statement, other.statement) &&
 			Collection.same(other.languages, this.languages) &&
@@ -59,6 +62,7 @@ export class Asked {
 		}
 		return new Asked(
 			query.languages.rowClass,
+			query.builder.language?.code ?? null,
 			query.generation,
 			query.toStatement(),
 			relations,

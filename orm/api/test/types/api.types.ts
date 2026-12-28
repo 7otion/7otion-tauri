@@ -201,6 +201,9 @@ export async function usage(): Promise<void> {
 	const codes: readonly string[] = languages.all;
 	await languages.add('fr');
 	await db.transaction(tx => languages.remove('fr', tx));
+	await languages.changeMain('fr');
+	// @ts-expect-error it is a step of its own, in no transaction
+	await db.transaction(tx => languages.changeMain('fr', tx));
 	// @ts-expect-error a language is added, not put in the list
 	languages.all.push('ar');
 	// @ts-expect-error the main language is named as the file is opened

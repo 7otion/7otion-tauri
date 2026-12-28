@@ -1,71 +1,21 @@
-use serde_json::json;
+use serde_json::{Value as JsonValue, json};
 
-use super::super::{TempDirectory, run};
+use super::super::{Relations, Story, TempDirectory, clean, run, wire};
+use super::unrecorded::CreateNotes;
 use super::{Text, Translated};
+use crate::{Error, Result, migrations};
 
-/// Rows whose English says something and that have no French for it.
-const MISSING_FRENCH: &str = r#"SELECT 'projects', "id" FROM "_translation_versions_projects"
-WHERE "$language" = 'fr' AND 'missing' IN ("title$status", "about$status")
-UNION ALL
-SELECT 'lines', "id" FROM "_translation_versions_lines"
-WHERE "$language" = 'fr' AND "text$status" = 'missing'"#;
-
-/// The translated columns, each with its table.
-const COLUMNS: [(&str, &str); 3] = [
-    ("projects", "title"),
-    ("projects", "about"),
-    ("lines", "text"),
-];
-
-/// Titles are unique row by row, and one project's French may be another's English.
-const FREE_TITLES: &str = r#"UPDATE "projects" SET "title" = hex(randomblob(16))
-WHERE "id" IN (SELECT "id" FROM "_translation_texts_projects$title" WHERE "$language" = 'fr')"#;
-
-const MARK_FRENCH: &str = r#"UPDATE "_translation_languages" SET "is_main" = ("code" = 'fr')"#;
-
-/// Makes French the main language in place of English.
-fn to_french() -> Vec<String> {
-    let mut statements = Vec::new();
-    for (table, column) in COLUMNS {
-        statements.extend(translate_from_french(table, column));
+impl Translated {
+    /// Makes `code` the main language. The rows it wrote.
+    async fn change_main(&self, code: &str) -> Result<JsonValue> {
+        let moved = self
+            .story
+            .database
+            .change_main_language(self.story.handle, code)
+            .await?;
+        self.check().await;
+        Ok(clean(wire(moved)))
     }
-    statements.push(FREE_TITLES.to_owned());
-    for (table, column) in COLUMNS {
-        statements.extend(move_french_to_base(table, column));
-    }
-    statements.push(MARK_FRENCH.to_owned());
-    statements
-}
-
-/// Makes the English texts of a column translations of the French ones, and those of a third
-/// language that were current with the English current with the French.
-fn translate_from_french(table: &str, column: &str) -> [String; 2] {
-    let texts = format!("_translation_texts_{table}${column}");
-    [
-        format!(
-            r#"INSERT INTO "{texts}" ("id", "$language", "$text", "$from")
-SELECT b."id", 'en', b."{column}", f."$text" FROM "{table}" AS b
-JOIN "{texts}" AS f ON f."id" = b."id" AND f."$language" = 'fr'
-WHERE b."{column}" <> ''"#
-        ),
-        format!(
-            r#"UPDATE "{texts}" AS t SET "$from" = f."$text"
-FROM "{table}" AS b JOIN "{texts}" AS f ON f."id" = b."id" AND f."$language" = 'fr'
-WHERE t."id" = b."id" AND t."$language" NOT IN ('en', 'fr')
-    AND t."$from" IS b."{column}" COLLATE BINARY"#
-        ),
-    ]
-}
-
-fn move_french_to_base(table: &str, column: &str) -> [String; 2] {
-    let texts = format!("_translation_texts_{table}${column}");
-    [
-        format!(
-            r#"UPDATE "{table}" AS b SET "{column}" = f."$text"
-FROM "{texts}" AS f WHERE f."id" = b."id" AND f."$language" = 'fr'"#
-        ),
-        format!(r#"DELETE FROM "{texts}" WHERE "$language" = 'fr'"#),
-    ]
 }
 
 #[test]
@@ -88,19 +38,43 @@ fn the_main_language_changes_and_changes_back_with_undo() {
         ] {
             translated.translate(&text, translation).await;
         }
+        let before = translated.all().await;
+        let refused = translated.change_main("fr").await.unwrap_err();
         assert_eq!(
-            translated.found(MISSING_FRENCH, None).await,
-            json!([["lines", 2]])
+            refused.to_string(),
+            "\"fr\" cannot be made the main language while a text has no translation in it; \
+             1 have none: lines 2 text. Translate them first"
         );
+        for language in ["en", "de"] {
+            assert!(matches!(
+                translated.change_main(language).await,
+                Err(Error::NotTranslatedTo { .. })
+            ));
+        }
+        assert_eq!(translated.all().await, before);
         translated
             .translate(&Text::line(2, "fr"), "Au revoir")
             .await;
-        assert_eq!(translated.found(MISSING_FRENCH, None).await, json!([]));
 
         let before = translated.all().await;
-        let statements = to_french();
-        let statements: Vec<&str> = statements.iter().map(String::as_str).collect();
-        let step = translated.transact(&statements).await;
+        translated.story.notices.lock().unwrap().clear();
+        let rows = translated.change_main("fr").await.unwrap();
+        let step = translated.story.current().await;
+        let written = |table: &str| {
+            let rows = rows.as_array().unwrap().iter();
+            rows.filter(|row| row["table"] == table).count()
+        };
+        assert_eq!(written("projects"), 2);
+        assert_eq!(written("lines"), 2);
+        assert_eq!(written("_translation_languages"), 2);
+        {
+            let notices = translated.story.notices.lock().unwrap();
+            let [notice] = notices.as_slice() else {
+                panic!("the other pages are told once: {notices:?}");
+            };
+            assert_eq!(notice["by"], json!(translated.story.handle));
+            assert_eq!(notice["rows"], rows);
+        }
         let after = translated.all().await;
         assert_eq!(
             after["projects"],
@@ -157,5 +131,61 @@ fn the_main_language_changes_and_changes_back_with_undo() {
         translated.undo().await;
         assert_eq!(translated.all().await, after);
         translated.close().await;
+    });
+}
+
+#[test]
+fn the_main_language_of_a_table_that_is_not_recorded_changes_too() {
+    let directory = TempDirectory::new("main-language-unrecorded");
+    run(async {
+        let story = Story::open_as(
+            &directory,
+            migrations![CreateNotes],
+            &["notes"],
+            Relations::default,
+        )
+        .await
+        .unwrap();
+        for sql in [
+            "INSERT INTO _translation_languages (code, is_main) VALUES ('en', 1), ('fr', 0)",
+            "INSERT INTO notes (body) VALUES ('Seen'), ('Heard')",
+        ] {
+            story.write(sql).await;
+        }
+        let refused = story
+            .database
+            .change_main_language(story.handle, "fr")
+            .await
+            .unwrap_err();
+        assert!(refused.to_string().contains("notes 1 body, notes 2 body."));
+
+        story
+            .write(
+                r#"INSERT INTO "_translation_texts_notes$body"
+                   VALUES (1, 'fr', 'Heard', 'Seen'), (2, 'fr', 'Seen', 'Heard')"#,
+            )
+            .await;
+        story
+            .database
+            .change_main_language(story.handle, "fr")
+            .await
+            .unwrap();
+        assert_eq!(
+            story
+                .rows(
+                    r#"SELECT "$language", "id", "body", "body$from", "body$status"
+                       FROM "_translation_versions_notes" ORDER BY "id""#
+                )
+                .await,
+            json!([
+                ["en", 1, "Seen", "Heard", "current"],
+                ["en", 2, "Heard", "Seen", "current"]
+            ])
+        );
+        assert_eq!(
+            story.rows("SELECT body FROM notes ORDER BY id").await,
+            json!([["Heard"], ["Seen"]])
+        );
+        story.close().await;
     });
 }

@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-change-main-language"
+description = "Enables the change_main_language command without any pre-configured scope."
+commands.allow = ["change_main_language"]
+
+[[permission]]
+identifier = "deny-change-main-language"
+description = "Denies the change_main_language command without any pre-configured scope."
+commands.deny = ["change_main_language"]

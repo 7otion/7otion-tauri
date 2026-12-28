@@ -49,7 +49,8 @@ type Command =
 	| 'compare'
 	| 'changes'
 	| 'steps'
-	| 'clear';
+	| 'clear'
+	| 'change_main_language';
 
 export interface BridgeOptions {
 	/** The migration set the file runs when it opens, by the name the plugin registered it under. */
@@ -247,6 +248,13 @@ export class Bridge {
 	/** Where the history stands after it; null within `tx`, whose commit answers it. */
 	clear(tx: number | null): Promise<Position | null> {
 		return Bridge.call('clear', { handle: this.handle, tx });
+	}
+
+	changeMainLanguage(language: string): Promise<WireMoved> {
+		return Bridge.call('change_main_language', {
+			handle: this.handle,
+			language,
+		});
 	}
 
 	private static async call<T>(

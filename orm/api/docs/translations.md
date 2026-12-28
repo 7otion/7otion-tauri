@@ -41,13 +41,14 @@ languages.all; // ['en', 'fr', 'ar']
 await languages.remove('ar');
 ```
 
-| member                | does                                                           |
-| --------------------- | -------------------------------------------------------------- |
-| `main`                | the main language, or null for a file that has none            |
-| `all`                 | the main language, then the others in the order you added them |
-| `add(code, tx?)`      | gives the file a language                                      |
-| `remove(code, tx?)`   | deletes the language with all its texts                        |
-| `progress(code, tx?)` | counts [what is left to translate](#what-is-left-to-do)        |
+| member                | does                                                               |
+| --------------------- | ------------------------------------------------------------------ |
+| `main`                | the main language, or null for a file that has none                |
+| `all`                 | the main language, then the others in the order you added them     |
+| `add(code, tx?)`      | gives the file a language                                          |
+| `remove(code, tx?)`   | deletes the language with all its texts                            |
+| `changeMain(code)`    | makes another language [the main one](#changing-the-main-language) |
+| `progress(code, tx?)` | counts [what is left to translate](#what-is-left-to-do)            |
 
 - `main` and `all` are live, and null and empty until the database is open. They show
   what is committed: a language added in a transaction is in `all` once it commits.
@@ -344,6 +345,37 @@ These throw an `OrmError` when the query runs:
   a version to one
 - `withLanguages` beside it: the other languages are asked of the row
 - `in` another language in the constraint a relation is loaded with
+
+## Changing the main language
+
+For an author who began in English and goes on in French:
+
+```ts
+await languages.changeMain('fr');
+
+languages.main; // 'fr'
+recipe.title; // the French text, now the row's own
+recipe.in('fr'); // the recipe itself
+```
+
+The French texts become the base texts, and the English ones translations of them. A
+translation in a third language that was current stays so, and an outdated one stays
+outdated. What the page shows follows, and the app's own pages read and write French from
+then on.
+
+- It is one step of the [history](history.md) where the tables are recorded, and undo takes
+  all of it back. As undo, it is not called inside a transaction.
+- A query of a [store](state.md#queries) that is read `in` a language runs again by itself. A
+  list you read with `get()` in a language before the change is stale: read it again.
+- Another window of the app is told, and shows it too. Only the window that changes it is
+  asked for unsaved edits.
+
+It is refused with an `OrmError`, and nothing is written, while
+
+- a text has no translation in that language: the error counts them and names the first.
+  Outdated ones do not stop it, and an empty base text needs none
+- a row of a translated table, or a version of one, has an unsaved edit, which would come to
+  mean another language: save or discard it. `Model.unsaved()` lists them
 
 ## Undo
 

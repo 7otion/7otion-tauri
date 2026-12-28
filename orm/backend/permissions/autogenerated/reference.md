@@ -1,6 +1,6 @@
 ## Default Permission
 
-Allows loading, reading, writing and closing databases, running transactions, and going back and forth in their history or clearing it.
+Allows loading, reading, writing and closing databases, running transactions, and going back and forth in their history or clearing it, and changing the main language of their texts.
 
 #### This default permission set includes the following:
 
@@ -16,6 +16,7 @@ Allows loading, reading, writing and closing databases, running transactions, an
 - `allow-changes`
 - `allow-steps`
 - `allow-clear`
+- `allow-change-main-language`
 
 ## Permission Table
 
@@ -48,6 +49,32 @@ Enables the begin command without any pre-configured scope.
 <td>
 
 Denies the begin command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`7otion-sqlite:allow-change-main-language`
+
+</td>
+<td>
+
+Enables the change_main_language command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`7otion-sqlite:deny-change-main-language`
+
+</td>
+<td>
+
+Denies the change_main_language command without any pre-configured scope.
 
 </td>
 </tr>

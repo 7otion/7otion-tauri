@@ -124,13 +124,18 @@ impl Teller {
         }
     }
 
+    /// The rows written since `listen`.
+    pub(crate) async fn heard(&self, connection: &mut SqliteConnection) -> Result<Vec<Written>> {
+        Watch::stop(connection, &self.shapes).await
+    }
+
     /// Tells what was written since `listen`, and where the history stands with it.
     pub(crate) async fn tell(
         &self,
         connection: &mut SqliteConnection,
         has_moved_history: bool,
     ) -> Result<()> {
-        let rows = Watch::stop(connection, &self.shapes).await?;
+        let rows = self.heard(connection).await?;
         if rows.is_empty() && !has_moved_history {
             return Ok(());
         }
