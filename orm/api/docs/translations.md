@@ -419,16 +419,10 @@ from.
 - Where it is not used it costs nothing: the app's own queries are the ones they were.
 - Finding and sorting by a translated column that has an index costs about twice what it
   does by the base text.
-- Reading every row of a large table in a language, and counting them, cost much more: each
-  row is looked up in several places over the file. SQLite's own cache is 2 MB by default.
-  On a file much larger than that, give it more:
-
-    ```ts
-    new Database({ path, pragmas: { cache_size: -65536 } }); // 64 MB
-    ```
-
-    In our measurements both then took about a tenth to a quarter of the time.
-
+- Reading every row of a large table in a language, and counting them, cost much more than
+  the base text: each row is looked up in several places over the file. The crate gives
+  SQLite a cache of 64 MB for that, where SQLite's own default is 2 MB. A file much larger
+  than the cache can be given more with `pragmas: { cache_size: … }`.
 - A new row of a table whose translated column has an index gets its shown text in every
   other language at once, so inserts there cost a few times more. A table whose translated
   columns have no index pays nothing.

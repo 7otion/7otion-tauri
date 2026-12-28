@@ -40,9 +40,10 @@ IPC plugin sets for each browser connection; a client's handles are released
 when the event `7otion-ipc://client-closed` names it.
 
 Default pragmas: `journal_mode = WAL`, `foreign_keys = ON`,
-`synchronous = NORMAL`, `temp_store = MEMORY`, `busy_timeout = 5000`. `load`
-takes a `DatabaseConfig` that changes them with `pragma(name, value)`, the wait
-for the writer with `writer_wait(duration)`, and the number of readers, 4, with
+`synchronous = NORMAL`, `temp_store = MEMORY`, `busy_timeout = 5000`,
+`cache_size = -65536`, which is 64 MB for each connection. `load` takes a
+`DatabaseConfig` that changes them with `pragma(name, value)`, the wait for the
+writer with `writer_wait(duration)`, and the number of readers, 4, with
 `readers(count)`. An open file refuses a load with another config.
 
 ## Values and errors

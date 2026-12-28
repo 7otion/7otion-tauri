@@ -830,6 +830,37 @@ fn defaults_apply_and_pragmas_override_them_on_readers_too() {
     });
 }
 
+/// The cache of the writer connection, and of a reader.
+async fn cache_sizes(database: &Database) -> [i64; 2] {
+    let sql = "PRAGMA cache_size";
+    let mut writer = database.lock().await.unwrap();
+    let of_writer = sqlx::query_scalar(sql).fetch_one(&mut *writer).await;
+    let mut reader = database.reader().await.unwrap();
+    let of_reader = sqlx::query_scalar(sql).fetch_one(&mut *reader).await;
+    [of_writer.unwrap(), of_reader.unwrap()]
+}
+
+#[test]
+fn every_connection_has_a_cache_of_64_mb() {
+    let directory = TempDirectory::new("cache");
+    run(async {
+        let databases = directory.databases();
+        let (_, database) = open(&databases, None).await;
+        assert_eq!(cache_sizes(&database).await, [-65536; 2]);
+    });
+}
+
+#[test]
+fn a_config_gives_every_connection_a_cache_of_its_own() {
+    let directory = TempDirectory::new("own-cache");
+    run(async {
+        let databases = directory.databases();
+        let config = DatabaseConfig::new().pragma("cache_size", "-1024");
+        let (_, database) = open(&databases, Some(config)).await;
+        assert_eq!(cache_sizes(&database).await, [-1024; 2]);
+    });
+}
+
 #[test]
 fn a_config_that_spells_out_the_defaults_opens_a_file_like_none_does() {
     let directory = TempDirectory::new("spelled-out");
@@ -842,6 +873,7 @@ fn a_config_that_spells_out_the_defaults_opens_a_file_like_none_does() {
             .pragma("synchronous", "NORMAL")
             .pragma("temp_store", "MEMORY")
             .pragma("busy_timeout", "5000")
+            .pragma("cache_size", "-65536")
             .writer_wait(Duration::from_secs(10))
             .readers(4);
 

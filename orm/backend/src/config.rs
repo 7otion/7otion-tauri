@@ -14,6 +14,8 @@ const DEFAULT_PRAGMAS: &[(&str, &str)] = &[
     ("foreign_keys", "ON"),
     ("synchronous", "NORMAL"),
     ("temp_store", "MEMORY"),
+    // In KiB where it is negative: 64 MB.
+    ("cache_size", "-65536"),
 ];
 
 /// Pragmas that change the file, which a read-only connection cannot.

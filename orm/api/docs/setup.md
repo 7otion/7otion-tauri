@@ -25,7 +25,8 @@ models' `onDelete` rules first ([Relationships](relationships.md)).
 | `key`           | none    | SQLCipher key. Needs the crate's `encryption` feature.               |
 | `loggerEnabled` | `false` | Log every statement to the console.                                  |
 
-Files open in WAL mode with foreign keys on. Prefer passing an encryption key
+Files open in WAL mode with foreign keys on, and a cache of 64 MB for each
+connection. A pragma you name replaces the default. Prefer passing an encryption key
 from Rust; one passed from JavaScript crosses IPC, and a warning is logged.
 
 All models share the one connected database. `Model.database` is it, and a
