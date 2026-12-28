@@ -7,7 +7,7 @@ use crate::history::Shapes;
 use super::languages::LANGUAGES;
 use super::texts::Texts;
 use super::versions::Versions;
-use super::{FROM, LANGUAGE, SHOWN, STATE, TEXT};
+use super::{FROM, LANGUAGE, SHOWN, STATUS, TEXT};
 
 /// What an open file translates, as `load` tells it to the page: every name the page reads and
 /// writes by, and the languages.
@@ -57,7 +57,7 @@ struct ColumnLayout {
     shown: String,
     text: String,
     from: String,
-    state: String,
+    status: String,
 }
 
 impl Layout {
@@ -116,7 +116,7 @@ impl ColumnLayout {
             shown: Versions::column_of(column, SHOWN),
             text: Versions::column_of(column, TEXT),
             from: Versions::column_of(column, FROM),
-            state: Versions::column_of(column, STATE),
+            status: Versions::column_of(column, STATUS),
         }
     }
 }

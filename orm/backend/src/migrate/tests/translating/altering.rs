@@ -34,7 +34,7 @@ fn a_column_marked_starts_without_a_translation() {
         assert_eq!(file.texts("projects$path").await, [""; 0]);
         assert_eq!(
             file.strings(
-                "SELECT id || path || \"path$state\" FROM _translation_versions_projects \
+                "SELECT id || path || \"path$status\" FROM _translation_versions_projects \
                  WHERE \"$language\" = 'fr' ORDER BY id"
             )
             .await,
@@ -330,7 +330,7 @@ fn what_a_migration_writes_between_alterations_meets_the_triggers() {
         assert_eq!(file.texts("works$about").await, ["5 fr Loin<-"]);
         assert_eq!(
             file.strings(
-                "SELECT id || name || \"name$state\" FROM _translation_versions_works ORDER BY id"
+                "SELECT id || name || \"name$status\" FROM _translation_versions_works ORDER BY id"
             )
             .await,
             ["1Imageoutdated", "4Dmissing", "5Travelmissing"]

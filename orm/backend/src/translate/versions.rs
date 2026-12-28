@@ -3,10 +3,10 @@ use crate::migrate::{Column, View, quote};
 use super::languages::LANGUAGES;
 use super::texts::Texts;
 use super::translated::Translated;
-use super::{FROM, LANGUAGE, PREFIX, STATE, TEXT};
+use super::{FROM, LANGUAGE, PREFIX, STATUS, TEXT};
 
 /// The view of a table's rows in each language but the main one: every column with the text to
-/// show, then of each translated one the translation, what it was made from and its state.
+/// show, then of each translated one the translation, what it was made from and its status.
 pub(super) struct Versions<'t>(pub(super) &'t Translated<'t>);
 
 impl Versions<'_> {
@@ -43,8 +43,8 @@ impl Versions<'_> {
                 let name = quote(&Self::column_of(column, own));
                 columns.push(format!("{alias}.{} AS {name}", quote(own)));
             }
-            let name = quote(&Self::column_of(column, STATE));
-            columns.push(format!("{} AS {name}", state(texts)));
+            let name = quote(&Self::column_of(column, STATUS));
+            columns.push(format!("{} AS {name}", status(texts)));
         }
         columns
     }
@@ -85,7 +85,7 @@ impl Versions<'_> {
 }
 
 /// An empty base text needs no translation.
-fn state(texts: &Texts) -> String {
+fn status(texts: &Texts) -> String {
     let base = format!("b.{}", quote(&texts.column.name));
     let text = format!("{}.{}", texts.alias, quote(TEXT));
     let from = format!("{}.{}", texts.alias, quote(FROM));

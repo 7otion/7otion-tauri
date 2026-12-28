@@ -78,7 +78,7 @@ describe('a version of a row', () => {
 			await soup.update({ title: 'Broth' });
 			expect(french.title).toBe('Soupe');
 			expect(titlesOf(shown)).toEqual(['Soupe']);
-			expect(french.$attributes.get('title$state')).toBe('outdated');
+			expect(french.$attributes.get('title$status')).toBe('outdated');
 		});
 
 		test('to a column that is not translated', async () => {
@@ -309,7 +309,7 @@ describe('a version of a row', () => {
 			bed.crate.calls.length = 0;
 			await bed.told(TranslatedBed.insert(soup, 'title', 'fr', 'Soupe'));
 			await until(() => shown.last[0] === 'Soupe');
-			expect(french.$attributes.get('title$state')).toBe('current');
+			expect(french.$attributes.get('title$status')).toBe('current');
 			// The Arabic shows what it did.
 			expect(reads()).toBe(1);
 

@@ -81,7 +81,7 @@ describe('a query in a language', () => {
 				title: 'Potage',
 				title$text: 'Potage',
 				title$from: 'Soup',
-				title$state: 'current',
+				title$status: 'current',
 			});
 			expect(
 				await french()
@@ -144,7 +144,7 @@ describe('a query in a language', () => {
 				.select('id', 'title')
 				.orderBy('id')
 				.toArray();
-			expect(rows.map(row => row.state('title'))).toEqual([
+			expect(rows.map(row => row.translationStatus('title'))).toEqual([
 				'current',
 				'outdated',
 				'missing',

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import type { TranslationState } from '../../src/translate/layout';
+import type { TranslationStatus } from '../../src/translate/layout';
 import { Author, Chapter, Recipe, Step, Tip } from '../harness/cookbook';
 import { refused } from '../harness/refusal';
 import { TranslatedBed } from '../harness/translated';
@@ -8,7 +8,7 @@ import { TranslatedBed } from '../harness/translated';
 describe('how far a file is translated', () => {
 	const bed = TranslatedBed.use();
 
-	test('counts the texts of every table by their state', async () => {
+	test('counts the texts of every table by their status', async () => {
 		const database = await bed.open();
 		const { languages } = database;
 		expect(await languages.progress('fr')).toEqual({
@@ -77,7 +77,7 @@ describe('how far a file is translated', () => {
 		expect(await progress()).toEqual([1, 1, 0]);
 	});
 
-	test('agrees with whereTranslation in each state', async () => {
+	test('agrees with whereTranslation in each status', async () => {
 		const { database, soup, french } = await bed.soup('Soupe');
 		const [stew, plain] = (await bed.recipes('Stew', 'Plain')) as [
 			Recipe,
@@ -93,14 +93,14 @@ describe('how far a file is translated', () => {
 		await Step.create({ recipe_id: soup.id, text: '' });
 		await Tip.create({ text: 'Taste', level: 'easy' });
 
-		const found = async (state: TranslationState) => {
+		const found = async (status: TranslationStatus) => {
 			const counts = await Promise.all([
-				Chapter.query().whereTranslation('fr', state, 'title').count(),
-				Recipe.query().whereTranslation('fr', state, 'title').count(),
-				Recipe.query().whereTranslation('fr', state, 'about').count(),
-				Step.query().whereTranslation('fr', state, 'text').count(),
-				Tip.query().whereTranslation('fr', state, 'text').count(),
-				Tip.query().whereTranslation('fr', state, 'level').count(),
+				Chapter.query().whereTranslation('fr', status, 'title').count(),
+				Recipe.query().whereTranslation('fr', status, 'title').count(),
+				Recipe.query().whereTranslation('fr', status, 'about').count(),
+				Step.query().whereTranslation('fr', status, 'text').count(),
+				Tip.query().whereTranslation('fr', status, 'text').count(),
+				Tip.query().whereTranslation('fr', status, 'level').count(),
 			]);
 			return counts.reduce((sum, count) => sum + count, 0);
 		};
@@ -119,23 +119,23 @@ describe('how far a file is translated', () => {
 		const database = await bed.open();
 		bed.crate.calls.length = 0;
 		await database.languages.progress('fr');
-		const states = (table: string, column: string) =>
-			`SELECT \`${column}$state\` AS \`state\` ` +
+		const statuses = (table: string, column: string) =>
+			`SELECT \`${column}$status\` AS \`status\` ` +
 			`FROM \`_translation_versions_${table}\` WHERE \`$language\` = ? ` +
-			`AND (\`${column}$state\` <> ? OR \`${column}$text\` IS NOT NULL)`;
+			`AND (\`${column}$status\` <> ? OR \`${column}$text\` IS NOT NULL)`;
 		expect(bed.crate.statements).toEqual([
 			'SELECT count(*) AS `texts`, ' +
-				'count(*) FILTER (WHERE `state` = ?) AS `missing`, ' +
-				'count(*) FILTER (WHERE `state` = ?) AS `outdated` FROM (' +
+				'count(*) FILTER (WHERE `status` = ?) AS `missing`, ' +
+				'count(*) FILTER (WHERE `status` = ?) AS `outdated` FROM (' +
 				[
-					states('cookbook_chapters', 'title'),
-					states('cookbook_notes', 'body'),
-					states('cookbook_recipes', 'about'),
-					states('cookbook_recipes', 'title'),
-					states('cookbook_steps', 'text'),
-					states('cookbook_tags', 'label'),
-					states('cookbook_tips', 'level'),
-					states('cookbook_tips', 'text'),
+					statuses('cookbook_chapters', 'title'),
+					statuses('cookbook_notes', 'body'),
+					statuses('cookbook_recipes', 'about'),
+					statuses('cookbook_recipes', 'title'),
+					statuses('cookbook_steps', 'text'),
+					statuses('cookbook_tags', 'label'),
+					statuses('cookbook_tips', 'level'),
+					statuses('cookbook_tips', 'text'),
 				].join(' UNION ALL ') +
 				')',
 		]);

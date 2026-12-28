@@ -17,8 +17,8 @@ import type {
 import type { EagerConstraint } from '../relations/relation';
 import type { Table } from '../schema/table';
 import type { CompareOperator, Conditions, WhereArgs } from '../sql/conditions';
-import type { TranslationState } from '../translate/layout';
-import { StateCondition } from '../translate/state-condition';
+import type { TranslationStatus } from '../translate/layout';
+import { StatusCondition } from '../translate/status-condition';
 import type { ModelQuery } from './model-query';
 import { rawReads, type RawOptions } from './reads';
 
@@ -259,21 +259,21 @@ export abstract class ModelFilter<M extends Model, R = any> {
 		return this.has('or', true, relation, constraint);
 	}
 
-	/** The rows whose translation in `language` is in `state`: that of `column`, or without one that of any translated column. */
+	/** The rows whose translation in `language` is in `status`: that of `column`, or without one that of any translated column. */
 	whereTranslation(
 		language: string,
-		state: TranslationState,
+		status: TranslationStatus,
 		column?: ColumnKey<M>,
 	): this {
-		return this.translation('and', language, state, column);
+		return this.translation('and', language, status, column);
 	}
 
 	orWhereTranslation(
 		language: string,
-		state: TranslationState,
+		status: TranslationStatus,
 		column?: ColumnKey<M>,
 	): this {
-		return this.translation('or', language, state, column);
+		return this.translation('or', language, status, column);
 	}
 
 	/** A composite key takes its values in declaration order. */
@@ -368,13 +368,13 @@ export abstract class ModelFilter<M extends Model, R = any> {
 	private translation(
 		connector: 'and' | 'or',
 		language: string,
-		state: TranslationState,
+		status: TranslationStatus,
 		column: string | undefined,
 	): this {
-		const condition = new StateCondition(
+		const condition = new StatusCondition(
 			this.modelClass,
 			language,
-			state,
+			status,
 			column ?? null,
 		);
 		return this.withConditions(

@@ -62,7 +62,7 @@ fn a_file_that_translates_and_records_nothing_keeps_no_history() {
         assert!(database.commit(handle, tx).await.unwrap().is_none());
         assert_eq!(
             story
-                .rows(r#"SELECT "body", "body$state" FROM "_translation_versions_notes""#)
+                .rows(r#"SELECT "body", "body$status" FROM "_translation_versions_notes""#)
                 .await,
             json!([["Heard", "missing"]])
         );

@@ -35,12 +35,12 @@ describe('finding rows by their translations', () => {
 	const titles = (rows: Iterable<Recipe>) =>
 		[...rows].map(({ title }) => title).sort();
 
-	test('in each state, of one column', async () => {
+	test('in each status, of one column', async () => {
 		await open();
-		const find = async (state: 'missing' | 'current' | 'outdated') =>
+		const find = async (status: 'missing' | 'current' | 'outdated') =>
 			titles(
 				await Recipe.query()
-					.whereTranslation('fr', state, 'title')
+					.whereTranslation('fr', status, 'title')
 					.toArray(),
 			);
 		expect(await find('current')).toEqual(['Soup']);
@@ -55,16 +55,16 @@ describe('finding rows by their translations', () => {
 
 	test('without a column, where any translated one is so', async () => {
 		await open();
-		const find = async (state: 'missing' | 'current' | 'outdated') =>
+		const find = async (status: 'missing' | 'current' | 'outdated') =>
 			titles(
-				await Recipe.query().whereTranslation('fr', state).toArray(),
+				await Recipe.query().whereTranslation('fr', status).toArray(),
 			);
 		expect(await find('missing')).toEqual(['Broth', 'Goulash', 'Soup']);
 		expect(await find('current')).toEqual(['Broth', 'Soup']);
 		expect(await find('outdated')).toEqual(['Goulash']);
 	});
 
-	test('asks the crate’s view for the state of the row', async () => {
+	test('asks the crate’s view for the status of the row', async () => {
 		await open();
 		bed.crate.calls.length = 0;
 		await Recipe.query()
@@ -75,10 +75,10 @@ describe('finding rows by their translations', () => {
 		expect(bed.crate.statements).toEqual([
 			`SELECT * FROM \`cookbook_recipes\` WHERE \`minutes\` = ? AND EXISTS (SELECT 1 FROM \`${VERSIONS}\` ` +
 				`WHERE \`${VERSIONS}\`.\`id\` = \`cookbook_recipes\`.\`id\` AND \`${VERSIONS}\`.\`$language\` = ? ` +
-				`AND ? IN (\`${VERSIONS}\`.\`about$state\`, \`${VERSIONS}\`.\`title$state\`))`,
+				`AND ? IN (\`${VERSIONS}\`.\`about$status\`, \`${VERSIONS}\`.\`title$status\`))`,
 			`SELECT COUNT(*) AS \`aggregate\` FROM \`cookbook_recipes\` WHERE EXISTS (SELECT 1 FROM \`${VERSIONS}\` ` +
 				`WHERE \`${VERSIONS}\`.\`id\` = \`cookbook_recipes\`.\`id\` AND \`${VERSIONS}\`.\`$language\` = ? ` +
-				`AND ? IN (\`${VERSIONS}\`.\`title$state\`))`,
+				`AND ? IN (\`${VERSIONS}\`.\`title$status\`))`,
 		]);
 	});
 
@@ -187,7 +187,7 @@ describe('finding rows by their translations', () => {
 		expect(await outdated.update({ minutes: 5 })).toBe(1);
 		expect([soup.minutes, stew.minutes]).toEqual([40, 5]);
 		expect(await outdated.update({ title: 'Stew' })).toBe(1);
-		expect(stew.in('fr').state('title')).toBe('current');
+		expect(stew.in('fr').translationStatus('title')).toBe('current');
 		expect(
 			await Recipe.query().whereTranslation('fr', 'missing').delete(),
 		).toBe(3);
@@ -343,7 +343,7 @@ describe('finding rows by their translations', () => {
 			const saving = soup.update({ title: 'Stock' });
 			await answer.given;
 			await soup.loadLanguages('fr');
-			expect(soup.in('fr').state('title')).toBe('outdated');
+			expect(soup.in('fr').translationStatus('title')).toBe('outdated');
 			answer.release();
 			await saving;
 			expect(shown()).toEqual([['Goulash', 'Stock'], ['Broth']]);
@@ -388,7 +388,7 @@ describe('finding rows by their translations', () => {
 			expect([chapter.recipes.length, chapters.length]).toEqual([0, 0]);
 		});
 
-		test('asks nothing for a write that changes no state', async () => {
+		test('asks nothing for a write that changes no status', async () => {
 			const { soup, stew, broth, list, count } = await follow();
 			bed.crate.calls.length = 0;
 			await soup.update({ minutes: 5 });

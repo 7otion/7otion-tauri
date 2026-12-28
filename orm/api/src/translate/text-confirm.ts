@@ -5,7 +5,7 @@ import {
 	translatedTable,
 	type TranslatedPlace,
 	type TranslationLayout,
-	type TranslationState,
+	type TranslationStatus,
 } from './layout';
 
 /** The names of the row and of its versions, in the statement. */
@@ -57,7 +57,7 @@ export class TextConfirm implements StatementSource {
 
 	private found(writer: SqlWriter): string {
 		const { language } = this.layout.columns;
-		const states: TranslationState[] =
+		const statuses: TranslationStatus[] =
 			this.code === null ? ['outdated'] : ['outdated', 'missing'];
 		const located =
 			this.code === null
@@ -67,7 +67,11 @@ export class TextConfirm implements StatementSource {
 			([name, value]) =>
 				`${writer.identifier(`${VERSION}.${name}`)} = ${writer.bind(value)}`,
 		);
-		const state = writer.identifier(`${VERSION}.${this.place.names.state}`);
-		return [...equal, `${state} IN ${writer.list(states)}`].join(' AND ');
+		const status = writer.identifier(
+			`${VERSION}.${this.place.names.status}`,
+		);
+		return [...equal, `${status} IN ${writer.list(statuses)}`].join(
+			' AND ',
+		);
 	}
 }

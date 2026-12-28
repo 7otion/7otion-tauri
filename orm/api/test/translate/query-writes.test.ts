@@ -39,11 +39,9 @@ describe('writing through a query in a language', () => {
 			'Plat',
 			'Bread',
 		]);
-		expect(rows.map(row => row.in('fr').state('title'))).toEqual([
-			'current',
-			'current',
-			'missing',
-		]);
+		expect(
+			rows.map(row => row.in('fr').translationStatus('title')),
+		).toEqual(['current', 'current', 'missing']);
 		expect([soup, pie, bread].map(({ about }) => about)).toEqual([
 			'Warm',
 			'Sweet',
@@ -75,7 +73,7 @@ describe('writing through a query in a language', () => {
 			.where('about', 'Warm')
 			.update({ title: null as never });
 		const version = await versionOf(soup);
-		expect([version.title, version.state('about')]).toEqual([
+		expect([version.title, version.translationStatus('about')]).toEqual([
 			'Soup',
 			'missing',
 		]);

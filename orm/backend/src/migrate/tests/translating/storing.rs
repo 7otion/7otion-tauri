@@ -33,7 +33,7 @@ fn a_table_whose_key_is_two_columns_is_translated_by_both() {
         )
         .await
         .unwrap();
-        let french = "SELECT place || number || ' ' || words || ' ' || size || ' ' || \"words$state\" \
+        let french = "SELECT place || number || ' ' || words || ' ' || size || ' ' || \"words$status\" \
                       FROM _translation_versions_signs WHERE \"$language\" = 'fr' ORDER BY number";
         assert_eq!(
             strings(&database, french).await,
@@ -117,8 +117,8 @@ fn a_nullable_text_of_a_row_with_a_uuid_is_translated_or_needs_none() {
         )
         .await
         .unwrap();
-        let french = r#"SELECT coalesce(title, '-') || ' ' || "title$state" || ' '
-                               || coalesce(body, '-') || ' ' || "body$state"
+        let french = r#"SELECT coalesce(title, '-') || ' ' || "title$status" || ' '
+                               || coalesce(body, '-') || ' ' || "body$status"
                         FROM _translation_versions_pages WHERE "$language" = 'fr'"#;
         assert_eq!(strings(&database, french).await, ["- current - current"]);
 

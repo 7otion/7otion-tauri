@@ -1,11 +1,14 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 
+import { Statement } from '../../src/database/statement';
+import { Model } from '../../src/model/model';
+import { Column } from '../../src/schema/column';
 import { Watch } from '../../test-kit/watch.svelte';
 import { Recipe } from '../harness/cookbook';
 import { TranslatedBed } from '../harness/translated';
 import { until } from '../harness/until';
 
-describe('the state of a translation', () => {
+describe('the status of a translation', () => {
 	const bed = TranslatedBed.use();
 	const watches: Watch<unknown>[] = [];
 	afterEach(() => {
@@ -16,7 +19,7 @@ describe('the state of a translation', () => {
 	function shownOf(soup: Recipe, column: 'title' | 'about') {
 		const watch = new Watch(() => {
 			const french = soup.in('fr');
-			return `${french.state(column)} from ${french.madeFrom(column)}`;
+			return `${french.translationStatus(column)} from ${french.madeFrom(column)}`;
 		});
 		watches.push(watch);
 		return () =>
@@ -29,10 +32,10 @@ describe('the state of a translation', () => {
 		expect(french.madeFrom('title')).toBeNull();
 		await french.update({ title: 'Soupe' });
 		await soup.update({ title: 'Broth' });
-		expect([french.state('title'), french.madeFrom('title')]).toEqual([
-			'outdated',
-			'Soup',
-		]);
+		expect([
+			french.translationStatus('title'),
+			french.madeFrom('title'),
+		]).toEqual(['outdated', 'Soup']);
 		await french.update({ title: 'Bouillon' });
 		await soup.update({ title: 'Stock' });
 		await french.confirm('title');
@@ -101,15 +104,15 @@ describe('the state of a translation', () => {
 	test('of an empty base text is current, and outdated where it was translated', async () => {
 		const { soup, french } = await bed.soup('Soupe');
 		await soup.update({ about: '' });
-		expect([french.state('about'), french.madeFrom('about')]).toEqual([
-			'current',
-			null,
-		]);
+		expect([
+			french.translationStatus('about'),
+			french.madeFrom('about'),
+		]).toEqual(['current', null]);
 		await soup.update({ title: '' });
-		expect([french.state('title'), french.madeFrom('title')]).toEqual([
-			'outdated',
-			'Soup',
-		]);
+		expect([
+			french.translationStatus('title'),
+			french.madeFrom('title'),
+		]).toEqual(['outdated', 'Soup']);
 	});
 
 	test('of a nullable column with nothing in it is current', async () => {
@@ -132,9 +135,30 @@ describe('the state of a translation', () => {
 		const { french } = await bed.soup('Soupe');
 		const draft = french.draft();
 		draft.title = 'Potage';
-		expect([draft.state('title'), draft.madeFrom('title')]).toEqual([
-			'current',
-			'Soup',
-		]);
+		expect([
+			draft.translationStatus('title'),
+			draft.madeFrom('title'),
+		]).toEqual(['current', 'Soup']);
+	});
+
+	test('leaves the name state to a column', async () => {
+		class Job extends Model<typeof Job.schema> {
+			static readonly schema = this.define({
+				table: 'jobs',
+				columns: {
+					id: Column.integer().primary().generated(),
+					state: Column.text(),
+				},
+			});
+		}
+		const database = await bed.open();
+		await database.run(
+			new Statement(
+				'CREATE TABLE jobs (id INTEGER PRIMARY KEY, state TEXT NOT NULL)',
+			),
+		);
+		await Job.create({ state: 'running' });
+		const job = await Job.query().where('state', 'running').firstOrFail();
+		expect(job.state).toBe('running');
 	});
 });

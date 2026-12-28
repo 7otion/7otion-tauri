@@ -40,7 +40,7 @@ describe('a version saved beside other writes', () => {
 			title$shown: row!.title!,
 			title: row!.title$text!,
 			title$from: row!.title$from!,
-			title$state: row!.title$state!,
+			title$status: row!.title$status!,
 		});
 	}
 

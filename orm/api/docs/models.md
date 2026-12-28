@@ -36,7 +36,7 @@ and the ORM throws when it sees it.
 
 A column or relation can't have the name of something every model has, such as `save`,
 `exists` or `draft`. The names for [translations](translations.md) are among them: `in`,
-`language`, `loadLanguages`, `state`, `madeFrom`, `confirm`, `clear` and
+`language`, `loadLanguages`, `translationStatus`, `madeFrom`, `confirm`, `clear` and
 `confirmTranslations`. The class that declares one throws.
 
 ## Reading and the draft

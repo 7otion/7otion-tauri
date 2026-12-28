@@ -50,12 +50,12 @@ export class VersionTable extends Table {
 			owner,
 		);
 		this.added = new Set(Object.keys(beside));
-		for (const [column, { text, shown, from, state }] of Object.entries(
+		for (const [column, { text, shown, from, status }] of Object.entries(
 			translated?.columns ?? {},
 		)) {
 			this.held.set(column, shown).set(text, column);
 			this.shows.set(shown, column);
-			this.told.set(column, [text, from, state]);
+			this.told.set(column, [text, from, status]);
 		}
 	}
 
@@ -84,13 +84,13 @@ export class VersionTable extends Table {
 		const beside: Record<string, Column> = {
 			[layout.columns.language]: text,
 		};
-		for (const [name, { shown, from, state }] of Object.entries(
+		for (const [name, { shown, from, status }] of Object.entries(
 			translated,
 		)) {
 			const column = columns[name] as Column | undefined;
 			beside[shown] = column?.generated() ?? text;
 			beside[from] = text;
-			beside[state] = text;
+			beside[status] = text;
 		}
 		return beside;
 	}

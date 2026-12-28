@@ -7,16 +7,16 @@ import {
 	requireTranslated,
 	requireTranslatedTable,
 	type TranslationLayout,
-	type TranslationState,
+	type TranslationStatus,
 } from './layout';
 import { VersionClasses } from './version-classes';
 
 /**
- * Whether a row's translation in a language is in a state, as a query has it: what it looks for,
+ * Whether a row's translation in a language is in a status, as a query has it: what it looks for,
  * and what a live value follows for it, the row's version in that language. Both take names an
  * open file gives, so they are asked for once a query runs.
  */
-export class StateCondition implements Subquery, Decider {
+export class StatusCondition implements Subquery, Decider {
 	/** A version comes and goes with its row, which the query follows itself. */
 	readonly updatesOnly = true;
 	readonly asksLanguage = true;
@@ -25,7 +25,7 @@ export class StateCondition implements Subquery, Decider {
 	constructor(
 		private readonly model: ModelClass<any>,
 		private readonly language: string,
-		private readonly state: TranslationState,
+		private readonly status: TranslationStatus,
 		/** Null for any translated one. */
 		private readonly column: string | null,
 	) {}
@@ -43,16 +43,16 @@ export class StateCondition implements Subquery, Decider {
 		).classFor(this.model, this.language));
 	}
 
-	/** A change of the base text is told by its column alone, whatever that did to the state. */
+	/** A change of the base text is told by its column alone, whatever that did to the status. */
 	get columns(): readonly string[] {
 		const { layout } = this.modelClass.$language!;
-		return this.translated(layout).flatMap(({ name, state }) => [
+		return this.translated(layout).flatMap(({ name, status }) => [
 			name,
-			state,
+			status,
 		]);
 	}
 
-	/** The version of the query's row, where it is in that state. */
+	/** The version of the query's row, where it is in that status. */
 	write(writer: SqlWriter): string {
 		const { model } = this;
 		const layout = model.database.languages.$requireLayout();
@@ -62,19 +62,21 @@ export class StateCondition implements Subquery, Decider {
 			name =>
 				`${own(name)} = ${writer.identifier(`${model.table.name}.${name}`)}`,
 		);
-		const states = this.translated(layout).map(({ state }) => own(state));
+		const statuses = this.translated(layout).map(({ status }) =>
+			own(status),
+		);
 		return [
 			`SELECT 1 FROM ${writer.identifier(versions)}`,
 			`WHERE ${joined.join(' AND ')}`,
 			`AND ${own(layout.columns.language)} = ${writer.bind(this.language)}`,
-			`AND ${writer.bind(this.state)} IN (${states.join(', ')})`,
+			`AND ${writer.bind(this.status)} IN (${statuses.join(', ')})`,
 		].join(' ');
 	}
 
-	/** The columns it is about, each with the view's column of its state. */
+	/** The columns it is about, each with the view's column of its status. */
 	private translated(
 		layout: TranslationLayout,
-	): { name: string; state: string }[] {
+	): { name: string; status: string }[] {
 		const { model, column } = this;
 		const names =
 			column === null
@@ -82,7 +84,7 @@ export class StateCondition implements Subquery, Decider {
 				: [column];
 		return names.map(name => ({
 			name,
-			state: requireTranslated(layout, model, name).state,
+			status: requireTranslated(layout, model, name).status,
 		}));
 	}
 }

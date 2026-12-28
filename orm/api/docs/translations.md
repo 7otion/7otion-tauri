@@ -204,14 +204,14 @@ A version is not a row of its own. These throw an `OrmError`:
 Each translation is kept with the base text it was made from, so the file knows which ones
 no longer fit:
 
-| state      | means                                                                                    |
+| status     | means                                                                                    |
 | ---------- | ---------------------------------------------------------------------------------------- |
 | `missing`  | there is a base text, and no translation of it                                           |
 | `current`  | it was made from the base text as it is now; or the base text is empty and there is none |
 | `outdated` | it was made from a base text that says something else now                                |
 
 ```ts
-french.state('title'); // 'missing' | 'current' | 'outdated'
+french.translationStatus('title'); // 'missing' | 'current' | 'outdated'
 french.madeFrom('title'); // the base text it was translated from, or null
 
 await french.confirm('title'); // it is right as it is
@@ -227,15 +227,15 @@ await recipe.confirmTranslations('title'); // in every language at once
 	<p>{recipe.title}</p>
 	<input bind:value={french.draft().title} placeholder={recipe.title} />
 
-	{#if french.state('title') === 'outdated'}
+	{#if french.translationStatus('title') === 'outdated'}
 		<p>Translated from: {french.madeFrom('title')}</p>
 		<button onclick={() => french.confirm('title')}>Still right</button>
 	{/if}
 {/each}
 ```
 
-- `state` and `madeFrom` fetch nothing and are live, whoever changed the base text or the
-  translation. They show what is saved, not what the draft holds.
+- `translationStatus` and `madeFrom` fetch nothing and are live, whoever changed the base
+  text or the translation. They show what is saved, not what the draft holds.
 - A base text changed back to what the translation was made from makes it `current` again.
 - An empty base text needs no translation. One that was emptied after it was translated
   leaves its translations `outdated`.
@@ -250,7 +250,7 @@ await recipe.confirmTranslations('title'); // in every language at once
 - All three take a transaction's handle last, and are steps of the history where the table is
   recorded.
 
-Asking the row for the state of a text is an `OrmError`, since its texts are the base texts;
+Asking the row for the status of a text is an `OrmError`, since its texts are the base texts;
 so is naming a column that is not translated.
 
 ### What is left to do
@@ -262,8 +262,8 @@ await Recipe.query().whereTranslation('fr', 'missing', 'title').count();
 await languages.progress('fr'); // { texts: 240, missing: 12, outdated: 3 }
 ```
 
-`whereTranslation(language, state, column?)` keeps the rows whose translation is in that
-state. Without a column, any translated one may be. It goes with every other condition, in
+`whereTranslation(language, status, column?)` keeps the rows whose translation is in that
+status. Without a column, any translated one may be. It goes with every other condition, in
 groups and within `whereHas` too, and `orWhereTranslation` is there as well:
 
 ```ts
@@ -318,11 +318,11 @@ readonly recipes = this.query(() =>
   in that of the app's own query. As for any list, ask for the order you want with `orderBy`.
 - A missing text shows the base text, and an outdated one is still shown. An export that must
   not do that looks for them first with [`whereTranslation`](#what-is-left-to-do), or asks each
-  row with `state`.
+  row with `translationStatus`.
 - In the main language it is the app's own query, with the rows themselves.
 - A collection, a count and the other aggregates follow what a version follows.
 - `rows()` answers what the database has beside each text as well: `title$text` is the
-  translation, `title$from` what it was made from, `title$state` its state.
+  translation, `title$from` what it was made from, `title$status` its status.
 - `update()` writes the translations of the rows it matches. `delete()` is refused, as deleting
   a version is.
 

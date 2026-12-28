@@ -50,7 +50,7 @@ fn a_nocase_column_is_found_and_sorted_whatever_the_case_in_every_language() {
 
 #[test]
 fn a_nocase_translation_is_outdated_by_a_change_of_case_and_unique_whatever_its_own() {
-    let directory = TempDirectory::new("translated-nocase-state");
+    let directory = TempDirectory::new("translated-nocase-status");
     run(async {
         let translated = Translated::open_filled(&directory).await;
         for text in [Text::title(1, "fr"), Text::about(1, "fr")] {

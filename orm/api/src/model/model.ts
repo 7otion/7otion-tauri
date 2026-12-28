@@ -39,7 +39,7 @@ import type { LanguageSource } from '../translate/language-source';
 import {
 	requireTranslated,
 	type TranslatedColumn,
-	type TranslationState,
+	type TranslationStatus,
 } from '../translate/layout';
 import { LoadedVersions } from '../translate/loaded-versions';
 import { requireVersion } from '../translate/refusals';
@@ -554,8 +554,8 @@ abstract class BaseModel {
 	}
 
 	/** Of a version of the row, whether it has a translation of `column`, made from the base text as it is now. */
-	state(column: ColumnKey<this>): TranslationState {
-		return this.$ofTranslation(column, 'state') as TranslationState;
+	translationStatus(column: ColumnKey<this>): TranslationStatus {
+		return this.$ofTranslation(column, 'status') as TranslationStatus;
 	}
 
 	/** Of a version of the row, the base text its translation of `column` was made from; null where it has none. */
@@ -566,7 +566,7 @@ abstract class BaseModel {
 	/** @internal */
 	$ofTranslation(
 		column: string,
-		what: keyof Pick<TranslatedColumn, 'state' | 'from'>,
+		what: keyof Pick<TranslatedColumn, 'status' | 'from'>,
 	): unknown {
 		this.$assertReadable();
 		const held = this.$translated(column)[what];

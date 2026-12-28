@@ -30,7 +30,7 @@ describe('opening a file that translates', () => {
 			shown: `${column}$shown`,
 			text: `${column}$text`,
 			from: `${column}$from`,
-			state: `${column}$state`,
+			status: `${column}$status`,
 		});
 		expect(told).toEqual({
 			handle: expect.any(Number),

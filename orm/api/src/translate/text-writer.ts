@@ -66,9 +66,9 @@ export class TextWriter<M extends Model> {
 		const [row] = found.values();
 		if (!row) return undefined;
 		const held = table.decode(row);
-		const { shown, from, state } = names;
+		const { shown, from, status } = names;
 		return Object.fromEntries(
-			[column, shown, from, state].map(name => [name, held[name]]),
+			[column, shown, from, status].map(name => [name, held[name]]),
 		);
 	}
 
@@ -146,8 +146,8 @@ export class TextWriter<M extends Model> {
 			}
 			const held = table.decode(row);
 			const names = Object.keys(set).flatMap(column => {
-				const { shown, from, state } = this.columns[column]!;
-				return [shown, from, state];
+				const { shown, from, status } = this.columns[column]!;
+				return [shown, from, status];
 			});
 			computed.set(
 				model,

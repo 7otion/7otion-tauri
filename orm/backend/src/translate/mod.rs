@@ -36,8 +36,8 @@ const TEXT: &str = "$text";
 /// The column of a texts table that holds the base text the translation was made from.
 const FROM: &str = "$from";
 
-/// Ends the name of the view's column that holds the state of a translation.
-const STATE: &str = "$state";
+/// Ends the name of the view's column that holds the status of a translation.
+const STATUS: &str = "$status";
 
 /// Ends the name a page holds the text to show under.
 const SHOWN: &str = "$shown";

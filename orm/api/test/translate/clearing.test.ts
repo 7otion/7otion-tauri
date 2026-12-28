@@ -24,9 +24,9 @@ describe('clearing a translation', () => {
 		expect(await french.clear('title')).toBe(french);
 		expect(french.title).toBe('Broth');
 		expect(french.draft().title).toBeNull();
-		expect(french.state('title')).toBe('missing');
+		expect(french.translationStatus('title')).toBe('missing');
 		await database.history.undo();
-		expect([french.title, french.state('title')]).toEqual([
+		expect([french.title, french.translationStatus('title')]).toEqual([
 			'Soupe',
 			'outdated',
 		]);
@@ -87,7 +87,7 @@ describe('clearing a translation', () => {
 		french.draft().title = 'Velouté';
 		answer.release();
 		await clearing;
-		expect(french.state('title')).toBe('missing');
+		expect(french.translationStatus('title')).toBe('missing');
 		expect(french.getPending()).toEqual({
 			title: { from: null as never, to: 'Velouté' },
 		});
@@ -110,15 +110,15 @@ describe('clearing a translation', () => {
 		await rejection(
 			database.transaction(async tx => {
 				await french.clear('title', tx);
-				expect([french.state('title'), french.isDirty]).toEqual([
-					'missing',
-					false,
-				]);
+				expect([
+					french.translationStatus('title'),
+					french.isDirty,
+				]).toEqual(['missing', false]);
 				throw new Error('stop');
 			}),
 		);
 		expect(french.title).toBe('Soupe');
 		expect(french.draft().title).toBe('Potage');
-		expect(french.state('title')).toBe('current');
+		expect(french.translationStatus('title')).toBe('current');
 	});
 });

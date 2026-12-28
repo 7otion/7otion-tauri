@@ -148,7 +148,7 @@ describe('what a version of a row refuses', () => {
 		const { soup } = await bed.soup();
 		bed.crate.calls.length = 0;
 		for (const message of [
-			refusal(() => soup.state('title')),
+			refusal(() => soup.translationStatus('title')),
 			refusal(() => soup.madeFrom('title')),
 			await refused(soup.confirm('title')),
 			await refused(soup.clear('title')),
@@ -165,14 +165,14 @@ describe('what a version of a row refuses', () => {
 		french.draft().title = 'Soupe';
 		bed.crate.calls.length = 0;
 		for (const message of [
-			refusal(() => french.state('minutes')),
+			refusal(() => french.translationStatus('minutes')),
 			refusal(() => french.madeFrom('id')),
 			await refused(french.confirm('minutes')),
 			await refused(french.clear('minutes')),
 			await refused(soup.confirmTranslations('minutes')),
 		])
 			expect(message).toContain('is not translated');
-		expect(refusal(() => ann.in('fr').state('name'))).toContain(
+		expect(refusal(() => ann.in('fr').translationStatus('name'))).toContain(
 			'Author (fr) has no translated column',
 		);
 		expect(bed.crate.calls).toEqual([]);
@@ -204,7 +204,7 @@ describe('what a version of a row refuses', () => {
 
 	test('a column or relation named as a member of translations is', () => {
 		for (const name of [
-			'state',
+			'translationStatus',
 			'madeFrom',
 			'confirm',
 			'clear',

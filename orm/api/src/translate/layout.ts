@@ -2,7 +2,7 @@ import { OrmError } from '../errors';
 import type { ModelRef } from '../model/types';
 
 /** Whether a text has a translation, and whether that was made from the base text as it is now. */
-export type TranslationState = 'missing' | 'current' | 'outdated';
+export type TranslationStatus = 'missing' | 'current' | 'outdated';
 
 /** What a file translates, as the crate tells it when the file opens: every name to read and write by. */
 export interface TranslationLayout {
@@ -39,7 +39,7 @@ export interface TranslatedColumn {
 	shown: string;
 	text: string;
 	from: string;
-	state: string;
+	status: string;
 }
 
 /** SQLite tells names apart without their case, and a model may write its table's otherwise. */

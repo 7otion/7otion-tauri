@@ -90,7 +90,7 @@ CREATE VIEW "_translation_versions_projects" AS SELECT
         WHEN t1."$text" IS NOT NULL THEN 'outdated'
         WHEN b."title" IS NULL OR b."title" = '' THEN 'current'
         ELSE 'missing'
-    END AS "title$state",
+    END AS "title$status",
     t2."$text" AS "about$text",
     t2."$from" AS "about$from",
     CASE
@@ -98,7 +98,7 @@ CREATE VIEW "_translation_versions_projects" AS SELECT
         WHEN t2."$text" IS NOT NULL THEN 'outdated'
         WHEN b."about" IS NULL OR b."about" = '' THEN 'current'
         ELSE 'missing'
-    END AS "about$state"
+    END AS "about$status"
 FROM "projects" AS b
 JOIN "_translation_languages" AS l ON l."is_main" = 0
 JOIN "_translation_shown_projects" AS s ON s."id" = b."id" AND s."$language" = l."code"
@@ -145,7 +145,7 @@ CREATE VIEW "_translation_versions_lines" AS SELECT
         WHEN t1."$text" IS NOT NULL THEN 'outdated'
         WHEN b."text" IS NULL OR b."text" = '' THEN 'current'
         ELSE 'missing'
-    END AS "text$state"
+    END AS "text$status"
 FROM "lines" AS b
 JOIN "_translation_languages" AS l ON l."is_main" = 0
 LEFT JOIN "_translation_texts_lines$text" AS t1 ON t1."id" = b."id" AND t1."$language" = l."code";"#

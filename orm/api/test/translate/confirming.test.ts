@@ -33,7 +33,7 @@ describe('confirming a translation', () => {
 		french.title,
 		french.draft().title,
 		french.madeFrom('title'),
-		french.state('title'),
+		french.translationStatus('title'),
 	];
 
 	test('that is outdated makes it current, its words as they were', async () => {
@@ -49,7 +49,7 @@ describe('confirming a translation', () => {
 		expect(about(french)).toEqual(['Soupe', 'Soupe', 'Broth', 'current']);
 	});
 
-	test('sends one statement that reads the state and the base text, then reads the version', async () => {
+	test('sends one statement that reads the status and the base text, then reads the version', async () => {
 		const { soup, french } = await bed.soup('Soupe');
 		await soup.update({ title: 'Broth' });
 		bed.crate.calls.length = 0;
@@ -59,7 +59,7 @@ describe('confirming a translation', () => {
 				'SELECT `version`.`id`, `version`.`$language`, `version`.`title`, `row`.`title` ' +
 				'FROM `_translation_versions_cookbook_recipes` AS `version` ' +
 				'JOIN `cookbook_recipes` AS `row` ON `row`.`id` = `version`.`id` ' +
-				'WHERE `version`.`id` = ? AND `version`.`$language` = ? AND `version`.`title$state` IN (?, ?) ' +
+				'WHERE `version`.`id` = ? AND `version`.`$language` = ? AND `version`.`title$status` IN (?, ?) ' +
 				'ON CONFLICT (`id`, `$language`) DO UPDATE SET `$from` = excluded.`$from`',
 			'SELECT * FROM (SELECT * FROM `_translation_versions_cookbook_recipes` ' +
 				'WHERE `$language` = ?) AS `cookbook_recipes` WHERE `cookbook_recipes`.`id` IN (?)',
@@ -80,12 +80,12 @@ describe('confirming a translation', () => {
 		expect(about(french)).toEqual(['Soup', null as never, null, 'missing']);
 	});
 
-	test('goes by the base text and the state the database has', async () => {
+	test('goes by the base text and the status the database has', async () => {
 		const { french } = await bed.soup('Soupe');
 		await Model.database.run(
 			new Statement("UPDATE cookbook_recipes SET title = 'Broth'"),
 		);
-		expect(french.state('title')).toBe('current');
+		expect(french.translationStatus('title')).toBe('current');
 		await french.confirm('title');
 		expect(about(french)).toEqual(['Soupe', 'Soupe', 'Broth', 'current']);
 	});
@@ -141,7 +141,7 @@ describe('confirming a translation', () => {
 			title: { from: 'Soupe', to: 'Bouillon' },
 			about: { from: null, to: 'Au sujet' },
 		});
-		expect([french.title, french.state('title')]).toEqual([
+		expect([french.title, french.translationStatus('title')]).toEqual([
 			'Soupe',
 			'current',
 		]);
@@ -160,7 +160,7 @@ describe('confirming a translation', () => {
 			soup.update({ title: 'Broth' }),
 			soup.confirmTranslations('title'),
 		]);
-		expect(french.state('title')).toBe('current');
+		expect(french.translationStatus('title')).toBe('current');
 	});
 
 	test('of words another row has in the language is refused by the column', async () => {
@@ -174,7 +174,7 @@ describe('confirming a translation', () => {
 		const error = await rejection(menu.in('fr').confirm('title'));
 		expect(error).toBeInstanceOf(DatabaseError);
 		expect(error).toMatchObject({ code: 'unique', columns: ['title'] });
-		expect(menu.in('fr').state('title')).toBe('missing');
+		expect(menu.in('fr').translationStatus('title')).toBe('missing');
 	});
 
 	test('of a table that is not recorded', async () => {
@@ -187,7 +187,7 @@ describe('confirming a translation', () => {
 		expect([
 			tip.in('fr').text,
 			tip.in('fr').madeFrom('text'),
-			tip.in('fr').state('text'),
+			tip.in('fr').translationStatus('text'),
 		]).toEqual(['Taste', 'Salt', 'current']);
 	});
 
@@ -202,11 +202,11 @@ describe('confirming a translation', () => {
 				await soup.update({ title: 'Stock' }, tx);
 				await french.confirm('title', tx);
 				expect(french.madeFrom('title')).toBe('Stock');
-				expect(french.state('title')).toBe('current');
+				expect(french.translationStatus('title')).toBe('current');
 				expect(outdated.current).toBe(1);
 			});
 			expect(outdated.current).toBe(0);
-			expect(french.state('title')).toBe('current');
+			expect(french.translationStatus('title')).toBe('current');
 			await database.history.undo();
 			expect(about(french)).toEqual([
 				'Soupe',
@@ -222,7 +222,7 @@ describe('confirming a translation', () => {
 			await rejection(
 				database.transaction(async tx => {
 					await french.confirm('title', tx);
-					expect(french.state('title')).toBe('current');
+					expect(french.translationStatus('title')).toBe('current');
 					throw new Error('stop');
 				}),
 			);
@@ -240,8 +240,8 @@ describe('confirming a translation', () => {
 					.withLanguages('fr')
 					.firstOrFail(tx);
 				await own.in('fr').confirm('title', tx);
-				expect(own.in('fr').state('title')).toBe('current');
-				expect(french.state('title')).toBe('outdated');
+				expect(own.in('fr').translationStatus('title')).toBe('current');
+				expect(french.translationStatus('title')).toBe('outdated');
 			});
 			expect(about(french)).toEqual([
 				'Soupe',
@@ -263,14 +263,16 @@ describe('confirming a translation', () => {
 			await arabic.confirm('title');
 			await soup.update({ title: 'Stock' });
 			await arabic.confirm('title');
-			const states = () =>
-				[french, arabic, german].map(version => version.state('title'));
-			return { database, soup, french, arabic, german, states };
+			const statuses = () =>
+				[french, arabic, german].map(version =>
+					version.translationStatus('title'),
+				);
+			return { database, soup, french, arabic, german, statuses };
 		}
 
 		test('confirms what is outdated, and what is missing stays so', async () => {
-			const { database, soup, french, german, states } = await open();
-			expect(states()).toEqual(['outdated', 'current', 'missing']);
+			const { database, soup, french, german, statuses } = await open();
+			expect(statuses()).toEqual(['outdated', 'current', 'missing']);
 			const outdated = await Recipe.query()
 				.whereTranslation('fr', 'outdated')
 				.get();
@@ -283,46 +285,46 @@ describe('confirming a translation', () => {
 					'SELECT `version`.`id`, `version`.`$language`, `version`.`title`, `row`.`title` ' +
 					'FROM `_translation_versions_cookbook_recipes` AS `version` ' +
 					'JOIN `cookbook_recipes` AS `row` ON `row`.`id` = `version`.`id` ' +
-					'WHERE `version`.`id` = ? AND `version`.`title$state` IN (?) ' +
+					'WHERE `version`.`id` = ? AND `version`.`title$status` IN (?) ' +
 					'ON CONFLICT (`id`, `$language`) DO UPDATE SET `$from` = excluded.`$from`',
 			);
-			expect(states()).toEqual(['current', 'current', 'missing']);
+			expect(statuses()).toEqual(['current', 'current', 'missing']);
 			expect(outdated.length).toBe(0);
 			expect([french.title, german.title]).toEqual(['Soupe', 'Stock']);
 
 			await database.history.undo();
-			expect(states()).toEqual(['outdated', 'current', 'missing']);
+			expect(statuses()).toEqual(['outdated', 'current', 'missing']);
 			expect(outdated.rows).toEqual([soup]);
 		});
 
 		test('confirms several as one step', async () => {
-			const { database, soup, german, states } = await open();
+			const { database, soup, german, statuses } = await open();
 			await german.update({ title: 'Suppe' });
 			await soup.update({ title: 'Fond' });
-			expect(states()).toEqual(['outdated', 'outdated', 'outdated']);
+			expect(statuses()).toEqual(['outdated', 'outdated', 'outdated']);
 			await soup.confirmTranslations('title');
-			expect(states()).toEqual(['current', 'current', 'current']);
+			expect(statuses()).toEqual(['current', 'current', 'current']);
 			await database.history.undo();
-			expect(states()).toEqual(['outdated', 'outdated', 'outdated']);
+			expect(statuses()).toEqual(['outdated', 'outdated', 'outdated']);
 			await database.history.redo();
-			expect(states()).toEqual(['current', 'current', 'current']);
+			expect(statuses()).toEqual(['current', 'current', 'current']);
 		});
 
 		test('shows with the commit, and nothing of a rollback', async () => {
-			const { database, soup, states } = await open();
+			const { database, soup, statuses } = await open();
 			await rejection(
 				database.transaction(async tx => {
 					await soup.confirmTranslations('title', tx);
 					throw new Error('stop');
 				}),
 			);
-			expect(states()).toEqual(['outdated', 'current', 'missing']);
+			expect(statuses()).toEqual(['outdated', 'current', 'missing']);
 			await database.transaction(async tx => {
 				const own = await Recipe.findOrFail(soup.id, tx);
 				await own.confirmTranslations('title', tx);
-				expect(states()).toEqual(['outdated', 'current', 'missing']);
+				expect(statuses()).toEqual(['outdated', 'current', 'missing']);
 			});
-			expect(states()).toEqual(['current', 'current', 'missing']);
+			expect(statuses()).toEqual(['current', 'current', 'missing']);
 		});
 
 		test('where none is outdated writes and reads nothing', async () => {

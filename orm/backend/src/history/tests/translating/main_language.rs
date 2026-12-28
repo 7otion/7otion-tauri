@@ -5,10 +5,10 @@ use super::{Text, Translated};
 
 /// Rows whose English says something and that have no French for it.
 const MISSING_FRENCH: &str = r#"SELECT 'projects', "id" FROM "_translation_versions_projects"
-WHERE "$language" = 'fr' AND 'missing' IN ("title$state", "about$state")
+WHERE "$language" = 'fr' AND 'missing' IN ("title$status", "about$status")
 UNION ALL
 SELECT 'lines', "id" FROM "_translation_versions_lines"
-WHERE "$language" = 'fr' AND "text$state" = 'missing'"#;
+WHERE "$language" = 'fr' AND "text$status" = 'missing'"#;
 
 /// The translated columns, each with its table.
 const COLUMNS: [(&str, &str); 3] = [

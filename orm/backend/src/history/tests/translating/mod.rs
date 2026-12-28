@@ -149,7 +149,7 @@ impl Translated {
         self.story.all().await
     }
 
-    /// What is shown for a text, its translation, the base text that was made from, its state.
+    /// What is shown for a text, its translation, the base text that was made from, its status.
     async fn version(&self, text: &Text<'_>) -> JsonValue {
         let Text {
             table,
@@ -160,7 +160,7 @@ impl Translated {
         let rows = self
             .story
             .rows(&format!(
-                r#"SELECT "{column}", "{column}$text", "{column}$from", "{column}$state"
+                r#"SELECT "{column}", "{column}$text", "{column}$from", "{column}$status"
                    FROM "_translation_versions_{table}" WHERE "id" = {id} AND "$language" = '{language}'"#
             ))
             .await;

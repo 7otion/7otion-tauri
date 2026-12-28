@@ -27,7 +27,7 @@ export {
 
 export type { History } from './history/history';
 export type { Languages } from './translate/languages';
-export type { TranslationState } from './translate/layout';
+export type { TranslationStatus } from './translate/layout';
 export type { TranslationProgress } from './translate/progress-count';
 export type {
 	Choice,

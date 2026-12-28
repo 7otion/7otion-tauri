@@ -329,7 +329,7 @@ export class VersionWrites implements LanguageModels {
 
 	/** The columns of a version that a change of a text of `place` may change. */
 	private static columnsOf({ column, names }: TranslatedPlace): string[] {
-		return [column, names.shown, names.from, names.state];
+		return [column, names.shown, names.from, names.status];
 	}
 
 	/** A row told of with its texts is told once, as what became of the row. */

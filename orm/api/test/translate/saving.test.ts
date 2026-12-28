@@ -48,7 +48,7 @@ describe('saving a version', () => {
 			{ id: soup.id, $language: 'fr', $text: 'Soupe', $from: 'Soup' },
 		]);
 		expect([soup.title, soup.in('ar').title]).toEqual(['Soup', 'Soup']);
-		expect(french.$attributes.get('title$state')).toBe('current');
+		expect(french.$attributes.get('title$status')).toBe('current');
 		expect((await Recipe.query().rows())[0]!.title).toBe('Soup');
 	});
 
@@ -93,7 +93,7 @@ describe('saving a version', () => {
 			false,
 		]);
 		expect(await kept()).toEqual([]);
-		expect(french.$attributes.get('title$state')).toBe('missing');
+		expect(french.$attributes.get('title$status')).toBe('missing');
 	});
 
 	test('takes the words of the base text for a translation', async () => {
@@ -128,19 +128,19 @@ describe('saving a version', () => {
 		await french.update({ title: 'Bouillon' });
 		expect((await kept())[0]!.$from).toBe('Broth');
 		expect(french.$attributes.get('title$from')).toBe('Broth');
-		expect(french.$attributes.get('title$state')).toBe('current');
+		expect(french.$attributes.get('title$status')).toBe('current');
 	});
 
 	test('again makes it from the base text of now', async () => {
 		const { soup, french } = await bed.soup('Soupe');
 		await soup.update({ title: 'Broth' });
-		expect(french.$attributes.get('title$state')).toBe('outdated');
+		expect(french.$attributes.get('title$status')).toBe('outdated');
 		await french.update({ title: 'Bouillon' });
 		expect((await kept())[0]).toMatchObject({
 			$text: 'Bouillon',
 			$from: 'Broth',
 		});
-		expect(french.$attributes.get('title$state')).toBe('current');
+		expect(french.$attributes.get('title$status')).toBe('current');
 	});
 
 	test('leaves the row’s timestamps alone', async () => {
@@ -188,7 +188,7 @@ describe('saving a version', () => {
 			});
 			expect(shown.last).toBe('Bouillon');
 			expect(french.$attributes.get('title$from')).toBe('Broth');
-			expect(french.$attributes.get('title$state')).toBe('current');
+			expect(french.$attributes.get('title$status')).toBe('current');
 		});
 
 		test('before the base text changes in it, is outdated after', async () => {
@@ -199,7 +199,7 @@ describe('saving a version', () => {
 				await soup.update({ title: 'Broth' }, tx);
 			});
 			expect(french.title).toBe('Soupe');
-			expect(french.$attributes.get('title$state')).toBe('outdated');
+			expect(french.$attributes.get('title$status')).toBe('outdated');
 			// The answer of the save, and one read after the commit.
 			expect(
 				bed.crate.statements.filter(sql => sql.startsWith('SELECT')),
@@ -224,7 +224,7 @@ describe('saving a version', () => {
 				title: { from: 'Soupe', to: 'Potage' },
 				about: { from: null, to: 'Au sujet' },
 			});
-			expect(french.$attributes.get('about$state')).toBe('missing');
+			expect(french.$attributes.get('about$status')).toBe('missing');
 			await french.save();
 			expect(shown.last).toEqual(['Potage', 'Au sujet']);
 		});

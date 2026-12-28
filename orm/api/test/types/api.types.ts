@@ -18,7 +18,7 @@ import {
 	type Shared,
 	type Transaction,
 	type TranslationProgress,
-	type TranslationState,
+	type TranslationStatus,
 } from '@7otion-tauri/orm';
 
 class Money {
@@ -57,7 +57,7 @@ class Book extends Model<typeof Book.schema> {
 			price: Column.custom(MoneyCodec),
 			in_print: Column.boolean(),
 			meta: Column.json<{ pages: number }>().nullable(),
-			stage: Column.text<'draft' | 'final'>(),
+			state: Column.text<'draft' | 'final'>(),
 			created_at: Column.date('unix'),
 			updated_at: Column.date('unix'),
 		},
@@ -228,8 +228,8 @@ export async function usage(): Promise<void> {
 	const changedIn: string | null = changed!.language;
 	void [translated, movedIn, changedIn];
 
-	const state: TranslationState = french.state('name');
-	const isDone: boolean = french.state('name') === 'current';
+	const status: TranslationStatus = french.translationStatus('name');
+	const isDone: boolean = french.translationStatus('name') === 'current';
 	const madeFrom: string | null = french.madeFrom('name');
 	const confirmed: Author = await french.confirm('name');
 	const cleared: Author = await french.clear('name');
@@ -269,13 +269,13 @@ export async function usage(): Promise<void> {
 	// @ts-expect-error a query reads in one language
 	Book.query().in('fr', 'ar');
 	void [frenchAuthor, renamed, lastTitle];
-	// @ts-expect-error a state is one of three words
+	// @ts-expect-error a status is one of three words
 	Author.query().whereTranslation('fr', 'stale');
 	// @ts-expect-error a column is one of the model's
 	Author.query().whereTranslation('fr', 'missing', 'nope');
 	// @ts-expect-error as in confirming one
 	await french.confirm('nope');
-	void [state, isDone, madeFrom, confirmed, cleared, confirmedAll];
+	void [status, isDone, madeFrom, confirmed, cleared, confirmedAll];
 	void [outdated, left];
 	// @ts-expect-error a version shows the database, as the row does
 	french.name = 'Anne';
