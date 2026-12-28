@@ -3,6 +3,7 @@ import { afterAll, mock } from 'bun:test';
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
 
+import type { InvokeOptions } from '../../../ipc/shim/src/body';
 import { crate } from './crate';
 import { CrateProcess } from './crate-process';
 import './storage';
@@ -87,14 +88,20 @@ for (const { files } of copies) {
 const PREFIX = 'plugin:7otion-sqlite|';
 
 /** `invoke` as the kit answers it: the SQLite plugin's commands go to the harness, others to `crate.answer` when set. */
-function routed(command: string, args?: unknown): Promise<unknown> {
+function routed(
+	command: string,
+	args?: unknown,
+	options?: InvokeOptions,
+): Promise<unknown> {
 	if (crate.answer && !command.startsWith(PREFIX)) {
-		return Promise.resolve().then(() => crate.answer!(command, args));
+		return Promise.resolve().then(() =>
+			crate.answer!(command, args, options),
+		);
 	}
 	if (!crate.current) {
 		return Promise.reject(new Error('No crate is open for this test.'));
 	}
-	return crate.current.invoke(command, args);
+	return crate.current.invoke(command, args, options);
 }
 
 const { compileModule } = (await import(
@@ -150,22 +157,27 @@ const mocks = (await import(
 	fromRoot('@tauri-apps/api/mocks')
 )) as typeof import('@tauri-apps/api/mocks');
 mocks.mockIPC(routed, { shouldMockEvents: true });
-// The mock forgets a listener by `id`, and Tauri names it `eventId`: it would be called on for ever.
 const internals = (
 	globalThis as unknown as {
 		__TAURI_INTERNALS__: {
-			invoke(command: string, args?: object): Promise<unknown>;
+			invoke(
+				command: string,
+				args?: unknown,
+				options?: InvokeOptions,
+			): Promise<unknown>;
 		};
 	}
 ).__TAURI_INTERNALS__;
 const mocked = internals.invoke;
-internals.invoke = (command, args) =>
-	mocked(
-		command,
-		command === 'plugin:event|unlisten'
-			? { ...args, id: (args as { eventId: number }).eventId }
-			: args,
-	);
+internals.invoke = (command, args, options) => {
+	// The mock drops the options, and with them the headers.
+	if (!command.startsWith('plugin:event|'))
+		return routed(command, args, options);
+	if (command !== 'plugin:event|unlisten') return mocked(command, args);
+	// The mock forgets a listener by `id`, and Tauri names it `eventId`: it would be called on for ever.
+	const stopped = args as { eventId: number };
+	return mocked(command, { ...stopped, id: stopped.eventId });
+};
 mocks.mockWindows('main');
 mocks.mockConvertFileSrc(
 	process.platform === 'win32' ? 'windows' : process.platform,

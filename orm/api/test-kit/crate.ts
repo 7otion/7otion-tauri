@@ -1,3 +1,4 @@
+import type { InvokeOptions } from '../../../ipc/shim/src/body';
 import { CrateProcess } from './crate-process';
 
 export type Wire = null | boolean | number | string | { blob: string };
@@ -19,7 +20,11 @@ export interface Call {
 }
 
 /** Answers an `invoke` that is not the SQLite plugin's, as the app's own command or another plugin's would. */
-export type Answer = (command: string, args: unknown) => unknown;
+export type Answer = (
+	command: string,
+	args: unknown,
+	options?: InvokeOptions,
+) => unknown;
 
 let running: CrateProcess | null = null;
 

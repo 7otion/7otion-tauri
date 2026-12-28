@@ -109,7 +109,10 @@ async fn upgrade<R: Runtime>(
     if !shared.allows(&headers) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    ws.on_upgrade(move |socket| session(socket, shared))
+    // A call may carry a file, which the app's own window sends whatever its size.
+    ws.max_message_size(usize::MAX)
+        .max_frame_size(usize::MAX)
+        .on_upgrade(move |socket| session(socket, shared))
 }
 
 async fn asset<R: Runtime>(

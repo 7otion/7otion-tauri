@@ -148,7 +148,8 @@ await replace('@tauri-apps/api/window', {
 `crate.answer` for itself and put the shared one back after.
 
 `crate.answer` is the place for the app's own commands and for a plugin's
-(`plugin:dialog|open`), since both arrive there as `invoke` calls. A module is
+(`plugin:dialog|open`), since both arrive there as `invoke` calls; its third
+argument is what `invoke` was given third, the headers. A module is
 replaced only for what is not a command: `mock.module(fromRoot(name), …)` gives
 it whole and must run before anything imports it, since a module once loaded
 takes no export it did not have; `replace(name, exports)` swaps exports a module

@@ -1,3 +1,11 @@
+import {
+	bodyOf,
+	fromBase64,
+	headersOf,
+	toJson,
+	type InvokeOptions,
+} from './body';
+
 type Pending = {
 	resolve(value: unknown): void;
 	reject(error: unknown): void;
@@ -35,15 +43,17 @@ type Listener = {
 	handler: number;
 };
 
+type ListenArgs = {
+	event: string;
+	target?: EventTarget;
+	handler: number;
+};
+
 const ANY_TARGET: EventTarget = { kind: 'Any' };
 
 function subscriptionKey(event: string, target: EventTarget): string {
 	return JSON.stringify([event, target.kind, target.label ?? null]);
 }
-
-type InvokeOptions = {
-	headers?: Headers | Record<string, string>;
-};
 
 const EVENT_LISTEN = 'plugin:event|listen';
 const EVENT_UNLISTEN = 'plugin:event|unlisten';
@@ -88,11 +98,8 @@ class Bridge {
 
 	internals() {
 		return {
-			invoke: (
-				cmd: string,
-				args?: Record<string, unknown>,
-				options?: InvokeOptions,
-			) => this.invoke(cmd, args, options),
+			invoke: (cmd: string, args?: unknown, options?: InvokeOptions) =>
+				this.invoke(cmd, args, options),
 			transformCallback: (
 				callback?: (payload: unknown) => void,
 				once = false,
@@ -115,31 +122,25 @@ class Bridge {
 
 	invoke(
 		cmd: string,
-		args: Record<string, unknown> = {},
+		args?: unknown,
 		options?: InvokeOptions,
 	): Promise<unknown> {
-		if (cmd === EVENT_LISTEN)
+		if (cmd === EVENT_LISTEN) {
+			const { event, target, handler } = args as ListenArgs;
 			return Promise.resolve(
-				this.listen({
-					event: args.event as string,
-					target:
-						(args.target as EventTarget | undefined) ?? ANY_TARGET,
-					handler: args.handler as number,
-				}),
+				this.listen({ event, target: target ?? ANY_TARGET, handler }),
 			);
+		}
 		if (cmd === EVENT_UNLISTEN) {
-			this.unlisten(args.eventId as number);
+			this.unlisten((args as { eventId: number }).eventId);
 			return Promise.resolve(null);
 		}
 
 		const id = this.nextId++;
-		const headers =
-			options?.headers instanceof Headers
-				? Object.fromEntries(options.headers)
-				: (options?.headers ?? {});
+		const headers = headersOf(options);
 		return new Promise((resolve, reject) => {
 			this.pending.set(id, { resolve, reject });
-			this.send({ id, cmd, args, headers });
+			this.send({ id, cmd, headers, ...bodyOf(args) });
 		});
 	}
 
@@ -195,7 +196,7 @@ class Bridge {
 	}
 
 	private send(message: unknown): void {
-		const text = JSON.stringify(message);
+		const text = toJson(message);
 		if (this.isOpen) this.socket.send(text);
 		else this.queued.push(text);
 	}
@@ -253,10 +254,7 @@ class Bridge {
 		this.pending.delete(answer.id);
 		if (!call) return;
 		if ('err' in answer) call.reject(answer.err);
-		else if ('raw' in answer)
-			call.resolve(
-				Uint8Array.from(atob(answer.raw!), c => c.charCodeAt(0)),
-			);
+		else if (answer.raw !== undefined) call.resolve(fromBase64(answer.raw));
 		else call.resolve(answer.ok);
 	}
 }

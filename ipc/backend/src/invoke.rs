@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
-use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
+use base64::{DecodeError, Engine};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use tauri::http::{HeaderMap, HeaderName, HeaderValue};
@@ -18,6 +18,9 @@ pub struct Call {
     pub cmd: String,
     #[serde(default = "Call::no_args")]
     pub args: Value,
+    /// Bytes in place of `args`, in base64.
+    #[serde(default)]
+    pub raw: Option<String>,
     #[serde(default)]
     pub headers: HashMap<String, String>,
 }
@@ -77,10 +80,22 @@ pub fn dispatch<R: Runtime>(
     window: &str,
     origin: &str,
     client: &str,
-    call: Call,
+    mut call: Call,
     tx: UnboundedSender<Answer>,
 ) {
     let id = call.id;
+    let body = match call.body() {
+        Ok(body) => body,
+        Err(error) => {
+            let _ = tx.send(Answer::Err {
+                id: Some(id),
+                err: Value::String(format!(
+                    "[7otion-ipc] the raw bytes are not base64: {error}"
+                )),
+            });
+            return;
+        }
+    };
     let Some(webview) = app.get_webview_window(window) else {
         let _ = tx.send(Answer::Err {
             id: Some(id),
@@ -110,7 +125,7 @@ pub fn dispatch<R: Runtime>(
             callback: CallbackFn(0),
             error: CallbackFn(1),
             url,
-            body: InvokeBody::Json(call.args),
+            body,
             headers,
             invoke_key: app.invoke_key().to_owned(),
         },
@@ -137,6 +152,13 @@ pub fn dispatch<R: Runtime>(
 impl Call {
     fn no_args() -> Value {
         Value::Object(Map::new())
+    }
+
+    fn body(&mut self) -> Result<InvokeBody, DecodeError> {
+        match self.raw.take() {
+            Some(raw) => STANDARD.decode(raw).map(InvokeBody::Raw),
+            None => Ok(InvokeBody::Json(self.args.take())),
+        }
     }
 }
 

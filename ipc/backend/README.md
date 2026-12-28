@@ -40,6 +40,9 @@ on it work unchanged.
   an `InvokeRequest` and goes through `Webview::on_message` of the app's
   `main` window (`Builder::window`), so capabilities, plugins and commands
   behave exactly as for the window itself.
+- A command given raw bytes, or answering with them, gets them as in the app's
+  own window. The socket carries them in base64, as `{ "raw": … }` in place of
+  `args` and of `ok`.
 - `GET /asset?path=` serves a local file with range requests, which is what
   the shim's `convertFileSrc` points at.
 - Only requests whose `Origin` or `Referer` is the Tauri `devUrl` are
@@ -66,9 +69,7 @@ on it work unchanged.
 ## Not covered
 
 - Channels.
-- Binary request bodies. Arguments travel as JSON.
 - `isTauri()`, which is false, and what a plugin's init script puts on `window`.
-- A command's raw bytes arrive as a `Uint8Array`, not an `ArrayBuffer`.
 
 ## License
 

@@ -9,6 +9,13 @@ import {
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
+import {
+	bodyOf,
+	fromBase64,
+	headersOf,
+	toJson,
+	type InvokeOptions,
+} from '../../../ipc/shim/src/body';
 import type { Call, CrateFailure } from './crate';
 
 const PREFIX = 'plugin:7otion-sqlite|';
@@ -66,6 +73,8 @@ function defaultBinary(): string {
 interface Answer {
 	id?: number | null;
 	ok?: unknown;
+	/** Bytes in place of `ok`, in base64. */
+	raw?: string;
 	err?: CrateFailure | string;
 	hello?: unknown;
 	event?: { event: string; payload: unknown };
@@ -185,13 +194,15 @@ export class CrateProcess {
 	}
 
 	/** A command of the SQLite plugin is recorded in `calls`; any other goes to the binary as it is. */
-	async invoke(command: string, args: unknown): Promise<unknown> {
-		if (!command.startsWith(PREFIX)) return this.send(command, args ?? {});
+	async invoke(
+		command: string,
+		args: unknown,
+		options?: InvokeOptions,
+	): Promise<unknown> {
+		if (!command.startsWith(PREFIX))
+			return this.send(command, args, options);
 		const name = command.slice(PREFIX.length);
-		const input = JSON.parse(JSON.stringify(args ?? {})) as Record<
-			string,
-			any
-		>;
+		const input = JSON.parse(toJson(args ?? {})) as Record<string, any>;
 
 		this.calls.push({
 			command: name,
@@ -297,14 +308,25 @@ export class CrateProcess {
 		await this.send(`${PREFIX}rollback`, { handle: input.handle, tx });
 	}
 
-	private async send(command: string, args: object): Promise<unknown> {
+	private async send(
+		command: string,
+		args: unknown,
+		options?: InvokeOptions,
+	): Promise<unknown> {
 		const socket = await this.socket;
 		const id = this.next++;
 		const settled = new Promise((answer, fail) => {
 			this.waiting.set(id, { resolve: answer, reject: fail });
 		});
 
-		socket.send(JSON.stringify({ id, cmd: command, args }));
+		socket.send(
+			toJson({
+				id,
+				cmd: command,
+				headers: headersOf(options),
+				...bodyOf(args),
+			}),
+		);
 		return settled;
 	}
 
@@ -394,7 +416,7 @@ export class CrateProcess {
 			CrateProcess.hear(answer.event.event, answer.event.payload);
 			return;
 		}
-		const { id, ok, err } = answer;
+		const { id, ok, raw, err } = answer;
 		if (id === null || id === undefined) {
 			throw new Error(
 				`[test] ${typeof err === 'string' ? err : err?.message}`,
@@ -404,6 +426,9 @@ export class CrateProcess {
 		const waiting = this.waiting.get(id);
 		this.waiting.delete(id);
 		if (err) waiting?.reject(err);
-		else waiting?.resolve(ok ?? null);
+		else
+			waiting?.resolve(
+				raw === undefined ? (ok ?? null) : fromBase64(raw),
+			);
 	}
 }
