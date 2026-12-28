@@ -20,6 +20,8 @@ It is built for that one setup and is not database-agnostic.
   never wait for writes.
 - **Undo and redo** for the tables you mark, kept in the file, with a way back to
   any earlier step.
+- **Translations.** Text columns in several languages, with what is missing or
+  outdated, and queries read in one language.
 - **Svelte reactivity.** `{post.title}` updates when that column changes,
   `bind:value={draft.title}` edits it.
 - **Stores.** Classes using `$state` and `$derived`, with live queries, async

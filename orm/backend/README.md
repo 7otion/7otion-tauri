@@ -334,7 +334,7 @@ other. The crate keeps the rest beside the table:
 | ----------------------------------- | ----------------------------------------------------------------------------------- |
 | `_translation_languages`            | the file's languages, in the order they were added                                  |
 | `_translation_texts_projects$title` | the translations of one column                                                      |
-| `_translation_shown_projects`       | the text to show, for the columns an index holds, and the columns beside them there |
+| `_translation_shown_projects`       | the texts to show that an index holds, with the other columns of that index         |
 | `_translation_versions_projects`    | a view: every row in each language but the main one                                 |
 
 - The tables, their triggers and the view are the crate's own. A migration cannot

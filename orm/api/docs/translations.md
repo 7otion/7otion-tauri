@@ -22,7 +22,8 @@ Model.connect(new Database({ path, migrations: 'app', mainLanguage: 'en' }));
 ```
 
 `mainLanguage` is the language the rows themselves are written in. It is for a file
-that has none yet: the file keeps it from then on, whatever it is opened with later. A
+that has none yet: the file keeps it from then on, whatever it is opened with later,
+until [`changeMain`](#changing-the-main-language) gives it another. A
 code is any text that is not empty; which ones there are is the app's to say.
 
 A file that translates nothing ignores it.
@@ -171,9 +172,9 @@ A translation goes through the rules of its column.
   version, and `changes` holds the texts written. `from` is null where there was none,
   and `to` is `''` or null where one is taken away. `create` and `delete` events never
   run.
-- `unique()` holds within a language, over several columns too, as one title per chapter. A text another row has in it is a `DatabaseError`
-  with `code: 'unique'` and the column in `columns`. The base text of another row is in
-  nobody's way.
+- `unique()` holds within a language, over several columns too, as one title per chapter.
+  A text another row has in it is a `DatabaseError` with `code: 'unique'` and the column
+  in `columns`. The base text of another row is in nobody's way.
 
 A handler tells the language it is given by `language`:
 
@@ -370,12 +371,14 @@ then on.
 - Another window of the app is told, and shows it too. Only the window that changes it is
   asked for unsaved edits.
 
-It is refused with an `OrmError`, and nothing is written, while
+It is refused, and nothing is written, while
 
-- a text has no translation in that language: the error counts them and names the first.
-  Outdated ones do not stop it, and an empty base text needs none
+- a text has no translation in that language. This is a `DatabaseError` with
+  `code: 'misuse'`, which counts them and names the first. Outdated ones do not stop it, and
+  an empty base text needs none
 - a row of a translated table, or a version of one, has an unsaved edit, which would come to
-  mean another language: save or discard it. `Model.unsaved()` lists them
+  mean another language. This is an `OrmError`: save or discard the edit. `Model.unsaved()`
+  lists them
 
 ## Undo
 
@@ -395,3 +398,39 @@ await history.changes(step);
 A translation is named by its row, never as a row of its own: making one and taking one
 away are `updated`, and a missing one is null. `title$from` is the base text it was made
 from.
+
+## Its limits
+
+- TypeScript does not know which columns are translated: only the migration says it. So
+  naming a column that is not translated is an error when it runs, not while it is typed.
+  And `french.draft().title` is typed as the column is, though it is null while there is no
+  translation.
+- Raw SQL and Rust models read and write the base text.
+  [The crate's README](../../backend/README.md#translated-columns) says where the
+  translations are.
+- Only text columns are translated.
+- A missing text shows the base text, never a third language.
+- `language`, `translationStatus`, `madeFrom`, `confirm`, `clear`, `in`, `loadLanguages` and
+  `confirmTranslations` cannot name a column or relation of any model
+  ([Models](models.md)).
+
+## What it costs
+
+- Where it is not used it costs nothing: the app's own queries are the ones they were.
+- Finding and sorting by a translated column that has an index costs about twice what it
+  does by the base text.
+- Reading every row of a large table in a language, and counting them, cost much more: each
+  row is looked up in several places over the file. SQLite's own cache is 2 MB by default.
+  On a file much larger than that, give it more:
+
+    ```ts
+    new Database({ path, pragmas: { cache_size: -65536 } }); // 64 MB
+    ```
+
+    In our measurements both then took about a tenth to a quarter of the time.
+
+- A new row of a table whose translated column has an index gets its shown text in every
+  other language at once, so inserts there cost a few times more. A table whose translated
+  columns have no index pays nothing.
+- A translation takes the room of two texts: its own and the one it was made from. A missing
+  one takes none, but for the shown text of a column with an index.
