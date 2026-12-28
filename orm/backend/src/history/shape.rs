@@ -5,6 +5,7 @@ use sqlx::sqlite::SqliteConnection;
 
 use crate::error::Result;
 use crate::model::SqlValue;
+use crate::translate::SHOWN_PREFIX;
 
 use super::comparison::{Affinity, Comparison};
 use super::rows::{StoredRow, values_in};
@@ -31,7 +32,8 @@ struct Reference {
     parent: String,
 }
 
-/// The file's tables but SQLite's and this crate's own, and virtual ones, which take no trigger.
+/// The file's tables but SQLite's, the history's and the shown texts, which only triggers write,
+/// and virtual ones, which take no trigger.
 #[derive(Debug, Default)]
 pub(crate) struct Shapes(BTreeMap<String, Shape>);
 
@@ -43,8 +45,10 @@ impl Shapes {
                  WHERE t.type = 'trigger' AND t.name = '_history_created_' || m.name
              ) FROM pragma_table_list AS m
              WHERE schema = 'main' AND type = 'table' AND name <> 'migrations'
-               AND substr(name, 1, 7) <> 'sqlite_' AND substr(name, 1, 9) <> '_history_'",
+               AND substr(name, 1, 7) <> 'sqlite_' AND substr(name, 1, 9) <> '_history_'
+               AND substr(name, 1, length(?1)) <> ?1",
         )
+        .bind(SHOWN_PREFIX)
         .fetch_all(&mut *connection)
         .await?;
 

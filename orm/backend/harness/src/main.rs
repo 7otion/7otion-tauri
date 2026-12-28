@@ -1,3 +1,4 @@
+mod cookbook;
 mod notebooks;
 mod story;
 
@@ -63,6 +64,7 @@ fn main() {
     harness::run(
         Builder::new()
             .migrations("notes", migrations![CreateNotes])
+            .migrations("cookbook", cookbook::cookbook())
             .migrations("notebooks", notebooks::notebooks())
             .migrations("story", story::story())
             .migrations("leaky-story", story::leaky_story()),

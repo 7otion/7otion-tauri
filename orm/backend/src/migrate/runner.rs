@@ -2,7 +2,8 @@ use sqlx::Executor;
 use sqlx::sqlite::SqliteConnection;
 
 use crate::error::{Error, Result};
-use crate::history::{Carried, Rewrite};
+use crate::history::{self, Carried, Rewrite, Steps};
+use crate::translate::{self, Translated};
 
 use super::statement::Statement;
 use super::table::{Index, Table};
@@ -29,6 +30,9 @@ impl Migrations {
         self.check_applied(&applied, database)?;
 
         if applied.len() < self.planned.len() {
+            if self.layout.has_history_tables {
+                Steps(connection).see_replaced().await?;
+            }
             // A rebuild drops a table others reference; the keys are checked before commit.
             let enforced: bool = sqlx::query_scalar("PRAGMA foreign_keys")
                 .fetch_one(&mut *connection)
@@ -55,27 +59,31 @@ impl Migrations {
     /// Checks that the file holds what the migrations make, and nothing else.
     async fn matches(&self, connection: &mut SqliteConnection, database: &str) -> Result<()> {
         self.verify(connection, database).await?;
-        self.verify_recorders(connection, database).await?;
+        self.verify_triggers(connection, database).await?;
         self.verify_views(connection, database).await
     }
 
-    /// A recorded table whose triggers were removed or changed by hand has changes no step holds.
-    async fn verify_recorders(
+    /// Without the crate's own triggers as it made them, a recorded table has changes no step
+    /// holds, and translations are not what their rows say.
+    async fn verify_triggers(
         &self,
         connection: &mut SqliteConnection,
         database: &str,
     ) -> Result<()> {
         let mut held: Vec<(String, String)> = sqlx::query_as(
             "SELECT name, sql FROM sqlite_schema
-             WHERE type = 'trigger' AND substr(name, 1, 9) = '_history_'",
+             WHERE type = 'trigger'
+               AND (substr(name, 1, length(?1)) = ?1 OR substr(name, 1, length(?2)) = ?2)",
         )
+        .bind(history::PREFIX)
+        .bind(translate::PREFIX)
         .fetch_all(&mut *connection)
         .await?;
-        let mut wanted: Vec<(String, String)> = self
-            .layout
-            .tables
-            .values()
+        let tables = self.layout.tables.values();
+        let translated = tables.clone().filter_map(Translated::of);
+        let mut wanted: Vec<(String, String)> = tables
             .flat_map(Table::triggers)
+            .chain(translated.flat_map(|translated| translated.triggers()))
             .collect();
         held.sort();
         wanted.sort();
@@ -89,7 +97,7 @@ impl Migrations {
         let (name, _) = changed.expect("two lists of different triggers differ in one");
         Err(Error::SchemaDrift {
             database: database.to_owned(),
-            difference: format!("trigger {name}, which records changes, was changed by hand"),
+            difference: format!("trigger {name}, one of the crate's own, was changed by hand"),
         })
     }
 
@@ -281,29 +289,34 @@ impl Migrations {
             difference,
         };
 
-        let held: Vec<(String, bool)> = sqlx::query_as(
-            "SELECT name, strict FROM pragma_table_list
+        let held: Vec<(String, bool, bool)> = sqlx::query_as(
+            "SELECT name, strict, NOT wr FROM pragma_table_list
              WHERE schema = 'main' AND type = 'table'
                AND substr(name, 1, 7) <> 'sqlite_' AND substr(name, 1, 9) <> '_history_'
                AND name <> 'migrations'",
         )
         .fetch_all(&mut *connection)
         .await?;
-        for (name, strict) in &held {
-            if !self.layout.tables.contains_key(name) {
+        for (name, strict, has_rowid) in &held {
+            let Some(table) = self.layout.tables.get(name) else {
                 return Err(drift(format!(
                     "table {name} is in the file but no migration made it"
                 )));
-            }
+            };
             if !strict {
                 return Err(drift(format!("table {name} is not STRICT")));
+            }
+            if *has_rowid != table.has_rowid {
+                return Err(drift(format!(
+                    "table {name} was made again with WITHOUT ROWID added or left out"
+                )));
             }
         }
         if let Some(missing) = self
             .layout
             .tables
             .keys()
-            .find(|name| !held.iter().any(|(held, _)| held == *name))
+            .find(|name| !held.iter().any(|(held, ..)| held == *name))
         {
             return Err(drift(format!("table {missing} is missing from the file")));
         }

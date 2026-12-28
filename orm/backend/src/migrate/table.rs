@@ -35,6 +35,8 @@ pub(crate) struct Table {
     pub(crate) indexes: Vec<Declared>,
     /// Its changes are kept in the file's history.
     pub(crate) is_recorded: bool,
+    /// Not so for a hidden table of texts, which is read by its key alone.
+    pub(crate) has_rowid: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -184,9 +186,14 @@ impl Table {
             lines.push(format!("PRIMARY KEY ({})", primary.join(", ")));
         }
         format!(
-            "CREATE TABLE {} (\n    {}\n) STRICT",
+            "CREATE TABLE {} (\n    {}\n) STRICT{}",
             quote(name),
-            lines.join(",\n    ")
+            lines.join(",\n    "),
+            if self.has_rowid {
+                ""
+            } else {
+                ", WITHOUT ROWID"
+            }
         )
     }
 

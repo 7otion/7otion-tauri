@@ -5,17 +5,40 @@ use tauri::{Runtime, State, Webview};
 use crate::CLIENT_HEADER;
 
 use crate::config::DatabaseConfig;
+use crate::database::Database;
 use crate::databases::{Databases, HandleId};
-use crate::error::Failure;
+use crate::error::{Failure, Result};
 use crate::history::Position;
+use crate::translate::Layout;
 
 #[derive(Serialize)]
 pub(crate) struct Loaded {
     handle: HandleId,
     path: String,
-    /// The tables the file keeps the changes of.
+    /// The app's tables the file keeps the changes of.
     recorded: Vec<String>,
     position: Option<Position>,
+    /// None for a file that translates nothing.
+    translations: Option<Layout>,
+}
+
+impl Loaded {
+    async fn of(
+        handle: HandleId,
+        database: &Database,
+        main_language: Option<&str>,
+    ) -> Result<Self> {
+        if let Some(code) = main_language {
+            database.give_main_language(code).await?;
+        }
+        Ok(Self {
+            handle,
+            path: database.id().to_owned(),
+            recorded: database.recorded(),
+            position: database.position().await?,
+            translations: database.translations().await?,
+        })
+    }
 }
 
 #[tauri::command]
@@ -25,8 +48,9 @@ pub(crate) async fn load<R: Runtime>(
     databases: State<'_, Databases>,
     path: String,
     migrations: Option<String>,
+    main_language: Option<String>,
     config: Option<DatabaseConfig>,
-) -> Result<Loaded, Failure> {
+) -> std::result::Result<Loaded, Failure> {
     if config.as_ref().is_some_and(|config| config.key.is_some()) {
         tracing::warn!(
             path,
@@ -43,10 +67,10 @@ pub(crate) async fn load<R: Runtime>(
         .load_handle(&path, migrations.as_deref(), config, owner)
         .await?;
 
-    Ok(Loaded {
-        handle,
-        path: database.id().to_owned(),
-        recorded: database.recorded(),
-        position: database.position().await?,
-    })
+    let loaded = Loaded::of(handle, &database, main_language.as_deref()).await;
+    if loaded.is_err() {
+        // The page never learns the handle, so it cannot release it.
+        let _ = databases.release_handle(handle).await;
+    }
+    Ok(loaded?)
 }

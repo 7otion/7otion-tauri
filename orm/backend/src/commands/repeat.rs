@@ -18,6 +18,6 @@ pub(crate) async fn repeat(
     Ok(databases
         .handle(handle)
         .await?
-        .repeat(handle, step, direction, &relations, choices)
+        .repeat(handle, step, direction, relations, choices)
         .await?)
 }

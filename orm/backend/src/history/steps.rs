@@ -48,6 +48,14 @@ impl Steps<'_> {
         Ok(found)
     }
 
+    /// A REPLACE deletes the row in its way, which fires that row's triggers only so.
+    pub(crate) async fn see_replaced(&mut self) -> Result<()> {
+        sqlx::query("PRAGMA recursive_triggers = ON")
+            .execute(&mut *self.0)
+            .await?;
+        Ok(())
+    }
+
     pub(crate) async fn standing(&mut self) -> Result<Standing> {
         let (current, floor) =
             sqlx::query_as("SELECT \"current_id\", \"floor_id\" FROM \"_history_state\"")
@@ -292,6 +300,16 @@ impl Steps<'_> {
     pub(crate) async fn pause(&mut self, is_paused: bool) -> Result<()> {
         sqlx::query("UPDATE \"_history_state\" SET \"is_paused\" = ?")
             .bind(is_paused)
+            .execute(&mut *self.0)
+            .await?;
+        Ok(())
+    }
+
+    /// While moving, a deleted row may be one that is put back, so no trigger deletes what hangs
+    /// on it.
+    pub(crate) async fn move_rows(&mut self, is_moving: bool) -> Result<()> {
+        sqlx::query("UPDATE \"_history_state\" SET \"is_moving\" = ?")
+            .bind(is_moving)
             .execute(&mut *self.0)
             .await?;
         Ok(())

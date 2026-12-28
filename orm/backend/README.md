@@ -313,7 +313,73 @@ transaction, or one statement outside any.
 - `db.clear_history()` forgets every step, so there is nothing to undo or redo, and
   leaves the tables as they are. `tx.clear_history()` forgets what the transaction wrote
   before as well, once it commits.
-- Tables beginning with `_history_` and `_written_` are the crate's.
+- Names beginning with `_history_`, `_written_` and `_translation_` are the crate's.
+
+### Translated columns
+
+```rust
+schema.create("projects", |table| {
+    table.id();
+    table.text("title").nocase().unique().translated();
+    table.text("about").translated();
+    table.recorded();
+});
+```
+
+`translated()` marks a text column whose text the app has in several languages. The
+column itself holds the text in the main language, and is read and written as any
+other. The crate keeps the rest beside the table:
+
+| name                                | holds                                               |
+| ----------------------------------- | --------------------------------------------------- |
+| `_translation_languages`            | the file's languages, in the order they were added  |
+| `_translation_texts_projects$title` | the translations of one column                      |
+| `_translation_shown_projects`       | the text to show, for the columns an index holds    |
+| `_translation_versions_projects`    | a view: every row in each language but the main one |
+
+- The tables, their triggers and the view are the crate's own. A migration cannot
+  change them, and the schema check refuses a file in which they were changed.
+- A column that is `unique()` is unique within each language, and a `nocase()` one is
+  `nocase()` in all of them.
+- A translation goes with its row and with its language, whoever deletes them. The
+  connection has `recursive_triggers` on, so a `REPLACE` takes it too.
+- The main language is the `mainLanguage` JavaScript's
+  [`load`](../api/docs/translations.md) names. A file that has one keeps it, a file that
+  translates nothing ignores it, and giving it is no step. `app.sqlite().load` names
+  none, so a file only Rust has opened has no main language yet.
+- A language keeps its place in the order: one that undo brings back is where it was.
+- The translations of a recorded table are recorded, and the languages are once a
+  recorded table is translated. The shown texts never are.
+- A file with a translated table has the history's tables even where no table is
+  recorded. It keeps no history then.
+- Only a `text()` column can be translated. One that is generated, in the primary key
+  or a reference cannot, nor can one in an index of several columns, which is not built
+  yet. The name of the table and of each of its columns holds no `$`.
+
+```rust
+schema.alter("projects", |table| {
+    table.change("path").translated();
+    table.change("about").not_translated();
+    table.rename("title", "name");
+});
+```
+
+`alter` marks a column that exists, which has no translation yet, and takes the mark
+back, which deletes the column's translations.
+
+- Translations follow their column and their table through `rename`, and every other
+  alteration leaves them as they are. They go with a column or a table that is dropped.
+- An index given to a translated column, or taken from it, does the same to its shown
+  text, and `unique()` to the rule within each language. A migration that makes a column
+  unique fails where two of its translations in one language are the same.
+- `recorded()` on a translated table records its translations from there. The languages
+  are recorded while a recorded table is translated. They stay in the file when no table
+  is translated any more, without what the history held of them.
+- `execute` between two alterations meets the triggers, so what it writes is shown and
+  the translations of a row it deletes go.
+- `convert_history` meets the rows of the app's table, not their translations. So undo
+  stops, with it too, at a migration that deletes a recorded row with translations or
+  gives a recorded table's key a type that may refuse an older value.
 
 ### Migrating recorded tables
 

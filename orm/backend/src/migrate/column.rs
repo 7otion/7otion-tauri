@@ -151,6 +151,9 @@ pub struct Column {
     pub(crate) references: Option<String>,
     pub(crate) generated: Option<Generated>,
     pub(crate) never_reused: bool,
+    pub(crate) translated: bool,
+    /// Text that is never `''`.
+    pub(crate) refuses_empty: bool,
 }
 
 impl Column {
@@ -165,6 +168,8 @@ impl Column {
             references: None,
             generated: None,
             never_reused: false,
+            translated: false,
+            refuses_empty: false,
         }
     }
 
@@ -214,13 +219,21 @@ impl Column {
         self
     }
 
+    /// Text the app has in several languages. The column holds the main one, and the crate keeps
+    /// the others in tables of its own, unique and `NOCASE` as the column is.
+    pub fn translated(&mut self) -> &mut Self {
+        self.translated = true;
+        self
+    }
+
     /// A foreign key to the table's primary key, which must be one column; indexed.
     pub fn references(&mut self, table: &str) -> &mut Self {
         self.references = Some(table.to_owned());
         self
     }
 
-    /// Everything but uniqueness, which an index carries rather than the table.
+    /// Everything but uniqueness and translations, which an index and other tables carry rather
+    /// than the table.
     pub(crate) fn same_definition(&self, other: &Column) -> bool {
         self.name == other.name
             && self.kind == other.kind
@@ -230,6 +243,7 @@ impl Column {
             && self.references == other.references
             && self.generated == other.generated
             && self.never_reused == other.never_reused
+            && self.refuses_empty == other.refuses_empty
     }
 
     /// `referenced_key` is the key column of the table `references` names.
@@ -261,6 +275,9 @@ impl Column {
         }
         if let Some(check) = self.kind.check(&self.name) {
             sql.push_str(&format!(" CHECK ({check})"));
+        }
+        if self.refuses_empty {
+            sql.push_str(&format!(" CHECK ({} <> '')", quote(&self.name)));
         }
         if let (Some(table), Some(key)) = (&self.references, referenced_key) {
             sql.push_str(&format!(" REFERENCES {} ({})", quote(table), quote(key)));
@@ -343,6 +360,7 @@ pub struct Change {
     pub(crate) nullable: Option<bool>,
     pub(crate) default: Option<Option<DefaultValue>>,
     pub(crate) unique: Option<bool>,
+    pub(crate) translated: Option<bool>,
     pub(crate) references: Option<Option<String>>,
     pub(crate) generated: Option<Option<Generated>>,
 }
@@ -403,6 +421,18 @@ impl Change {
         self
     }
 
+    /// No row has a translation yet.
+    pub fn translated(&mut self) -> &mut Self {
+        self.translated = Some(true);
+        self
+    }
+
+    /// Its translations are deleted; the column keeps the text in the main language.
+    pub fn not_translated(&mut self) -> &mut Self {
+        self.translated = Some(false);
+        self
+    }
+
     pub fn references(&mut self, table: &str) -> &mut Self {
         self.references = Some(Some(table.to_owned()));
         self
@@ -425,6 +455,9 @@ impl Change {
         }
         if let Some(unique) = self.unique {
             column.unique = unique;
+        }
+        if let Some(translated) = self.translated {
+            column.translated = translated;
         }
         if let Some(references) = &self.references {
             column.references = references.clone();

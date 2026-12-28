@@ -7,6 +7,7 @@ mod pointing;
 mod recording;
 mod repeating;
 mod shelf;
+mod translating;
 mod travelling;
 mod uniques;
 mod watching;
@@ -242,7 +243,7 @@ impl Story {
 
     async fn travel(&self, to: Destination, leaves_out: bool) -> crate::Result<JsonValue> {
         self.database
-            .travel(self.handle, to, &(self.relations)(), leaves_out)
+            .travel(self.handle, to, (self.relations)(), leaves_out)
             .await
             .map(wire)
     }
@@ -274,7 +275,7 @@ impl Story {
                         self.handle,
                         step,
                         direction,
-                        &(self.relations)(),
+                        (self.relations)(),
                         choices.clone(),
                     )
                     .await?,

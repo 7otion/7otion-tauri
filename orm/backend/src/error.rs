@@ -188,6 +188,12 @@ pub enum Error {
     #[error("a row of {parent} cannot be taken away: a row of {child} points at it")]
     StillPointedAt { child: String, parent: String },
 
+    #[error(
+        "{database} is translated to {language:?}, so that cannot be made its main language: open \
+         it with the language its rows are written in, or with none"
+    )]
+    MainLanguageTranslated { database: String, language: String },
+
     #[error("no migrations are registered under {0:?}")]
     UnknownMigrations(String),
 
@@ -235,6 +241,7 @@ impl Error {
             | Self::NoHistory(_)
             | Self::UnknownStep(_)
             | Self::ClosedStep(_)
+            | Self::MainLanguageTranslated { .. }
             | Self::UnknownMigrations(_)
             | Self::MigrationsMismatch { .. } => Code::Misuse,
             _ => Code::Unknown,

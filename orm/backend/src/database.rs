@@ -294,7 +294,7 @@ impl Database {
         (&mut *connection)
             .execute(raw_sql(Hold::Write.begin()))
             .await?;
-        if !self.teller.has_history {
+        if !self.teller.keeps_history {
             return Ok(None);
         }
         Steps(connection).open().await.map(Some)

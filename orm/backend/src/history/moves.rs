@@ -7,12 +7,14 @@ use sqlx::sqlite::SqliteConnection;
 use crate::database::{Database, TxId};
 use crate::databases::HandleId;
 use crate::error::{Code, Error, Result};
+use crate::translate;
 
 use super::clash::{Choices, Clash, Keep, object};
 use super::kind::Kind;
 use super::log::HISTORY;
 use super::net::Net;
 use super::outside::Outside;
+use super::plan::Plan;
 use super::planner::Planner;
 use super::pointer::Pointer;
 use super::position::Position;
@@ -47,6 +49,14 @@ pub(crate) struct Relations {
     pub(crate) pointers: Vec<Pointer>,
     /// By table, the columns stamped on every write.
     pub(crate) stamps: HashMap<String, Vec<String>>,
+}
+
+impl Relations {
+    /// With the pointers no model of the app's knows.
+    fn joined(mut self, own: &[Pointer]) -> Self {
+        self.pointers.extend_from_slice(own);
+        self
+    }
 }
 
 /// What a move did, or the clashes for which it did nothing.
@@ -84,10 +94,11 @@ impl Database {
         &self,
         by: HandleId,
         to: Destination,
-        relations: &Relations,
+        relations: Relations,
         leaves_out: bool,
     ) -> Result<Moved> {
         let teller = self.recording()?;
+        let relations = &relations.joined(&teller.pointers);
         let mut writer = self.acquire_writer().await?;
         let connection = writer.open(self.id())?;
 
@@ -129,9 +140,7 @@ impl Database {
         begin(connection).await?;
         let applied = async {
             Steps(connection).pause(true).await?;
-            let rows = plan
-                .apply(connection, &teller.shapes, &relations.pointers)
-                .await?;
+            let rows = carry_out(connection, teller, relations, plan).await?;
             Steps(connection).pause(false).await?;
             Steps(connection).stand_at(step, &route).await?;
             Ok(rows)
@@ -148,10 +157,11 @@ impl Database {
         by: HandleId,
         step: i64,
         direction: Direction,
-        relations: &Relations,
+        relations: Relations,
         choices: HashMap<String, Keep>,
     ) -> Result<Moved> {
         let teller = self.recording()?;
+        let relations = &relations.joined(&teller.pointers);
         let mut writer = self.acquire_writer().await?;
         let connection = writer.open(self.id())?;
 
@@ -180,9 +190,7 @@ impl Database {
         }
 
         begin(connection).await?;
-        let applied = plan
-            .apply(connection, &teller.shapes, &relations.pointers)
-            .await;
+        let applied = carry_out(connection, teller, relations, plan).await;
         let rows = end(connection, applied).await?;
         Ok(moved(teller, connection, by, rows).await)
     }
@@ -232,19 +240,19 @@ impl Database {
         Ok(position)
     }
 
-    /// The tables the file keeps the changes of.
+    /// The app's tables the file keeps the changes of.
     pub(crate) fn recorded(&self) -> Vec<String> {
         self.teller()
             .shapes
             .all()
-            .filter(|shape| shape.is_recorded)
+            .filter(|shape| shape.is_recorded && !translate::is_own(&shape.name))
             .map(|shape| shape.name.clone())
             .collect()
     }
 
     /// Where the history stands.
     pub(crate) async fn position(&self) -> Result<Option<Position>> {
-        if !self.teller().has_history {
+        if !self.teller().keeps_history {
             return Ok(None);
         }
         let mut reader = self.reader().await?;
@@ -268,7 +276,7 @@ impl Database {
 
     pub(crate) fn recording(&self) -> Result<&Teller> {
         let teller = self.teller();
-        if teller.has_history {
+        if teller.keeps_history {
             Ok(teller)
         } else {
             Err(Error::NoHistory(self.id().to_owned()))
@@ -298,9 +306,11 @@ async fn replay(
     route: &Route,
 ) -> Result<Vec<Written>> {
     Steps(connection).pause(true).await?;
+    Steps(connection).move_rows(true).await?;
     for change in changes {
         Rows(connection).replay(&teller.shapes, change).await?;
     }
+    Steps(connection).move_rows(false).await?;
     Steps(connection).pause(false).await?;
     Steps(connection).stand_at(step, route).await?;
 
@@ -310,6 +320,20 @@ async fn replay(
         .check(connection, &net)
         .await?;
     Written::all(&teller.shapes, &net)
+}
+
+async fn carry_out<'s>(
+    connection: &mut SqliteConnection,
+    teller: &'s Teller,
+    relations: &'s Relations,
+    plan: Plan<'s>,
+) -> Result<Vec<Written>> {
+    Steps(connection).move_rows(true).await?;
+    let written = plan
+        .apply(connection, &teller.shapes, &relations.pointers)
+        .await?;
+    Steps(connection).move_rows(false).await?;
+    Ok(written)
 }
 
 /// Commits what worked, and rolls back what did not or could not be committed.

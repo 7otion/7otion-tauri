@@ -7,6 +7,7 @@ use super::statement::Statement;
 use super::table::{Declared, Index, Table, Tables, View, Views};
 use super::{Layout, Planned, quote};
 use crate::history::{ConvertRow, PREFIX, Recorder, Rewrite, TABLES, WRITTEN_PREFIX, literal};
+use crate::translate;
 
 const REBUILD_PREFIX: &str = "_rebuild_";
 
@@ -14,11 +15,11 @@ const REBUILD_PREFIX: &str = "_rebuild_";
 /// A declaration that cannot hold panics, naming the migration, when the set is built.
 pub struct Schema {
     migration: &'static str,
-    tables: Tables,
-    views: Views,
+    pub(super) tables: Tables,
+    pub(super) views: Views,
     views_before: Views,
     reshaped: bool,
-    has_history: bool,
+    has_history_tables: bool,
     statements: Vec<Statement>,
     converted: BTreeSet<String>,
     retyped: BTreeSet<String>,
@@ -32,14 +33,15 @@ impl Schema {
             views_before: layout.views.clone(),
             views: layout.views,
             reshaped: false,
-            has_history: layout.has_history,
+            has_history_tables: layout.has_history_tables,
             statements: Vec::new(),
             converted: BTreeSet::new(),
             retyped: BTreeSet::new(),
         }
     }
 
-    pub(super) fn finish(self) -> (Layout, Planned) {
+    pub(super) fn finish(mut self) -> (Layout, Planned) {
+        self.make_versions();
         let mut statements = self.statements;
         if self.reshaped || self.views != self.views_before {
             let drops = self.views_before.iter().map(View::drop_sql);
@@ -53,7 +55,7 @@ impl Schema {
         let layout = Layout {
             tables: self.tables,
             views: self.views,
-            has_history: self.has_history,
+            has_history_tables: self.has_history_tables,
         };
         let planned = Planned {
             name: self.migration,
@@ -90,6 +92,7 @@ impl Schema {
     }
 
     pub fn drop_view(&mut self, name: &str) {
+        self.refuse_own(name);
         let before = self.views.len();
         self.views.retain(|view| view.name != name);
         if self.views.len() == before {
@@ -115,6 +118,7 @@ impl Schema {
             primary: blueprint.primary.clone().unwrap_or_default(),
             indexes: Vec::new(),
             is_recorded: false,
+            has_rowid: true,
         };
         for step in &blueprint.steps {
             match step {
@@ -157,29 +161,33 @@ impl Schema {
                 self.refuse_never_reused(table, column);
             }
         }
+        if let Some(fault) = translate::fault(&created) {
+            self.fail(fault);
+        }
 
         if blueprint.is_recorded {
-            self.keep_history();
+            self.make_history_tables();
             created.record();
         }
 
-        self.push(created.create_sql(table, &self.tables));
-        for index in created.indexes() {
-            self.push(index.create_sql(table));
-        }
-        self.record(&created);
-        self.tables.insert(table.to_owned(), created);
+        self.make(created);
+        self.translate(table);
     }
 
     /// Alters the table in place where SQLite can, and rebuilds it where it cannot.
     pub fn alter(&mut self, table: &str, change: impl FnOnce(&mut Blueprint)) {
+        self.refuse_own(table);
+        let mut blueprint = Blueprint::new();
+        change(&mut blueprint);
+        self.alter_table(table, &blueprint);
+    }
+
+    pub(super) fn alter_table(&mut self, table: &str, blueprint: &Blueprint) {
         let Some(before) = self.tables.get(table).cloned() else {
             self.fail(format!("table {table} does not exist"));
         };
         self.reshaped = true;
 
-        let mut blueprint = Blueprint::new();
-        change(&mut blueprint);
         if blueprint.primary.is_some() {
             self.fail(format!(
                 "the primary key of {table} is set when it is created"
@@ -192,16 +200,17 @@ impl Schema {
         let mut held: Vec<Index> = before.indexes();
 
         if blueprint.is_recorded && !before.is_recorded {
-            self.keep_history();
+            self.make_history_tables();
             target.record();
         }
         // SQLite refuses to drop a column a trigger names; they are made again at the end.
         if before.is_recorded {
             self.stop_recording(table);
         }
+        self.stop_translating(&before);
 
         for step in &blueprint.steps {
-            if meets_deferred(step, &blueprint, &physical, &target) {
+            if meets_deferred(step, blueprint, &physical, &target) {
                 self.rebuild(&physical, &target);
                 physical = target.clone();
                 held = target.indexes();
@@ -346,6 +355,10 @@ impl Schema {
             }
         }
 
+        if let Some(fault) = translate::fault(&target) {
+            self.fail(fault);
+        }
+
         let rebuild = physical.columns.len() != target.columns.len()
             || physical
                 .columns
@@ -366,10 +379,18 @@ impl Schema {
         }
         self.record(&target);
         self.tables.insert(table.to_owned(), target);
+        self.follow_texts(table, &blueprint.steps);
+        self.translate(table);
+        self.show_texts(table);
     }
 
     pub fn rename(&mut self, from: &str, to: &str) {
+        self.refuse_own(from);
         self.assert_name(to);
+        self.rename_table(from, to);
+    }
+
+    pub(super) fn rename_table(&mut self, from: &str, to: &str) {
         let Some(mut table) = self.tables.get(from).cloned() else {
             self.fail(format!("table {from} does not exist"));
         };
@@ -383,6 +404,7 @@ impl Schema {
         }
         self.reshaped = true;
 
+        self.stop_translating(&table);
         if table.is_recorded {
             self.stop_recording(from);
             self.push(Rewrite::rename_table(from, to));
@@ -407,6 +429,9 @@ impl Schema {
                 column.references = Some(to.to_owned());
             }
         }
+        if let Some(fault) = translate::fault(&table) {
+            self.fail(fault);
+        }
         // SQLite renames the table under its indexes, but not the indexes, which carry its name.
         let wanted = table.indexes();
         for index in held.iter().filter(|index| !wanted.contains(index)) {
@@ -426,12 +451,20 @@ impl Schema {
             }
         }
         self.tables.insert(to.to_owned(), table);
+        self.rename_texts(from, to);
+        self.translate(to);
+        self.show_texts(to);
     }
 
     pub fn drop(&mut self, table: &str) {
-        if !self.tables.contains_key(table) {
+        self.refuse_own(table);
+        self.drop_table(table);
+    }
+
+    pub(super) fn drop_table(&mut self, table: &str) {
+        let Some(held) = self.tables.get(table).cloned() else {
             self.fail(format!("table {table} does not exist"));
-        }
+        };
         if let Some((other, column)) = self
             .referrers(table)
             .into_iter()
@@ -440,19 +473,22 @@ impl Schema {
             self.fail(format!("table {table} is referenced by {other}.{column}"));
         }
         self.reshaped = true;
-        if self.tables[table].is_recorded {
+        self.stop_translating(&held);
+        if held.is_recorded {
             for sql in Rewrite::drop_table(table) {
                 self.push(sql);
             }
         }
         self.push(format!("DROP TABLE {}", quote(table)));
         self.tables.remove(table);
+        self.drop_translations(&held);
     }
 
     /// Gives the rows the history keeps of a recorded table the shape this migration gives the
     /// table's own, so undo goes on past it. `convert` meets each row a step changed, as it was
     /// before and after. Without it, undo stops at a migration whose `execute` changed them.
     pub fn convert_history(&mut self, table: &str, convert: ConvertRow) {
+        self.refuse_own(table);
         if !self
             .tables
             .get(table)
@@ -475,6 +511,16 @@ impl Schema {
             self.fail("execute was given no SQL".to_owned());
         }
         self.push(sql.to_owned());
+    }
+
+    /// Makes the table as it is given, with its indexes and what records it.
+    pub(super) fn make(&mut self, table: Table) {
+        self.push(table.create_sql(&table.name, &self.tables));
+        for index in table.indexes() {
+            self.push(index.create_sql(&table.name));
+        }
+        self.record(&table);
+        self.tables.insert(table.name.clone(), table);
     }
 
     /// The SQLite table rebuild: a new table beside the old, the rows copied, the old dropped.
@@ -626,6 +672,7 @@ impl Schema {
         let reserved = table.is_empty()
             || lowercase == "migrations"
             || lowercase.starts_with("sqlite_")
+            || translate::is_own(table)
             || table.starts_with(REBUILD_PREFIX)
             || table.starts_with(PREFIX)
             || table.starts_with(WRITTEN_PREFIX);
@@ -634,24 +681,24 @@ impl Schema {
         }
     }
 
-    /// The history's own tables, made with the first table recorded.
-    fn keep_history(&mut self) {
-        if self.has_history {
+    /// The history's own tables, made with the first table recorded or translated.
+    pub(super) fn make_history_tables(&mut self) {
+        if self.has_history_tables {
             return;
         }
-        self.has_history = true;
+        self.has_history_tables = true;
         for sql in TABLES {
             self.push((*sql).to_owned());
         }
     }
 
-    fn record(&mut self, table: &Table) {
+    pub(super) fn record(&mut self, table: &Table) {
         for (_, sql) in table.triggers() {
             self.push(sql);
         }
     }
 
-    fn stop_recording(&mut self, table: &str) {
+    pub(super) fn stop_recording(&mut self, table: &str) {
         for sql in Recorder::drop_sql(table) {
             self.push(sql);
         }
@@ -664,11 +711,11 @@ impl Schema {
         ));
     }
 
-    fn push(&mut self, sql: String) {
+    pub(super) fn push(&mut self, sql: String) {
         self.statements.push(Statement::Sql(sql));
     }
 
-    fn fail(&self, message: String) -> ! {
+    pub(super) fn fail(&self, message: String) -> ! {
         panic!("migration {}: {message}", self.migration);
     }
 }

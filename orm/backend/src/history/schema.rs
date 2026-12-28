@@ -1,9 +1,13 @@
 /// What the names of the history's own tables and triggers begin with.
 pub(crate) const PREFIX: &str = "_history_";
 
+/// The condition of a statement, in a trigger, that deletes what hangs on a deleted row.
+pub(crate) const NOT_MOVING: &str = "(SELECT \"is_moving\" FROM \"_history_state\") = 0";
+
 /// The history's tables. Step 0 is the file before its first step. `redo_id` is the step a redo
 /// goes on to, `floor_id` the one no undo goes past, and `open_id` the step of whoever holds
-/// the writer, given before it changed anything or made as it does.
+/// the writer, given before it changed anything or made as it does. While `is_moving`, the history
+/// itself deletes what hangs on a row that goes, and triggers that would do so stand still.
 pub(crate) const TABLES: &[&str] = &[
     "CREATE TABLE \"_history_steps\" (
     \"id\" INTEGER NOT NULL,
@@ -33,6 +37,7 @@ pub(crate) const TABLES: &[&str] = &[
     \"floor_id\" INTEGER NOT NULL,
     \"open_id\" INTEGER,
     \"is_paused\" INTEGER NOT NULL DEFAULT 0,
+    \"is_moving\" INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (\"id\")
 ) STRICT",
     "INSERT INTO \"_history_steps\" (\"id\") VALUES (0)",

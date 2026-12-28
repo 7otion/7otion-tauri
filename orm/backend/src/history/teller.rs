@@ -6,7 +6,9 @@ use sqlx::sqlite::SqliteConnection;
 
 use crate::databases::HandleId;
 use crate::error::Result;
+use crate::translate;
 
+use super::pointer::Pointer;
 use super::position::Position;
 use super::shape::Shapes;
 use super::steps::Steps;
@@ -29,7 +31,13 @@ pub(crate) type Notify = Arc<dyn Fn(Notice) + Send + Sync>;
 pub(crate) struct Teller {
     database: String,
     pub(crate) shapes: Shapes,
-    pub(crate) has_history: bool,
+    /// Between the crate's own tables and the app's, which no model of the app's knows.
+    pub(crate) pointers: Vec<Pointer>,
+    /// The history's tables are in the file, whose flags triggers read whether or not a table is
+    /// recorded.
+    has_history_tables: bool,
+    /// A table is recorded, so the app has steps to undo.
+    pub(crate) keeps_history: bool,
     taken: AtomicU64,
     notify: Option<Notify>,
 }
@@ -41,10 +49,14 @@ impl Teller {
         database: String,
         notify: Option<Notify>,
     ) -> Result<Self> {
+        let shapes = Shapes::read(connection).await?;
+        let keeps_history = shapes.all().any(|shape| shape.is_recorded);
         let teller = Self {
             database,
-            shapes: Shapes::read(connection).await?,
-            has_history: Steps(connection).exist().await?,
+            pointers: translate::pointers(&shapes),
+            has_history_tables: Steps(connection).exist().await?,
+            keeps_history,
+            shapes,
             taken: AtomicU64::new(0),
             notify,
         };
@@ -54,11 +66,8 @@ impl Teller {
 
     /// What it needs on a connection before that is the writer.
     pub(crate) async fn prepare(&self, connection: &mut SqliteConnection) -> Result<()> {
-        if self.has_history {
-            // A REPLACE deletes the row in its way, which fires that row's triggers only so.
-            sqlx::query("PRAGMA recursive_triggers = ON")
-                .execute(&mut *connection)
-                .await?;
+        if self.has_history_tables {
+            Steps(connection).see_replaced().await?;
         }
         if self.notify.is_some() {
             Watch::install(connection, &self.shapes).await?;
@@ -68,7 +77,7 @@ impl Teller {
 
     /// Whoever takes the writer next makes a step of its own.
     pub(crate) async fn begin(&self, connection: &mut SqliteConnection) -> Result<()> {
-        if self.has_history {
+        if self.keeps_history {
             Steps(connection).close().await?;
         }
         Ok(())
@@ -77,7 +86,7 @@ impl Teller {
     /// None for a file that keeps no history. One that cannot be read is logged, not an error: the
     /// write it is asked after has happened.
     pub(crate) async fn position(&self, connection: &mut SqliteConnection) -> Option<Position> {
-        if !self.has_history {
+        if !self.keeps_history {
             return None;
         }
         // Before it is read, so one read beside a write is never taken for the later.

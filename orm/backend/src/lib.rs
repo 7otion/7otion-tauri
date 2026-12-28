@@ -16,6 +16,7 @@ pub mod model;
 mod placeholders;
 mod registry;
 mod released;
+mod translate;
 mod value;
 
 #[doc(hidden)]

@@ -15,6 +15,6 @@ pub(crate) async fn travel(
     Ok(databases
         .handle(handle)
         .await?
-        .travel(handle, to, &relations, leaves_out)
+        .travel(handle, to, relations, leaves_out)
         .await?)
 }

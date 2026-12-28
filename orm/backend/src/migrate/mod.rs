@@ -10,6 +10,7 @@ mod schema;
 mod select;
 mod statement;
 mod table;
+mod translating;
 
 #[cfg(test)]
 mod tests;
@@ -19,6 +20,8 @@ pub use column::{Change, Column, DateStorage, DefaultValue, Type};
 pub use schema::Schema;
 
 pub use crate::history::{ConvertRow, RecordedRow};
+
+pub(crate) use table::{Declared, Table, View};
 
 use statement::Statement;
 use table::{Tables, Views};
@@ -44,8 +47,8 @@ pub struct Migrations {
 struct Layout {
     tables: Tables,
     views: Views,
-    /// The file keeps a history, whether or not a table is still recorded.
-    has_history: bool,
+    /// The history's tables are in the file, whether or not a table is recorded.
+    has_history_tables: bool,
 }
 
 struct Planned {
