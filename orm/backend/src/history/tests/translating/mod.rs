@@ -7,6 +7,7 @@ mod main_language;
 mod migrating;
 mod opening;
 mod rows;
+mod ruled;
 mod storage;
 mod texts;
 mod unrecorded;

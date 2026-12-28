@@ -58,11 +58,36 @@ impl Reshaped {
 
     /// Every shown text is the translation or the base text, and every translation has its row
     /// and its language.
-    async fn check(&self) {
+    pub(super) async fn check(&self) {
         for table in self.layout.tables.values() {
             for column in table.columns.iter().filter(|column| column.translated) {
                 self.check_texts(table, &column.name).await;
             }
+            self.check_copied(table).await;
+        }
+    }
+
+    /// The columns beside a translated one in an index are as the row has them.
+    async fn check_copied(&self, table: &Table) {
+        let shown = format!("_translation_shown_{}", table.name);
+        let Some(held) = self.layout.tables.get(&shown) else {
+            return;
+        };
+        let copied = table.columns.iter().filter(|column| {
+            !column.translated
+                && !table.primary.contains(&column.name)
+                && held.column(&column.name).is_some()
+        });
+        for name in copied.map(|column| quote(&column.name)) {
+            let differing = format!(
+                "SELECT s.\"$language\" FROM {} AS s JOIN {} AS b ON ({}) = ({}) \
+                 WHERE s.{name} IS NOT b.{name} COLLATE BINARY",
+                quote(&shown),
+                quote(&table.name),
+                of("s", table),
+                of("b", table)
+            );
+            assert_eq!(self.strings(&differing).await, [""; 0], "{name}");
         }
     }
 

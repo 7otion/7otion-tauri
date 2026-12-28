@@ -11,6 +11,7 @@ use super::pointer::Pointer;
 use super::remover::{Leaving, Remover};
 use super::rows::{Rows, StoredRow, key_of};
 use super::shape::{Shape, Shapes};
+use super::text_rule::TextRule;
 use super::written::Written;
 
 /// What to do to the tables, and the clashes that keep it from being done. Foreign keys are to
@@ -26,6 +27,7 @@ impl<'s> Plan<'s> {
         connection: &mut SqliteConnection,
         shapes: &'s Shapes,
         pointers: &'s [Pointer],
+        rules: &[TextRule],
     ) -> Result<Vec<Written>> {
         let leaving = self.leaving();
         let mut written = Remover::new(shapes, pointers, &self.items)
@@ -51,7 +53,7 @@ impl<'s> Plan<'s> {
 
         // Rows that trade unique values cannot be updated one by one: they are taken out first.
         for (shape, key, set) in changes {
-            if takes_unique(shape, &set) {
+            if takes_unique(shape, &set) || rules.iter().any(|rule| rule.is_met_by(shape, &set)) {
                 // Gone when what it pointed at let go of it.
                 let Some(mut row) = Rows(connection).at(shape, &key).await? else {
                     continue;

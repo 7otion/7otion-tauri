@@ -9,7 +9,7 @@ pub(crate) fn fault(table: &Table) -> Option<String> {
     }
     translated
         .into_iter()
-        .find_map(|column| column_fault(table, column).or_else(|| index_fault(table, column)))
+        .find_map(|column| column_fault(table, column))
         .or_else(|| name_fault(table))
 }
 
@@ -29,21 +29,6 @@ fn column_fault(table: &Table, column: &Column) -> Option<String> {
     Some(format!(
         "column {} of {} is translated {why}",
         column.name, table.name
-    ))
-}
-
-fn index_fault(table: &Table, column: &Column) -> Option<String> {
-    let index = table
-        .indexes
-        .iter()
-        .find(|index| index.columns.len() > 1 && index.columns.contains(&column.name))?;
-    Some(format!(
-        "the index on {} ({}) holds the translated column {}, and an index of several columns \
-         with a translated one is not built yet: index {} alone",
-        table.name,
-        index.columns.join(", "),
-        column.name,
-        column.name
     ))
 }
 

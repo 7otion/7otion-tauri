@@ -4,7 +4,7 @@ import { DatabaseError } from '../../src/errors';
 import { ANY_MOMENT, type ModelEvent } from '../../src/events/events';
 import type { Written } from '../../src/model/types';
 import { rejection } from '../../test-kit/rejection';
-import { Chapter, Recipe, Tip } from '../harness/cookbook';
+import { Chapter, Note, Recipe, Tip } from '../harness/cookbook';
 import { refused } from '../harness/refusal';
 import { TranslatedBed } from '../harness/translated';
 
@@ -123,6 +123,30 @@ describe('the rules of a column hold for its translations', () => {
 		await french.update({ title: 'Soupe' });
 		expect([french.title, french.about]).toEqual(['Soupe', 'En fr']);
 		expect(french.isDirty).toBe(false);
+	});
+
+	test('one note says it of a recipe, named by the app’s column', async () => {
+		await bed.open();
+		const note = (target_id: number, body: string) => ({
+			target_kind: 'recipe',
+			target_id,
+			body,
+		});
+		const [salty, sweet, sour] = (await Note.createMany([
+			note(1, 'Salty'),
+			note(1, 'Sweet'),
+			note(2, 'Sour'),
+		])) as [Note, Note, Note];
+		for (const row of [salty, sweet, sour]) await row.loadLanguages('fr');
+		await salty.in('fr').update({ body: 'Salé' });
+		const saving = sweet.in('fr').update({ body: 'Salé' });
+		expect(await rejection(saving)).toMatchObject({
+			code: 'unique',
+			columns: ['body'],
+		});
+		expect(sweet.in('fr').translationStatus('body')).toBe('missing');
+		await sour.in('fr').update({ body: 'Salé' });
+		expect(sour.in('fr').body).toBe('Salé');
 	});
 
 	describe('unique', () => {

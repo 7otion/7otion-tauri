@@ -153,6 +153,111 @@ LEFT JOIN "_translation_texts_lines$text" AS t1 ON t1."id" = b."id" AND t1."$lan
     assert!(!sql.contains("_translation_shown_"));
 }
 
+const RULE: &str = r#"CREATE UNIQUE INDEX "_translation_shown_scenes_$language_chapter_id_title$text_unique" ON "_translation_shown_scenes" ("$language", "chapter_id", "title$text");
+"#;
+
+/// The scenes' shown table from its columns on, and all that keeps it, where a rule holds a title
+/// with its chapter.
+const RULED: &str = r#" (
+    "id" INTEGER NOT NULL,
+    "$language" TEXT NOT NULL,
+    "title" TEXT NOT NULL,
+    "title$text" TEXT,
+    "chapter_id" INTEGER NOT NULL,
+    PRIMARY KEY ("id", "$language")
+) STRICT, WITHOUT ROWID;
+CREATE INDEX "_translation_shown_scenes_$language_chapter_id_title_index" ON "_translation_shown_scenes" ("$language", "chapter_id", "title");
+CREATE UNIQUE INDEX "_translation_shown_scenes_$language_chapter_id_title$text_unique" ON "_translation_shown_scenes" ("$language", "chapter_id", "title$text");
+CREATE TRIGGER "_translation_created_scenes" AFTER INSERT ON "scenes" BEGIN
+    INSERT INTO "_translation_shown_scenes" ("id", "$language", "title", "title$text", "chapter_id") SELECT NEW."id", l."code", coalesce(t1."$text", NEW."title"), t1."$text", NEW."chapter_id" FROM "_translation_languages" AS l LEFT JOIN "_translation_texts_scenes$title" AS t1 ON t1."id" = NEW."id" AND t1."$language" = l."code" WHERE l."is_main" = 0;
+END;
+CREATE TRIGGER "_translation_updated_scenes" AFTER UPDATE OF "id", "title", "chapter_id" ON "scenes" WHEN OLD."id" IS NOT NEW."id" COLLATE BINARY OR OLD."title" IS NOT NEW."title" COLLATE BINARY OR OLD."chapter_id" IS NOT NEW."chapter_id" COLLATE BINARY BEGIN
+    UPDATE "_translation_shown_scenes" SET "id" = NEW."id" WHERE "id" = OLD."id" AND (OLD."id" IS NOT NEW."id" COLLATE BINARY);
+    UPDATE "_translation_texts_scenes$title" SET "id" = NEW."id" WHERE "id" = OLD."id" AND (OLD."id" IS NOT NEW."id" COLLATE BINARY);
+    UPDATE "_translation_shown_scenes" SET "title" = coalesce((SELECT t1."$text" FROM "_translation_texts_scenes$title" AS t1 WHERE t1."id" = NEW."id" AND t1."$language" = "_translation_shown_scenes"."$language"), NEW."title"), "chapter_id" = NEW."chapter_id" WHERE "id" = NEW."id";
+END;
+CREATE TRIGGER "_translation_deleted_scenes" AFTER DELETE ON "scenes" BEGIN
+    DELETE FROM "_translation_shown_scenes" WHERE "id" = OLD."id";
+    DELETE FROM "_translation_texts_scenes$title" WHERE "id" = OLD."id" AND (SELECT "is_moving" FROM "_history_state") = 0;
+END;
+CREATE TRIGGER "_translation_text_created_scenes$title" AFTER INSERT ON "_translation_texts_scenes$title" BEGIN
+    UPDATE "_translation_shown_scenes" SET "title" = NEW."$text", "title$text" = NEW."$text" WHERE "id" = NEW."id" AND "$language" = NEW."$language";
+END;
+CREATE TRIGGER "_translation_text_updated_scenes$title" AFTER UPDATE OF "id", "$language", "$text" ON "_translation_texts_scenes$title" BEGIN
+    UPDATE "_translation_shown_scenes" SET "title" = (SELECT b."title" FROM "scenes" AS b WHERE b."id" = OLD."id"), "title$text" = NULL WHERE "id" = OLD."id" AND "$language" = OLD."$language" AND (OLD."id" IS NOT NEW."id" COLLATE BINARY OR OLD."$language" IS NOT NEW."$language" COLLATE BINARY);
+    UPDATE "_translation_shown_scenes" SET "title" = NEW."$text", "title$text" = NEW."$text" WHERE "id" = NEW."id" AND "$language" = NEW."$language";
+END;
+CREATE TRIGGER "_translation_text_deleted_scenes$title" AFTER DELETE ON "_translation_texts_scenes$title" BEGIN
+    UPDATE "_translation_shown_scenes" SET "title" = (SELECT b."title" FROM "scenes" AS b WHERE b."id" = OLD."id"), "title$text" = NULL WHERE "id" = OLD."id" AND "$language" = OLD."$language";
+END;
+CREATE TRIGGER "_translation_language_created_scenes" AFTER INSERT ON "_translation_languages" WHEN NEW."is_main" = 0 BEGIN
+    INSERT INTO "_translation_shown_scenes" ("id", "$language", "title", "title$text", "chapter_id") SELECT b."id", NEW."code", coalesce(t1."$text", b."title"), t1."$text", b."chapter_id" FROM "scenes" AS b LEFT JOIN "_translation_texts_scenes$title" AS t1 ON t1."id" = b."id" AND t1."$language" = NEW."code";
+END;
+CREATE TRIGGER "_translation_language_updated_scenes" AFTER UPDATE OF "code", "is_main" ON "_translation_languages" WHEN OLD."code" IS NOT NEW."code" COLLATE BINARY OR OLD."is_main" IS NOT NEW."is_main" COLLATE BINARY BEGIN
+    DELETE FROM "_translation_shown_scenes" WHERE "$language" = OLD."code";
+    UPDATE "_translation_texts_scenes$title" SET "$language" = NEW."code" WHERE "$language" = OLD."code" AND OLD."code" IS NOT NEW."code" COLLATE BINARY;
+    INSERT INTO "_translation_shown_scenes" ("id", "$language", "title", "title$text", "chapter_id") SELECT b."id", NEW."code", coalesce(t1."$text", b."title"), t1."$text", b."chapter_id" FROM "scenes" AS b LEFT JOIN "_translation_texts_scenes$title" AS t1 ON t1."id" = b."id" AND t1."$language" = NEW."code" WHERE NEW."is_main" = 0;
+END;
+CREATE TRIGGER "_translation_language_deleted_scenes" AFTER DELETE ON "_translation_languages" BEGIN
+    DELETE FROM "_translation_shown_scenes" WHERE "$language" = OLD."code";
+    DELETE FROM "_translation_texts_scenes$title" WHERE "$language" = OLD."code" AND (SELECT "is_moving" FROM "_history_state") = 0;
+END;
+CREATE VIEW "_translation_versions_scenes" AS SELECT
+    l."code" AS "$language",
+    b."id" AS "id",
+    s."chapter_id" AS "chapter_id",
+    s."title" AS "title",
+    t1."$text" AS "title$text",
+    t1."$from" AS "title$from",
+    CASE
+        WHEN t1."$text" IS NOT NULL AND t1."$from" IS b."title" COLLATE BINARY THEN 'current'
+        WHEN t1."$text" IS NOT NULL THEN 'outdated'
+        WHEN b."title" IS NULL OR b."title" = '' THEN 'current'
+        ELSE 'missing'
+    END AS "title$status"
+FROM "scenes" AS b
+JOIN "_translation_languages" AS l ON l."is_main" = 0
+JOIN "_translation_shown_scenes" AS s ON s."id" = b."id" AND s."$language" = l."code"
+LEFT JOIN "_translation_texts_scenes$title" AS t1 ON t1."id" = b."id" AND t1."$language" = l."code";"#;
+
+#[test]
+fn an_index_with_others_keeps_them_beside_the_text() {
+    let scenes = |unique: bool| {
+        create_sql("scenes", |table| {
+            table.id();
+            table.integer("chapter_id");
+            table.text("title").translated();
+            if unique {
+                table.unique(&["chapter_id", "title"]);
+            } else {
+                table.index(&["chapter_id", "title"]);
+            }
+        })
+    };
+    let (_, ruled) = scenes(true)
+        .split_once("CREATE TABLE \"_translation_shown_scenes\"")
+        .map(|(before, shown)| (before.to_owned(), shown.to_owned()))
+        .expect("the title is in an index");
+    assert_eq!(ruled.trim_end(), RULED);
+
+    // Without the rule, the translation itself is not kept.
+    let unruled = [
+        ("    \"title$text\" TEXT,\n", ""),
+        (RULE, ""),
+        (", \"title$text\", ", ", "),
+        (", t1.\"$text\", ", ", "),
+        (", \"title$text\" = NEW.\"$text\"", ""),
+        (", \"title$text\" = NULL", ""),
+    ];
+    let unruled = unruled
+        .iter()
+        .fold(RULED.to_owned(), |sql, (part, without)| {
+            sql.replace(part, without)
+        });
+    let indexed = scenes(false);
+    assert!(indexed.trim_end().ends_with(&unruled), "{indexed}");
+}
+
 #[test]
 fn a_table_that_translates_nothing_is_made_as_ever() {
     assert_eq!(

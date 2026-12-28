@@ -50,14 +50,21 @@ impl Versions<'_> {
     }
 
     fn value(&self, column: &Column) -> String {
+        let name = quote(&column.name);
+        if self
+            .0
+            .shown()
+            .is_some_and(|shown| shown.holds(&column.name))
+        {
+            return format!("s.{name}");
+        }
         let texts = self
             .0
             .texts
             .iter()
             .find(|texts| texts.column.name == column.name);
         match texts {
-            None => format!("b.{}", quote(&column.name)),
-            Some(texts) if texts.is_shown => format!("s.{}", quote(&column.name)),
+            None => format!("b.{name}"),
             // `coalesce` has no collation of its own.
             Some(texts) if column.nocase => format!("{} COLLATE NOCASE", texts.shown_sql("b")),
             Some(texts) => texts.shown_sql("b"),

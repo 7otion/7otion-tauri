@@ -73,11 +73,6 @@ impl<'t> Translated<'t> {
 
     /// None when no index holds a translated column.
     pub(super) fn shown(&self) -> Option<Shown<'_>> {
-        let texts: Vec<&Texts> = self.texts.iter().filter(|texts| texts.is_shown).collect();
-        (!texts.is_empty()).then_some(Shown {
-            table: self.table,
-            key: self.key,
-            texts,
-        })
+        Shown::of(self.table, self.key, &self.texts)
     }
 }

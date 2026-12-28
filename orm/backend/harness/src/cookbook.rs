@@ -58,6 +58,7 @@ impl Migration for CreateCookbook {
             table.text("target_kind");
             table.integer("target_id");
             table.text("body").translated();
+            table.unique(&["target_kind", "target_id", "body"]);
             table.recorded();
         });
         schema.create("cookbook_tips", |table| {

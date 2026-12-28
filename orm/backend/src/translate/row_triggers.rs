@@ -40,6 +40,7 @@ impl<'t> RowTriggers<'t> {
         let mut columns = self.translated.key.0.to_vec();
         if let Some(shown) = self.shown {
             columns.extend(shown.texts.iter().map(|texts| texts.column.name.clone()));
+            columns.extend(shown.copied.iter().map(|column| column.name.clone()));
         }
         let changed: Vec<String> = columns.iter().map(|column| differs(column)).collect();
 
@@ -52,6 +53,12 @@ impl<'t> RowTriggers<'t> {
         }
         // They are read from the texts under the key these have by then.
         statements.extend(self.shown.map(Shown::update_sql));
+        // No update sets a generated column, so none is one of it.
+        if let Some(shown) = self.shown
+            && shown.copied.iter().any(|column| column.generated.is_some())
+        {
+            columns.clear();
+        }
         Trigger {
             columns,
             condition: Some(changed.join(" OR ")),

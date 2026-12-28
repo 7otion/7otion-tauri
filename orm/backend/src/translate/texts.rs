@@ -1,4 +1,4 @@
-use crate::migrate::{Column, Declared, Table, Type, quote};
+use crate::migrate::{Column, Declared, Index, Table, Type, quote};
 
 use super::key::Key;
 use super::{FROM, LANGUAGE, TEXT};
@@ -14,23 +14,29 @@ pub(crate) struct Texts<'t> {
     pub(super) alias: String,
     /// No two rows have the same base text.
     pub(super) is_unique: bool,
-    /// An index holds the column, so the text to show is kept beside it.
+    /// An index holds the column, so the text to show is kept in the shown table.
     pub(super) is_shown: bool,
+    /// A unique rule holds the column with others, so the translation is kept there too.
+    pub(super) is_ruled: bool,
 }
 
 impl<'t> Texts<'t> {
     pub(super) fn new(table: &Table, column: &'t Column, number: usize) -> Self {
         let indexes = table.indexes();
-        let mut held = indexes
+        let held: Vec<&Index> = indexes
             .iter()
-            .filter(|index| index.columns == [column.name.as_str()])
-            .peekable();
+            .filter(|index| index.columns.contains(&column.name))
+            .collect();
+        let rules = held.iter().filter(|index| index.unique);
+        let (alone, with_others): (Vec<&Index>, Vec<&Index>) =
+            rules.partition(|index| index.columns.len() == 1);
         Self {
             column,
             place: format!("{}${}", table.name, column.name),
             alias: format!("t{number}"),
-            is_shown: held.peek().is_some(),
-            is_unique: held.any(|index| index.unique),
+            is_shown: !held.is_empty(),
+            is_unique: !alone.is_empty(),
+            is_ruled: !with_others.is_empty(),
         }
     }
 
@@ -86,11 +92,20 @@ impl<'t> Texts<'t> {
     /// The text to show for `row`, once joined.
     pub(super) fn shown_sql(&self, row: &str) -> String {
         format!(
-            "coalesce({}.{}, {row}.{})",
-            self.alias,
-            quote(TEXT),
+            "coalesce({}, {row}.{})",
+            self.text_sql(),
             quote(&self.column.name)
         )
+    }
+
+    /// The translation, once joined.
+    pub(super) fn text_sql(&self) -> String {
+        format!("{}.{}", self.alias, quote(TEXT))
+    }
+
+    /// The column of the shown table that holds the translation itself.
+    pub(super) fn ruled_name(&self) -> String {
+        format!("{}{TEXT}", self.column.name)
     }
 }
 

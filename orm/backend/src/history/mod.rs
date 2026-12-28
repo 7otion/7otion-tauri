@@ -28,6 +28,7 @@ mod steps;
 mod teller;
 #[cfg(test)]
 mod tests;
+mod text_rule;
 mod watch;
 mod written;
 
@@ -48,3 +49,4 @@ pub(crate) use schema::{NOT_MOVING, PREFIX, TABLES};
 pub(crate) use shape::{Shape, Shapes};
 pub(crate) use steps::Steps;
 pub(crate) use teller::{Notice, Notify, Teller};
+pub(crate) use text_rule::TextRule;

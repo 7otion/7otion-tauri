@@ -21,7 +21,7 @@ pub use schema::Schema;
 
 pub use crate::history::{ConvertRow, RecordedRow};
 
-pub(crate) use table::{Declared, Table, View};
+pub(crate) use table::{Declared, Index, Table, View};
 
 use statement::Statement;
 use table::{Tables, Views};

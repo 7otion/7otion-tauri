@@ -2,6 +2,7 @@ use serde::Serialize;
 use sqlx::error::ErrorKind;
 
 use crate::history::Position;
+use crate::translate;
 
 /// What went wrong, as the JavaScript side is given it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -285,7 +286,8 @@ impl Error {
             Code::Unique | Code::NotNull => named
                 .split(", ")
                 .filter_map(|column| column.split_once('.'))
-                .map(|(_table, column)| column.to_owned())
+                .filter_map(|(table, column)| translate::ruled_column(table, column))
+                .map(str::to_owned)
                 .collect(),
             _ => Vec::new(),
         }

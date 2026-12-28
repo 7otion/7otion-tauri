@@ -254,6 +254,30 @@ fn a_rule_the_translations_break_leaves_the_file_as_it_was() {
 }
 
 #[test]
+fn a_translated_column_is_given_an_index_with_others() {
+    run(async {
+        let file = altered("ruled", |table| {
+            table.text("slug").generated("lower(path)");
+            table.unique(&["path", "about"]);
+            table.index(&["slug", "title"]);
+        })
+        .await;
+        assert_eq!(file.texts("projects$title").await, TITLES);
+        exec(&file.database, "UPDATE projects SET path = path || 'x'")
+            .await
+            .unwrap();
+        file.check().await;
+        assert_eq!(
+            file.strings(
+                "SELECT DISTINCT slug FROM _translation_shown_projects WHERE slug NOT LIKE '%x'"
+            )
+            .await,
+            [""; 0]
+        );
+    });
+}
+
+#[test]
 fn any_other_alteration_leaves_every_translation() {
     run(async {
         for (name, change) in [

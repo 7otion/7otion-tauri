@@ -12,6 +12,7 @@ use super::pointer::Pointer;
 use super::position::Position;
 use super::shape::Shapes;
 use super::steps::Steps;
+use super::text_rule::TextRule;
 use super::watch::Watch;
 use super::written::Written;
 
@@ -33,6 +34,8 @@ pub(crate) struct Teller {
     pub(crate) shapes: Shapes,
     /// Between the crate's own tables and the app's, which no model of the app's knows.
     pub(crate) pointers: Vec<Pointer>,
+    /// The unique rules no index of the tables themselves holds.
+    pub(crate) text_rules: Vec<TextRule>,
     /// The history's tables are in the file, whose flags triggers read whether or not a table is
     /// recorded.
     has_history_tables: bool,
@@ -54,6 +57,7 @@ impl Teller {
         let teller = Self {
             database,
             pointers: translate::pointers(&shapes),
+            text_rules: translate::rules(&shapes),
             has_history_tables: Steps(connection).exist().await?,
             keeps_history,
             shapes,

@@ -61,6 +61,43 @@ impl<'s> Items<'s> {
         Some(&self.all[*at])
     }
 
+    /// The row that has `key` once the plan is carried out.
+    pub(crate) async fn planned(
+        &self,
+        connection: &mut SqliteConnection,
+        shape: &Shape,
+        key: &[SqlValue],
+    ) -> Result<Option<StoredRow>> {
+        if let Some(item) = self.arriving(shape, key).filter(|item| !item.is_left) {
+            return Ok(item.result());
+        }
+        if self.yields(shape, key) {
+            return Ok(None);
+        }
+        let Some(item) = self.holding(shape, key) else {
+            return Rows(connection).at(shape, key).await;
+        };
+        let stays = |row: &StoredRow| shape.agree(&shape.primary, item.now.as_ref(), Some(row));
+        Ok(item.result().filter(stays))
+    }
+
+    /// Leaves the row `key` out of the plan, and has it go where it is there now.
+    pub(crate) async fn give_way(
+        &mut self,
+        connection: &mut SqliteConnection,
+        shape: &'s Shape,
+        key: &[SqlValue],
+    ) -> Result<()> {
+        let at = self.arriving.get(&place(shape, key));
+        if let Some(at) = at.or_else(|| self.held.get(&place(shape, key))) {
+            self.all[*at].is_left = true;
+        }
+        if let Some(held) = Rows(connection).at(shape, key).await? {
+            self.yielding.push((shape, held));
+        }
+        Ok(())
+    }
+
     /// Makes of a row to create the change of `held`, which has its key and stays.
     pub(crate) fn overwrite(&mut self, at: usize, held: StoredRow, set: StoredRow) {
         let shape = self.all[at].shape;

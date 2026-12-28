@@ -139,7 +139,10 @@ impl<'s> Column<'s> {
             name,
             texts: &texts.name,
             key: &shape.primary,
-            is_unique: shape.unique.iter().any(|columns| columns == &[name]),
+            is_unique: shape
+                .unique
+                .iter()
+                .any(|columns| columns.iter().any(|column| column == name)),
         })
     }
 

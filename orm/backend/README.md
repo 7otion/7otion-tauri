@@ -330,17 +330,21 @@ schema.create("projects", |table| {
 column itself holds the text in the main language, and is read and written as any
 other. The crate keeps the rest beside the table:
 
-| name                                | holds                                               |
-| ----------------------------------- | --------------------------------------------------- |
-| `_translation_languages`            | the file's languages, in the order they were added  |
-| `_translation_texts_projects$title` | the translations of one column                      |
-| `_translation_shown_projects`       | the text to show, for the columns an index holds    |
-| `_translation_versions_projects`    | a view: every row in each language but the main one |
+| name                                | holds                                                                               |
+| ----------------------------------- | ----------------------------------------------------------------------------------- |
+| `_translation_languages`            | the file's languages, in the order they were added                                  |
+| `_translation_texts_projects$title` | the translations of one column                                                      |
+| `_translation_shown_projects`       | the text to show, for the columns an index holds, and the columns beside them there |
+| `_translation_versions_projects`    | a view: every row in each language but the main one                                 |
 
 - The tables, their triggers and the view are the crate's own. A migration cannot
   change them, and the schema check refuses a file in which they were changed.
 - A column that is `unique()` is unique within each language, and a `nocase()` one is
   `nocase()` in all of them.
+- An index over a translated column and others, as `table.index(&["chapter_id", "title"])`,
+  serves every language. With `table.unique`, no two rows of one chapter have the same
+  title in the main language, nor the same translation in another. A missing translation
+  clashes with nothing, though the row shows its base text.
 - A translation goes with its row and with its language, whoever deletes them. The
   connection has `recursive_triggers` on, so a `REPLACE` takes it too.
 - The main language is the `mainLanguage` JavaScript's
@@ -354,8 +358,7 @@ other. The crate keeps the rest beside the table:
 - A file with a translated table has the history's tables even where no table is
   recorded. It keeps no history then.
 - Only a `text()` column can be translated. One that is generated, in the primary key
-  or a reference cannot, nor can one in an index of several columns, which is not built
-  yet. The name of the table and of each of its columns holds no `$`.
+  or a reference cannot. The name of the table and of each of its columns holds no `$`.
 
 ```rust
 schema.alter("projects", |table| {

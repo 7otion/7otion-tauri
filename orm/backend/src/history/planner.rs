@@ -15,12 +15,14 @@ use super::row_change::RowChange;
 use super::rows::{Rows, StoredRow, key_of, values_in};
 use super::shape::{Shape, Shapes};
 use super::since::Since;
+use super::text_rule::TextRule;
 
 /// Works out what changes of a step can be made to the tables as they are now, and what stands
 /// against the rest. It leaves nothing written.
 pub(crate) struct Planner<'s> {
     shapes: &'s Shapes,
     pointers: &'s [Pointer],
+    rules: &'s [TextRule],
     /// By table, the columns the app stamps on every write, which are no change of anyone's.
     stamps: &'s HashMap<String, Vec<String>>,
     choices: &'s Choices,
@@ -35,6 +37,7 @@ impl<'s> Planner<'s> {
     pub(crate) fn new(
         shapes: &'s Shapes,
         pointers: &'s [Pointer],
+        rules: &'s [TextRule],
         stamps: &'s HashMap<String, Vec<String>>,
         choices: &'s Choices,
         since: Option<Since>,
@@ -42,6 +45,7 @@ impl<'s> Planner<'s> {
         Self {
             shapes,
             pointers,
+            rules,
             stamps,
             choices,
             since,
@@ -153,7 +157,8 @@ impl<'s> Planner<'s> {
             has_changed |= self.check_pointing(connection, at).await?
                 || self.check_key(connection, at).await?
                 || self.check_targets(connection, at).await?
-                || self.check_unique(connection, at).await?;
+                || self.check_unique(connection, at).await?
+                || self.check_rules(connection, at).await?;
         }
         Ok(has_changed)
     }
@@ -372,6 +377,35 @@ impl<'s> Planner<'s> {
                 }
                 return Ok(true);
             }
+        }
+        Ok(false)
+    }
+
+    /// Another row that has what an item would take of a rule its table does not hold.
+    async fn check_rules(&mut self, connection: &mut SqliteConnection, at: usize) -> Result<bool> {
+        for rule in self.rules {
+            let item = &self.items[at];
+            let Some(rival) = rule
+                .rival(connection, self.shapes, &self.items, item)
+                .await?
+            else {
+                continue;
+            };
+            let step = item.result();
+            let (held, step) = (rival.held.as_ref(), step.as_ref());
+            let clash = Clash::of_row(Reason::Taken, item.shape, &item.key, held, step)?
+                .with(&[(rival.texts, rival.key.clone())])?;
+            if self.decide(clash) == Some(Keep::Step) {
+                self.items
+                    .give_way(connection, rival.texts, &rival.key)
+                    .await?;
+            } else if rule.is_of(self.items[at].shape) {
+                self.items[at].leave(&rule.own);
+            } else {
+                // A text goes with what it was made from.
+                self.items[at].is_left = true;
+            }
+            return Ok(true);
         }
         Ok(false)
     }

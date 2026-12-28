@@ -50,7 +50,8 @@ impl TextTriggers<'_> {
     }
 
     fn show_text(&self, texts: &Texts) -> String {
-        self.show_sql(texts, &format!("NEW.{}", quote(TEXT)), "NEW")
+        let text = format!("NEW.{}", quote(TEXT));
+        self.show_sql(texts, &text, &text, "NEW")
     }
 
     /// Shows the base text where a translation was.
@@ -61,14 +62,20 @@ impl TextTriggers<'_> {
             quote(&self.0.table.name),
             self.0.key.joins("b", "OLD")
         );
-        self.show_sql(texts, &base, "OLD")
+        self.show_sql(texts, &base, "NULL", "OLD")
     }
 
-    /// Shows `text` in the place of `row`, of the texts table.
-    fn show_sql(&self, texts: &Texts, text: &str, row: &str) -> String {
+    /// Shows `text`, of which `translation` is the translation, in the place of `row`, of the texts
+    /// table.
+    fn show_sql(&self, texts: &Texts, text: &str, translation: &str, row: &str) -> String {
         let language = quote(LANGUAGE);
+        let ruled = if texts.is_ruled {
+            format!(", {} = {translation}", quote(&texts.ruled_name()))
+        } else {
+            String::new()
+        };
         format!(
-            "UPDATE {} SET {} = {text} WHERE {} AND {language} = {row}.{language}",
+            "UPDATE {} SET {} = {text}{ruled} WHERE {} AND {language} = {row}.{language}",
             quote(&self.0.name()),
             quote(&texts.column.name),
             self.0.key.is(row)

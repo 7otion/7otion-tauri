@@ -171,7 +171,7 @@ A translation goes through the rules of its column.
   version, and `changes` holds the texts written. `from` is null where there was none,
   and `to` is `''` or null where one is taken away. `create` and `delete` events never
   run.
-- `unique()` holds within a language. A text another row has in it is a `DatabaseError`
+- `unique()` holds within a language, over several columns too, as one title per chapter. A text another row has in it is a `DatabaseError`
   with `code: 'unique'` and the column in `columns`. The base text of another row is in
   nobody's way.
 

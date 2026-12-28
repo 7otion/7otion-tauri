@@ -10,6 +10,7 @@ mod main_language;
 mod opening;
 mod pointers;
 mod row_triggers;
+mod rules;
 mod shown;
 mod text_triggers;
 mod texts;
@@ -21,7 +22,8 @@ pub(crate) use fault::fault;
 pub(crate) use languages::{LANGUAGES, languages};
 pub(crate) use layout::Layout;
 pub(crate) use pointers::pointers;
-pub(crate) use shown::SHOWN_PREFIX;
+pub(crate) use rules::rules;
+pub(crate) use shown::{SHOWN_PREFIX, ruled_column};
 pub(crate) use texts::Texts;
 pub(crate) use translated::Translated;
 

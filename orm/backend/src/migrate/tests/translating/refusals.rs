@@ -137,19 +137,6 @@ fn a_dollar_is_free_where_nothing_is_translated() {
 }
 
 #[test]
-#[should_panic(
-    expected = "the index on notes (place, title) holds the translated column title, and an index of \
-                several columns with a translated one is not built yet: index title alone"
-)]
-fn a_translated_column_is_not_in_an_index_of_several() {
-    plan_notes(|table| {
-        table.integer("place");
-        table.text("title").translated();
-        table.unique(&["place", "title"]);
-    });
-}
-
-#[test]
 #[should_panic(expected = "column active of users is translated and not text")]
 fn a_column_that_is_not_text_is_not_marked() {
     plan(|schema| {
@@ -192,29 +179,6 @@ fn a_translated_column_does_not_become_generated() {
             table.change("about").generated("upper(path)");
         });
     });
-}
-
-#[test]
-#[should_panic(expected = "the index on projects (path, about) holds the translated column about")]
-fn a_translated_column_is_not_given_an_index_of_several() {
-    plan_after_projects(|schema| {
-        schema.alter("projects", |table| table.index(&["path", "about"]));
-    });
-}
-
-#[test]
-#[should_panic(expected = "the index on notes (place, title) holds the translated column title")]
-fn a_column_in_an_index_of_several_is_not_marked() {
-    plan_notes_and(
-        |table| {
-            table.integer("place");
-            table.text("title");
-            table.unique(&["place", "title"]);
-        },
-        |table| {
-            table.change("title").translated();
-        },
-    );
 }
 
 #[test]

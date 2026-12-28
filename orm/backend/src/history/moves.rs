@@ -127,6 +127,7 @@ impl Database {
         let plan = Planner::new(
             &teller.shapes,
             &relations.pointers,
+            &teller.text_rules,
             &relations.stamps,
             &choices,
             None,
@@ -179,6 +180,7 @@ impl Database {
         let plan = Planner::new(
             &teller.shapes,
             &relations.pointers,
+            &teller.text_rules,
             &relations.stamps,
             &choices,
             Some(since),
@@ -330,7 +332,12 @@ async fn carry_out<'s>(
 ) -> Result<Vec<Written>> {
     Steps(connection).move_rows(true).await?;
     let written = plan
-        .apply(connection, &teller.shapes, &relations.pointers)
+        .apply(
+            connection,
+            &teller.shapes,
+            &relations.pointers,
+            &teller.text_rules,
+        )
         .await?;
     Steps(connection).move_rows(false).await?;
     Ok(written)
