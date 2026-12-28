@@ -3233,6 +3233,7 @@ dependencies = [
  "tauri",
  "tauri-plugin",
  "thiserror 2.0.20",
+ "time",
  "tokio",
  "tracing",
  "uuid",

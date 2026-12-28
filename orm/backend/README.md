@@ -138,8 +138,18 @@ pub async fn autosave(db: &Database, tags: Vec<String>) -> Result<Save> {
 ```
 
 Fields are `i64`, `i32`, `f64`, `bool`, `String`, `Vec<u8>`, `Option<T>`,
-`Json<T>`, `UnixMs`, `Uuid`, a `text_enum!`, or a type that implements `Field`. A
+`Json<T>`, `Uuid`, a date, a `text_enum!`, or a type that implements `Field`. A
 column named by a keyword is written `r#ref`.
+
+Each way a migration stores a date has its type in `model`, which holds what the
+column does and gives the time of now with `now()`:
+
+| migration               | field      | holds                     |
+| ----------------------- | ---------- | ------------------------- |
+| `DateStorage::Iso`      | `Iso`      | a `time` `OffsetDateTime` |
+| `DateStorage::Datetime` | `Datetime` | a `time` `OffsetDateTime` |
+| `DateStorage::Unix`     | `Unix`     | seconds, an `i64`         |
+| `DateStorage::UnixMs`   | `UnixMs`   | milliseconds, an `i64`    |
 
 | call                                                | does                                         |
 | --------------------------------------------------- | -------------------------------------------- |
@@ -162,8 +172,8 @@ Conditions are `where_eq`, `where_ne`, `where_lt`, `where_gt`, `where_in`,
 it rolls back. While it is open, a write through the database waits for it and
 fails as `busy`.
 
-- `created_at` and `updated_at`, when the model has them, are filled in
-  milliseconds: declare them `DateStorage::UnixMs`, or pass the value.
+- `created_at` and `updated_at` are filled where the model gives them a date type,
+  as that type stores it. Of any other type they are the caller's to pass.
 - A primary key that is a `Uuid`, `model::Uuid`, is made for a new row unless it is
   passed.
 - A `create` or `update` whose row the model's fields cannot hold fails, and leaves the

@@ -1,3 +1,4 @@
+mod dates;
 mod executor;
 mod field;
 mod query;
@@ -5,9 +6,11 @@ mod query;
 #[cfg(test)]
 mod tests;
 
+pub use dates::{Datetime, Iso, Unix, UnixMs};
 pub use executor::{Executor, Row, Transaction};
-pub use field::{Field, Json, SqlValue, UnixMs};
+pub use field::{Field, Json, SqlValue};
 pub use query::{Query, create, create_many, delete, delete_many, find, update, update_or_create};
+pub use time::OffsetDateTime;
 pub use uuid::Uuid;
 
 use crate::error::Result;
@@ -21,6 +24,7 @@ pub trait Model: Sized + Send + Sync + 'static {
 
     fn primary_value(&self) -> SqlValue;
     fn new_key() -> Option<SqlValue>;
+    fn stamp(column: &str, at: OffsetDateTime) -> Option<SqlValue>;
     fn from_row(row: Row) -> Result<Self>;
 }
 
@@ -86,6 +90,16 @@ macro_rules! model {
                     }
                 )+
                 None
+            }
+
+            fn stamp(
+                column: &str,
+                at: $crate::model::OffsetDateTime,
+            ) -> Option<$crate::model::SqlValue> {
+                match column {
+                    $(stringify!($field) => <$ty as $crate::model::Field>::stamp(at),)+
+                    _ => None,
+                }
             }
 
             fn from_row(mut row: $crate::model::Row) -> $crate::Result<Self> {

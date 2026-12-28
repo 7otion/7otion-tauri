@@ -1,11 +1,11 @@
 use std::ops::{Deref, DerefMut};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::de::DeserializeOwned;
 use serde::{Serialize, Serializer};
 use sqlx::query::Query;
 use sqlx::sqlite::{Sqlite, SqliteArguments, SqliteValueRef};
 use sqlx::{TypeInfo, Value, ValueRef};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::error::Result;
@@ -54,6 +54,11 @@ pub trait Field: Sized {
 
     /// The primary key of a new row given none; without one the database fills it.
     fn new_key() -> Option<SqlValue> {
+        None
+    }
+
+    /// `created_at` or `updated_at` of a write made `at` that gives none; only a date type has one.
+    fn stamp(_at: OffsetDateTime) -> Option<SqlValue> {
         None
     }
 }
@@ -179,6 +184,10 @@ impl<T: Field> Field for Option<T> {
             value => T::from_sql(value).map(Some),
         }
     }
+
+    fn stamp(at: OffsetDateTime) -> Option<SqlValue> {
+        T::stamp(at)
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -214,31 +223,5 @@ impl<T> Deref for Json<T> {
 impl<T> DerefMut for Json<T> {
     fn deref_mut(&mut self) -> &mut T {
         &mut self.0
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-#[serde(transparent)]
-pub struct UnixMs(pub i64);
-
-impl UnixMs {
-    pub fn now() -> Self {
-        let elapsed = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default();
-        Self(i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX))
-    }
-}
-
-impl Field for UnixMs {
-    fn to_sql(&self) -> SqlValue {
-        SqlValue::Integer(self.0)
-    }
-
-    fn from_sql(value: SqlValue) -> std::result::Result<Self, &'static str> {
-        match value {
-            SqlValue::Integer(milliseconds) => Ok(Self(milliseconds)),
-            _ => Err("milliseconds since 1970"),
-        }
     }
 }

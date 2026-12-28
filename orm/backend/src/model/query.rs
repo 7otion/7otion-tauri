@@ -1,9 +1,10 @@
 use std::marker::PhantomData;
 
 use serde_json::Value as JsonValue;
+use time::OffsetDateTime;
 
 use super::executor::Executor;
-use super::field::{Field, SqlValue, UnixMs};
+use super::field::{Field, SqlValue};
 use super::{Model, Values, column_name};
 use crate::error::{Error, Result};
 
@@ -343,16 +344,13 @@ impl Field for Raw {
 }
 
 fn stamped<M: Model>(mut values: Values, stamps: &[&'static str]) -> Values {
-    let now = UnixMs::now().to_sql();
+    let at = OffsetDateTime::now_utc();
     for stamp in stamps {
-        let declared = M::COLUMNS
-            .iter()
-            .any(|column| column_name(column) == *stamp);
         let given = values
             .iter()
             .any(|(column, _)| column_name(column) == *stamp);
-        if declared && !given {
-            values.push((stamp, now.clone()));
+        if !given && let Some(now) = M::stamp(stamp, at) {
+            values.push((stamp, now));
         }
     }
     values

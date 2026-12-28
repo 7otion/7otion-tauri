@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use super::{Executor, Json, UnixMs, Uuid};
+use super::{Datetime, Executor, Field, Iso, Json, OffsetDateTime, SqlValue, Unix, UnixMs, Uuid};
 use crate::{Databases, Error};
 
 struct TempDirectory(PathBuf);
@@ -86,10 +86,35 @@ crate::model! {
     }
 }
 
+crate::model! {
+    Letter in "dated" {
+        id: i64 = primary,
+        created_at: Iso,
+        updated_at: Datetime,
+    }
+}
+
+crate::model! {
+    Visit in "dated" {
+        id: i64 = primary,
+        created_at: Unix,
+        updated_at: Option<UnixMs>,
+    }
+}
+
+crate::model! {
+    #[derive(Debug)]
+    Undated in "dated" {
+        id: i64 = primary,
+        created_at: i64,
+    }
+}
+
 const SCHEMA: &str = "CREATE TABLE saves (id INTEGER PRIMARY KEY, slot INTEGER, kind TEXT NOT NULL, \
     tick INTEGER NOT NULL, snapshot TEXT NOT NULL, created_at INTEGER NOT NULL, \
     updated_at INTEGER NOT NULL); CREATE TABLE variables (ref TEXT PRIMARY KEY, value TEXT); \
-    CREATE TABLE notebooks (id TEXT PRIMARY KEY NOT NULL, title TEXT NOT NULL)";
+    CREATE TABLE notebooks (id TEXT PRIMARY KEY NOT NULL, title TEXT NOT NULL); \
+    CREATE TABLE dated (id INTEGER PRIMARY KEY, created_at ANY NOT NULL, updated_at ANY)";
 
 async fn database(directory: &TempDirectory) -> std::sync::Arc<crate::Database> {
     let database = directory
@@ -128,6 +153,59 @@ fn creates_reads_and_stamps_a_model() {
 
         let found = Save::find(&*db, save.id).await.unwrap().unwrap();
         assert_eq!(found.tick, 48);
+    });
+}
+
+#[test]
+fn a_date_is_stored_and_read_as_its_column_holds_it() {
+    let at = OffsetDateTime::from_unix_timestamp_nanos(1_772_600_767_890_123_456).unwrap();
+    let whole = OffsetDateTime::from_unix_timestamp(1_772_600_767).unwrap();
+    let text = |text: &str| SqlValue::Text(text.to_owned());
+
+    assert_eq!(
+        UnixMs::from(at).to_sql(),
+        SqlValue::Integer(1_772_600_767_890)
+    );
+    assert_eq!(Unix::from(at).to_sql(), SqlValue::Integer(1_772_600_767));
+    assert_eq!(Iso::from(at).to_sql(), text("2026-03-04T05:06:07.890Z"));
+    assert_eq!(Iso::from(whole).to_sql(), text("2026-03-04T05:06:07.000Z"));
+    assert_eq!(Datetime::from(at).to_sql(), text("2026-03-04 05:06:07.890"));
+    assert_eq!(Datetime::from(whole).to_sql(), text("2026-03-04 05:06:07"));
+
+    assert_eq!(Iso::from_sql(Iso::from(at).to_sql()), Ok(Iso::from(at)));
+    assert_eq!(
+        Iso::from_sql(text("2026-03-04T08:06:07+03:00")),
+        Ok(Iso(whole))
+    );
+    assert_eq!(
+        Datetime::from_sql(Datetime::from(at).to_sql()),
+        Ok(Datetime::from(at))
+    );
+    for wrong in ["", "1772600767890", "2026-03-04", "2026-03-04T05:06:07Z"] {
+        assert!(Datetime::from_sql(text(wrong)).is_err());
+    }
+    assert!(Iso::from_sql(text("1772600767890")).is_err());
+    assert_eq!(
+        serde_json::to_value((Iso(at), Datetime(whole), Unix(1), UnixMs(2))).unwrap(),
+        serde_json::json!(["2026-03-04T05:06:07.890Z", "2026-03-04 05:06:07", 1, 2])
+    );
+}
+
+#[test]
+fn stamps_are_written_as_the_date_type_of_their_field_and_only_there() {
+    let directory = TempDirectory::new("stamps");
+    run(async {
+        let db = database(&directory).await;
+        let letter = Letter::create(&*db, Vec::new()).await.unwrap();
+        assert_eq!(letter.created_at.0, letter.updated_at.0);
+        let visit = Visit::create(&*db, Vec::new()).await.unwrap();
+        let updated_at = visit.updated_at.unwrap();
+        assert_eq!(visit.created_at.0, updated_at.0 / 1000);
+
+        let undated = Undated::create(&*db, Vec::new()).await.unwrap_err();
+        assert_eq!(undated.code(), crate::Code::NotNull);
+        let given = Undated::create(&*db, crate::values! { created_at: 5_i64 });
+        assert_eq!(given.await.unwrap().created_at, 5);
     });
 }
 
